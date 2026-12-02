@@ -67,6 +67,8 @@ AI tools are welcome. The contributor is responsible for every submitted change:
 
 ## Commits and pull requests
 
-There is no required commit-message convention. Write meaningful messages that explain the change; use the `todo:` prefix for commits that add or update TODO documents, as specified by the TODO process.
+Please write issues and pull requests in Korean or English.
+
+There is no strict commit-message format. A short message that makes the gist clear, such as whether you added a feature or fixed a bug, is enough. For example, `Add texture filtering option` or `Fix audio device cleanup`. Please keep the `todo:` prefix for commits that add or update TODO documents, as specified by the TODO process.
 
 Open a pull request with a clear summary, motivation, and verification notes. Link related issues or TODO documents, mention any API or behavior changes, and include screenshots or a short recording for visible rendering changes when useful. Keep each pull request focused and call out known limitations.
