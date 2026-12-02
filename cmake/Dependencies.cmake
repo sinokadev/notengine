@@ -112,7 +112,7 @@ if(NOT TARGET OpenAL::OpenAL)
     FetchContent_Declare(
         openal
         GIT_REPOSITORY https://github.com/kcat/openal-soft.git
-        GIT_TAG        master
+        GIT_TAG        1.24.3
         GIT_SHALLOW    TRUE
     )
 
