@@ -14,7 +14,7 @@ Thank you for your interest in contributing to Not Engine. This guide describes 
 
 - `include/knot/`: public C++ headers and utility APIs.
 - `src/`: engine implementation (C++17).
-- `library/`: C implementations used by the engine.
+- `library/`: external or internal library implementations used by the engine.
 - `shaders/`: GLSL vertex and fragment shaders embedded during CMake configuration.
 - `demo/`: example applications and focused rendering or asset checks.
 - `assets/`: sample scenes, models, textures, and audio used by demos.
