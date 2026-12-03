@@ -1,9 +1,27 @@
 #pragma once
 
+#include <cstddef>
+
 namespace knot {
 
 /** @brief Runtime feature switches and shadow quality settings for the renderer. */
 struct EngineSettings {
+    float camera_near_plane = 0.1f;
+    float camera_far_plane = 100.0f;
+
+    float particle_max_delta_time = 0.25f;
+    float particle_max_substep = 1.0f / 60.0f;
+    unsigned int particle_min_count = 1;
+    unsigned int particle_max_count = 1u << 20u;
+
+    std::size_t renderer_instance_threshold = 4;
+    static constexpr int renderer_max_point_shadows = 4;
+    float renderer_min_point_shadow_contribution = 0.01f; // not use
+    float renderer_particle_max_stretch = 24.0f;
+    static constexpr int post_process_input_texture_unit = 0;
+    static constexpr int post_process_scene_color_texture_unit = 1;
+    static constexpr int post_process_scene_depth_texture_unit = 2;
+
     /** @brief Enables the environment sky map. */
     bool skymap = true;
     /** @brief Enables shadow rendering. */
@@ -38,8 +56,8 @@ struct EngineSettings {
     float point_shadow_slope_bias = 0.03f;
     /** @brief PCF kernel radius: 0 = 1x1, 1 = 3x3; values are clamped to [0, 4]. */
     int shadow_pcf_steps = 1;
-    /** @brief Enables Percentage-Closer Soft Shadows (PCSS) for directional light.  (Experimental feature) @warning This feature is currently broken and does not work
-     * properly. */
+    /** @brief Enables Percentage-Closer Soft Shadows (PCSS) for directional light.  (Experimental feature) @warning This feature is currently broken
+     * and does not work properly. */
     bool pcss = false;
     /** @brief Virtual light source size for PCSS penumbra calculation in normalized UV space. */
     float pcss_light_size = 0.035f;

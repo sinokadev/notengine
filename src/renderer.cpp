@@ -389,7 +389,7 @@ bool Renderer::init(GLADloadfunc loadProc) {
     ssaoBlurShader->set("gNormalDepth", 1);
 
     postProcessPassthroughShader->use();
-    postProcessPassthroughShader->set("u_InputTex", kPostProcessInputTextureUnit);
+    postProcessPassthroughShader->set("u_InputTex", EngineSettings::post_process_input_texture_unit);
 
     glGenFramebuffers(1, &pointDepthFBO);
     glGenTextures(1, &pointDepthMap);
@@ -1134,7 +1134,7 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
     particleShader->set("view", camera.getViewMatrix());
     particleShader->set("projection", camera.getProjectionMatrix(aspectRatio));
     particleShader->set("stretch", particleStretch);
-    particleShader->set("maxStretch", PARTICLE_MAX_STRETCH);
+    particleShader->set("maxStretch", engine_settings.renderer_particle_max_stretch);
 
     glBindVertexArray(particleVAO);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(particleInstances.size()));
@@ -1299,7 +1299,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         }
 
         // Use instancing for larger groups; draw smaller groups individually.
-        if (instances.size() >= INSTANCE_THRESHOLD) { // instanced objects render
+        if (instances.size() >= engine_settings.renderer_instance_threshold) { // instanced objects render
             renderInstanced(model, instances, camera, aspectRatio, captureRadiance);
         } else { // just render
             for (const auto& inst : instances) {
@@ -1382,7 +1382,7 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
         }
 
         const auto& model = instances.front().object->model;
-        const bool useInstancing = instances.size() >= INSTANCE_THRESHOLD;
+        const bool useInstancing = instances.size() >= engine_settings.renderer_instance_threshold;
 
         if (useInstancing) {
             std::vector<InstanceData> instanceData;
@@ -1661,17 +1661,17 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer) {
         if (pass && pass->setup) {
             pass->setup(*shader, sceneColorTexture, sceneDepthTexture, resolution);
         }
-        shader->set("u_InputTex", kPostProcessInputTextureUnit);
-        shader->set("u_SceneColorTex", kPostProcessSceneColorTextureUnit);
-        shader->set("u_SceneDepthTex", kPostProcessSceneDepthTextureUnit);
+        shader->set("u_InputTex", EngineSettings::post_process_input_texture_unit);
+        shader->set("u_SceneColorTex", EngineSettings::post_process_scene_color_texture_unit);
+        shader->set("u_SceneDepthTex", EngineSettings::post_process_scene_depth_texture_unit);
         shader->set("u_Resolution", glm::vec2(static_cast<float>(framebufferWidth), static_cast<float>(framebufferHeight)));
         shader->set("u_TexelSize", glm::vec2(1.0f / static_cast<float>(framebufferWidth), 1.0f / static_cast<float>(framebufferHeight)));
 
-        glActiveTexture(GL_TEXTURE0 + kPostProcessInputTextureUnit);
+        glActiveTexture(GL_TEXTURE0 + EngineSettings::post_process_input_texture_unit);
         glBindTexture(GL_TEXTURE_2D, inputTexture);
-        glActiveTexture(GL_TEXTURE0 + kPostProcessSceneColorTextureUnit);
+        glActiveTexture(GL_TEXTURE0 + EngineSettings::post_process_scene_color_texture_unit);
         glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
-        glActiveTexture(GL_TEXTURE0 + kPostProcessSceneDepthTextureUnit);
+        glActiveTexture(GL_TEXTURE0 + EngineSettings::post_process_scene_depth_texture_unit);
         glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
@@ -1947,7 +1947,7 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
         if (!model || model->subMeshes.empty() || instances.empty())
             continue;
 
-        const bool useInstancing = instances.size() >= INSTANCE_THRESHOLD;
+        const bool useInstancing = instances.size() >= engine_settings.renderer_instance_threshold;
 
         if (useInstancing) {
             // Upload model transforms once for the instanced shadow draw.
@@ -2052,7 +2052,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
 
     pointShadowShader->use();
 
-    const float pointShadowNear = std::max(kNearPlane, 0.15f);
+    const float pointShadowNear = std::max(engine_settings.camera_near_plane, 0.15f);
 
     // Render all six cube faces for each shadow-casting light.
     for (int light = 0; light < count; ++light) {

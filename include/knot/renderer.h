@@ -57,10 +57,6 @@ struct GPUMovingPointLight {
 /** @brief OpenGL renderer for scenes, meshes, lights, and skyboxes. */
 class Renderer {
 public:
-    static constexpr int kPostProcessInputTextureUnit = 0;
-    static constexpr int kPostProcessSceneColorTextureUnit = 1;
-    static constexpr int kPostProcessSceneDepthTextureUnit = 2;
-
     /** @brief Configures additional uniforms and textures for a post-processing shader.
      *  @param shader Shader bound for the pass.
      *  @param sceneColorTexture Original scene color texture before post-processing.
@@ -84,11 +80,6 @@ public:
 
     Renderer(Renderer&&) = delete;
     Renderer& operator=(Renderer&&) = delete;
-
-    /** @brief Default near clipping distance exposed for renderer clients. */
-    static constexpr float kNearPlane = 0.1f;
-    /** @brief Default far clipping distance exposed for renderer clients. */
-    static constexpr float kFarPlane = 100.0f;
 
     /** @brief Loads OpenGL functions and creates renderer-owned resources.
      *  @param loadProc GLAD-compatible OpenGL procedure loader.
@@ -211,8 +202,6 @@ private:
 
     unsigned int instanceVBO = 0;
 
-    static constexpr std::size_t INSTANCE_THRESHOLD = 4;
-
     std::shared_ptr<Mesh> skyboxMesh;
 
     std::shared_ptr<Shader> skyboxShader;
@@ -270,8 +259,6 @@ private:
     unsigned int pointDepthMap = 0;
     int pointShadowCount = 0;
     int pointShadowCapacity = 0;
-    static constexpr int MAX_POINT_SHADOWS = 4;
-    static constexpr float MIN_POINT_SHADOW_CONTRIBUTION = 0.01f;
     std::vector<const PbrPointLight*> shadowedPointLights;
     std::unordered_map<const PbrPointLight*, int> pointShadowLayerLookup;
     std::vector<GPUMovingPointLight> gpuPointLights;
@@ -296,8 +283,6 @@ private:
      * high enough that stretch and speed choose the ratio; it still stops a
      * bogus velocity or stretch from drawing a billboard across the screen.
      */
-    static constexpr float PARTICLE_MAX_STRETCH = 24.0f;
-
     /** @brief Creates the billboard shader and the quad/instance buffers. */
     bool initParticlePass();
 

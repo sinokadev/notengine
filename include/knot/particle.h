@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <knot/state.h>
 
 namespace knot {
 
@@ -128,12 +129,6 @@ struct Particle {
  */
 class ParticleSystem {
 public:
-    /** @brief Largest delta accepted by update(); anything longer is clamped to it. */
-    static constexpr float maxDeltaTime = 0.25f;
-
-    /** @brief Longest single integration substep, in seconds. */
-    static constexpr float maxSubstep = 1.0f / 60.0f;
-
     /**
      * @brief Builds an empty system and allocates its fixed-capacity pool.
      *
@@ -144,9 +139,8 @@ public:
     /**
      * @brief Advances the simulation.
      *
-     * A delta longer than maxDeltaTime is clamped, then split into equally
-     * sized substeps of at most maxSubstep seconds. Non-positive and non-finite
-     * deltas are ignored.
+     * A delta longer than the configured maximum is clamped, then split into
+     * equally sized substeps. Non-positive and non-finite deltas are ignored.
      *
      * @param dt Seconds of simulated time.
      */
