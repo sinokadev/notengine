@@ -5,8 +5,8 @@
 //
 // A skybox, a floor slab and a directional light carry the scene; the rain
 // itself is one ParticleSystem registered with the scene, emitting downwards
-// from a box that follows the camera. Run without arguments to fly around the
-// rain with WASD; run with --frames N --screenshot out.png to capture a
+// from a fixed world-space box. Run without arguments to fly around the rain
+// with WASD; run with --frames N --screenshot out.png to capture a
 // deterministic frame on a headless machine.
 
 #include <glm/glm.hpp>
@@ -37,8 +37,8 @@ constexpr float kSpawnRadius = 14.0f;
 /** @brief Half height of the rain spawn box, in world units. */
 constexpr float kSpawnHeight = 6.0f;
 
-/** @brief Height of the spawn box center above the camera, in world units. */
-constexpr float kSpawnLift = 5.0f;
+/** @brief Fixed world-space center of the rain spawn box. */
+const glm::vec3 kRainOrigin{0.0f, 7.0f, 0.0f};
 
 /** @brief Frame delta used when --frames is given, so captures are reproducible. */
 constexpr float kFixedDelta = 1.0f / 60.0f;
@@ -78,7 +78,7 @@ void printUsage(const char* exe) {
               << "  --stretch F       velocity-to-streak-length factor (default 2.0)\n"
               << "  --pitch DEG       camera pitch in degrees, positive looks up (default -6)\n"
               << "  --yaw DEG         camera yaw in degrees (default 0)\n"
-              << "  --orbit           move the camera in a slow circle to show the rain follows it\n"
+              << "  --orbit           move the camera in a slow circle around the rain\n"
               << "  --width N         window width (default 1280)\n"
               << "  --height N        window height (default 720)\n"
               << "  --help            print this help and exit\n"
@@ -206,8 +206,8 @@ int parseArgs(int argc, char** argv, Options& opt) {
 /**
  * @brief Builds the rain preset.
  *
- * The spawn box is a tall square volume around the system origin (which the
- * demo keeps on the camera), the particles fall almost straight down with a
+ * The spawn box is a tall square volume around the fixed system origin,
+ * the particles fall almost straight down with a
  * light prevailing wind, and stretch turns their velocity into a thin streak.
  *
  * @param density Multiplies emission rate and pool size.
@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
     auto rain = std::make_shared<knot::ParticleSystem>(makeRainSettings(density, opt.speed));
 
     rain->seed(opt.seed);
-    rain->setOrigin(camera->position + glm::vec3(0.0f, kSpawnLift, 0.0f));
+    rain->setOrigin(kRainOrigin);
 
     scene.addParticleSystem(rain);
 
@@ -440,11 +440,6 @@ int main(int argc, char** argv) {
             if (glm::length(moveDir) > 0.0f)
                 camera->move(glm::normalize(moveDir), deltaTime);
         }
-
-        // The whole point of the origin: new drops are born around the camera,
-        // so the rain never thins out when the camera moves. Live particles
-        // keep their world positions and simply fall out of the box.
-        rain->setOrigin(camera->position + glm::vec3(0.0f, kSpawnLift, 0.0f));
     });
 
     engine.setRenderLoopCallback([&](float) {
