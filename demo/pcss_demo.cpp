@@ -50,9 +50,9 @@ int main() {
 
     knot::s.shadow = true;
     knot::s.pcss = true;
-    knot::s.pcss_light_size = 0.035f;
-    knot::s.pcss_blocker_samples = 16;
-    knot::s.pcss_pcf_samples = 24;
+    knot::s.pcss_light_size = 0.005f;
+    knot::s.pcss_blocker_samples = 32;
+    knot::s.pcss_pcf_samples = 64;
     knot::s.ambient = 0.25f;
 
     knot::Scene scene;
@@ -86,7 +86,9 @@ int main() {
 
     // 3. Tall pillar and overhead block
     addBox(scene, cubeMesh, shader, glm::vec3(6.0f, 2.0f, -2.0f), glm::vec3(0.6f, 4.0f, 0.6f), glm::vec3(0.7f, 0.7f, 0.75f));
-    addBox(scene, cubeMesh, shader, glm::vec3(6.0f, 4.3f, -2.0f), glm::vec3(1.6f, 0.6f, 1.6f), glm::vec3(0.9f, 0.4f, 0.6f));
+    // Overlap the beam and pillar slightly; placing their faces at the same y
+    // creates coplanar depth fighting that looks like the pillar turns transparent.
+    addBox(scene, cubeMesh, shader, glm::vec3(6.0f, 4.28f, -2.0f), glm::vec3(1.6f, 0.6f, 1.6f), glm::vec3(0.9f, 0.4f, 0.6f));
 
     // Directional Light
     auto dirLight = std::make_shared<knot::DirLight>(

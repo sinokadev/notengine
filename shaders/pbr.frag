@@ -67,6 +67,9 @@ uniform bool pcssEnabled;
 uniform float pcssLightSize;
 uniform int pcssBlockerSamples;
 uniform int pcssPCFSamples;
+uniform float dirShadowNearPlane;
+uniform float dirShadowFarPlane;
+uniform float dirShadowFrustumWidth;
 uniform samplerCube irradianceMap;
 uniform samplerCube prefilterMap;
 uniform samplerCube reflectionProbeIrradianceMap;
@@ -229,7 +232,9 @@ vec2 getReceiverPlaneDepthBias(vec3 projCoords) {
         (dx.x * dy.z - dy.x * dx.z) / det
     );
     // Clamp to prevent light leaks on silhouette edges where dz/duv explodes
-    float maxSlope = 1.5;
+    // Large UV slopes amplify tiny screen-space derivatives across a wide PCSS
+    // kernel and create visible bands/light leaks on grazing receivers.
+    float maxSlope = 0.25;
     bias = clamp(bias, vec2(-maxSlope), vec2(maxSlope));
     return bias;
 }
@@ -264,11 +269,23 @@ float findBlocker(vec2 uv, float currentDepth, vec2 dz_duv, float bias, float se
     return blockerSum / float(blockerCount);
 }
 
+// PCSS performs its own disk integration. Compare one depth texel per tap so
+// the shadow-map's GL_LINEAR comparison filter does not blur every tap first.
+float sampleShadowDepthNearest(vec2 uv, float receiverDepth) {
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+        return 1.0;
+
+    ivec2 mapSize = textureSize(shadowMapRaw, 0);
+    ivec2 texelCoord = clamp(ivec2(uv * vec2(mapSize)), ivec2(0), mapSize - 1);
+    float storedDepth = texelFetch(shadowMapRaw, texelCoord, 0).r;
+    return receiverDepth <= storedDepth ? 1.0 : 0.0;
+}
+
 float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
     vec3 projCoords = lightSpaceFragPos.xyz / lightSpaceFragPos.w;
     projCoords = projCoords * 0.5 + 0.5;
 
-    if (projCoords.z > 1.0 || projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0)
+    if (projCoords.z < 0.0 || projCoords.z > 1.0 || projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0)
         return 0.0;
 
     float currentDepth = projCoords.z;
@@ -300,24 +317,38 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
 
     // Step 1: Blocker Search across the light source footprint
     int blockerSamples = clamp(pcssBlockerSamples, 4, 64);
-    float searchRadius = max(pcssLightSize, texelSize.x * 2.0);
-    float avgBlockerDepth = findBlocker(projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, randomAngle);
+    float sourceRadius = max(pcssLightSize, texelSize.x * 1.5);
+    float searchRadius = max(sourceRadius, texelSize.x * 2.0);
+    // Receiver-plane derivatives can become unstable across large variable
+    // kernels. PCSS uses the normal/slope-scaled constant bias for blocker tests.
+    float avgBlockerDepth = findBlocker(projCoords.xy, currentDepth, vec2(0.0), bias, searchRadius, blockerSamples, randomAngle);
 
     // No occluder found -> fully lit
     if (avgBlockerDepth < 0.0)
         return 0.0;
 
     // Step 2: Penumbra Estimation (Fernando PCSS formula)
-    float penumbraRadius = (currentDepth - avgBlockerDepth) * pcssLightSize / max(avgBlockerDepth, 0.001);
-    penumbraRadius = clamp(penumbraRadius, texelSize.x * 1.5, pcssLightSize * 3.0);
+    // This renderer uses an orthographic directional-light projection. Convert
+    // normalized depth back to light-space distance before estimating penumbra;
+    // dividing normalized depth directly becomes unstable near the light plane.
+    float depthRange = max(dirShadowFarPlane - dirShadowNearPlane, 0.001);
+    float receiverDistance = dirShadowNearPlane + currentDepth * depthRange;
+    float blockerDistance = dirShadowNearPlane + avgBlockerDepth * depthRange;
+    float lightWidth = sourceRadius * dirShadowFrustumWidth;
+    float penumbraRadius = ((receiverDistance - blockerDistance) * lightWidth) /
+                           (max(blockerDistance, 0.001) * max(dirShadowFrustumWidth, 0.001));
+    // Do not let the filter footprint exceed the configured virtual emitter;
+    // the previous 3x cap made shadows look like a broad post-process blur.
+    float maxPenumbraRadius = sourceRadius;
+    penumbraRadius = clamp(penumbraRadius, texelSize.x * 1.5, maxPenumbraRadius);
 
-    // Step 3: Variable-radius PCF with receiver plane bias
+    // Step 3: Variable-radius PCF over single-texel depth comparisons
     float shadow = 0.0;
     int pcfSamples = clamp(pcssPCFSamples, 4, 64);
     for (int i = 0; i < pcfSamples; ++i) {
         vec2 offset = vogelDiskSample(i, pcfSamples, randomAngle) * penumbraRadius;
-        float receiverDepth = currentDepth + dot(dz_duv, offset) - bias;
-        float lightFactor = texture(shadowMap, vec3(projCoords.xy + offset, receiverDepth));
+        float receiverDepth = currentDepth - bias;
+        float lightFactor = sampleShadowDepthNearest(projCoords.xy + offset, receiverDepth);
         shadow += (1.0 - lightFactor);
     }
 

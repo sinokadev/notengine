@@ -1222,6 +1222,9 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         shader->set("pcssLightSize", std::max(0.0f, s.pcss_light_size));
         shader->set("pcssBlockerSamples", std::clamp(s.pcss_blocker_samples, 4, 64));
         shader->set("pcssPCFSamples", std::clamp(s.pcss_pcf_samples, 4, 64));
+        shader->set("dirShadowNearPlane", 0.1f);
+        shader->set("dirShadowFarPlane", 30.0f);
+        shader->set("dirShadowFrustumWidth", 30.0f);
 
         glActiveTexture(GL_TEXTURE13);
         glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
