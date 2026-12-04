@@ -109,6 +109,14 @@ int main() {
                     ev.handled = true;
                 }
 
+                if (ev.key == knot::ScanCode::V) {
+                    knot::s.ssgi_debug_view = !knot::s.ssgi_debug_view;
+                    if (knot::s.ssgi_debug_view)
+                        knot::s.ssgi = true;
+                    std::cout << "SSGI-only view: " << (knot::s.ssgi_debug_view ? "ON (V to return)" : "OFF") << '\n';
+                    ev.handled = true;
+                }
+
                 keys[ev.key] = true;
             } else if (ev.action == knot::KeyState::RELEASE) {
                 keys[ev.key] = false;
@@ -162,9 +170,10 @@ int main() {
 
     engine.setRenderLoopCallback([&](float) {
         knot::utility::drawText(12, 12, "FPS: " + std::to_string(fps));
-        knot::utility::drawText(12, 32, "Point shadow bias: " + std::to_string(knot::s.point_shadow_bias));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 52, 192, knot::s.point_shadow_bias, 0.0f, 0.1f);
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 76, "Reset bias"))
+        knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::s.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
+        knot::utility::drawText(12, 52, "Point shadow bias: " + std::to_string(knot::s.point_shadow_bias));
+        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 72, 192, knot::s.point_shadow_bias, 0.0f, 0.1f);
+        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 96, "Reset bias"))
             knot::s.point_shadow_bias = 0.008f;
     });
 

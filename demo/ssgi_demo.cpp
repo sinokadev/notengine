@@ -27,12 +27,12 @@ void addRoomPlane(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& plane, 
     scene.getObjectManager().registerObject(object);
 }
 
-void addSphere(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& sphere, const std::shared_ptr<knot::Shader>& shader, const glm::vec3& position,
-               const glm::vec3& color) {
-    auto material = std::make_shared<knot::PbrMaterial>(shader, color, 0.0f, 0.78f);
-    auto object = std::make_shared<knot::Object>(sphere, material);
+void addBlock(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& cube, const std::shared_ptr<knot::Shader>& shader, const glm::vec3& position,
+              const glm::vec3& scale, const glm::vec3& color) {
+    auto material = std::make_shared<knot::PbrMaterial>(shader, color, 0.0f, 0.9f);
+    auto object = std::make_shared<knot::Object>(cube, material);
     object->position = position;
-    object->scale = glm::vec3(1.44f);
+    object->scale = scale;
     scene.getObjectManager().registerObject(object);
 }
 
@@ -46,14 +46,14 @@ int main() {
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.025f, 0.03f, 0.04f, 1.0f);
 
-    knot::s.ssgi = false;
+    knot::s.ssgi = true;
     knot::s.ssao = false;
-    knot::s.ambient = 0.2f;
-    knot::s.ssgi_intensity = 0.8f;
-    knot::s.ssgi_radius = 2.5f;
+    knot::s.skymap = false;
+    knot::s.ambient = 0.08f;
+    knot::s.ssgi_intensity = 1.6f;
+    knot::s.ssgi_radius = 2.0f;
 
     knot::Scene scene;
-    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
     if (!shader) {
@@ -61,23 +61,25 @@ int main() {
         return 1;
     }
 
-    auto plane = knot::createPlane(8.0f, 8.0f);
-    addRoomPlane(scene, plane, shader, {0.0f, 0.0f, 0.0f}, glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1, 0, 0)), {0.78f, 0.78f, 0.78f});
-    addRoomPlane(scene, plane, shader, {0.0f, 4.0f, 0.0f}, glm::angleAxis(glm::half_pi<float>(), glm::vec3(1, 0, 0)), {0.72f, 0.72f, 0.72f});
-    addRoomPlane(scene, plane, shader, {0.0f, 2.0f, -4.0f}, glm::quat(1, 0, 0, 0), {0.72f, 0.72f, 0.72f});
-    addRoomPlane(scene, plane, shader, {-4.0f, 2.0f, 0.0f}, glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 1, 0)), {0.78f, 0.08f, 0.045f});
-    addRoomPlane(scene, plane, shader, {4.0f, 2.0f, 0.0f}, glm::angleAxis(-glm::half_pi<float>(), glm::vec3(0, 1, 0)), {0.06f, 0.62f, 0.10f});
+    // Cornell-box layout: saturated side walls light the neutral floor and blocks via screen-space bounce.
+    auto floorPlane = knot::createPlane(6.0f, 8.0f);
+    auto wallPlane = knot::createPlane(8.0f, 4.0f);
+    addRoomPlane(scene, floorPlane, shader, {0.0f, 0.0f, 0.0f}, glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1, 0, 0)), {0.82f, 0.82f, 0.82f});
+    addRoomPlane(scene, floorPlane, shader, {0.0f, 4.0f, 0.0f}, glm::angleAxis(glm::half_pi<float>(), glm::vec3(1, 0, 0)), {0.72f, 0.72f, 0.72f});
+    addRoomPlane(scene, wallPlane, shader, {0.0f, 2.0f, -4.0f}, glm::quat(1, 0, 0, 0), {0.82f, 0.82f, 0.82f});
+    addRoomPlane(scene, wallPlane, shader, {-3.0f, 2.0f, 0.0f}, glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 1, 0)), {0.95f, 0.025f, 0.008f});
+    addRoomPlane(scene, wallPlane, shader, {3.0f, 2.0f, 0.0f}, glm::angleAxis(-glm::half_pi<float>(), glm::vec3(0, 1, 0)), {0.008f, 0.035f, 0.95f});
 
-    auto sphere = knot::createSphere(32, 24);
-    addSphere(scene, sphere, shader, {-2.85f, 0.72f, -1.1f}, {0.88f, 0.88f, 0.88f});
-    addSphere(scene, sphere, shader, {2.85f, 0.72f, -1.1f}, {0.88f, 0.88f, 0.88f});
-    addSphere(scene, sphere, shader, {0.0f, 0.72f, -2.0f}, {0.9f, 0.9f, 0.9f});
+    auto cube = knot::createCube();
+    addBlock(scene, cube, shader, {-1.05f, 0.65f, -1.0f}, {1.2f, 1.3f, 1.2f}, {0.9f, 0.9f, 0.9f});
+    addBlock(scene, cube, shader, {1.05f, 0.48f, -2.2f}, {0.9f, 0.96f, 0.9f}, {0.92f, 0.92f, 0.92f});
+    addBlock(scene, cube, shader, {0.0f, 0.12f, -0.3f}, {0.42f, 0.24f, 0.42f}, {0.85f, 0.85f, 0.85f});
 
-    auto light = std::make_shared<knot::PbrPointLight>(glm::vec3(0.0f, 3.5f, -1.0f), glm::vec3(1.0f, 0.94f, 0.82f), 24.0f);
+    auto light = std::make_shared<knot::PbrPointLight>(glm::vec3(0.0f, 3.25f, 1.0f), glm::vec3(1.0f, 0.94f, 0.82f), 24.0f);
     light->castsShadow = false;
     scene.getLightManager().registerLight(light);
 
-    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 7.0f), 50.0f);
+    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 7.5f), 50.0f);
     scene.setCamera(camera);
 
     std::unordered_map<knot::ScanCode, bool> keys;
@@ -92,7 +94,7 @@ int main() {
     };
     updateTitle();
 
-    std::cout << "Red/green walls illuminate the neutral room through screen-space diffuse bounce.\n"
+    std::cout << "Saturated red/blue Cornell walls bounce colored light onto the neutral floor and blocks.\n"
                  "G: toggle SSGI | O: toggle SSAO | WASD: move | Q/E: down/up | mouse: look | ESC: cursor\n";
 
     engine.setEventCallback([&](knot::Event& event) {

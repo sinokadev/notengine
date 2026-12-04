@@ -218,6 +218,7 @@ private:
     GLuint ssaoNoiseTexture = 0;
     GLuint ssgiRadianceFBO = 0;
     GLuint ssgiRadianceTexture = 0;
+    GLuint ssgiRadianceDepth = 0;
     GLuint ssgiFBO = 0;
     GLuint ssgiTexture = 0;
     GLuint ssgiBlurFBO = 0;
@@ -240,6 +241,7 @@ private:
     std::shared_ptr<Shader> ssaoBlurShader;
     std::shared_ptr<Shader> ssgiShader;
     std::shared_ptr<Shader> ssgiBlurShader;
+    std::shared_ptr<Shader> ssgiDebugShader;
     std::shared_ptr<Shader> postProcessPassthroughShader;
     std::vector<PostProcessPass> postProcessPasses;
     bool ssgiTargetsReady = false;

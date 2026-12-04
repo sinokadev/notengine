@@ -185,12 +185,14 @@ bool Renderer::init(GLADloadfunc loadProc) {
     ssgiShader = ShaderManager::get().createInternalShader(ssgiSource, "internal.ssgi");
     auto ssgiBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssgi_blur.frag");
     ssgiBlurShader = ShaderManager::get().createInternalShader(ssgiBlurSource, "internal.ssgiBlur");
+    auto ssgiDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssgi_debug.frag");
+    ssgiDebugShader = ShaderManager::get().createInternalShader(ssgiDebugSource, "internal.ssgiDebug");
     auto postProcessPassthroughSource =
         std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/postprocess_passthrough.frag");
     postProcessPassthroughShader = ShaderManager::get().createInternalShader(postProcessPassthroughSource, "internal.postProcessPassthrough");
 
     if (!dirShadowShader || !pointShadowShader || !prePassShader || !ssaoShader || !ssaoBlurShader || !ssgiShader || !ssgiBlurShader ||
-        !postProcessPassthroughShader) {
+        !postProcessPassthroughShader || !ssgiDebugShader) {
         shutdown();
         return false;
     }
@@ -263,6 +265,7 @@ bool Renderer::init(GLADloadfunc loadProc) {
     glGenFramebuffers(1, &ssgiRadianceFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiRadianceFBO);
     glGenTextures(1, &ssgiRadianceTexture);
+    glGenTextures(1, &ssgiRadianceDepth);
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -270,7 +273,11 @@ bool Renderer::init(GLADloadfunc loadProc) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssgiRadianceTexture, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, prePassDepth, 0);
+    glBindTexture(GL_TEXTURE_2D, ssgiRadianceDepth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, ssgiRadianceDepth, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         std::cerr << "[Error] SSGI radiance framebuffer is not complete!\n";
@@ -440,6 +447,7 @@ void Renderer::shutdown() {
         glDeleteTextures(1, &ssaoBlurTexture);
         glDeleteTextures(1, &ssaoNoiseTexture);
         glDeleteTextures(1, &ssgiRadianceTexture);
+        glDeleteTextures(1, &ssgiRadianceDepth);
         glDeleteTextures(1, &ssgiTexture);
         glDeleteTextures(1, &ssgiBlurTexture);
         glDeleteTextures(1, &sceneColorTexture);
@@ -447,7 +455,7 @@ void Renderer::shutdown() {
         glDeleteTextures(static_cast<GLsizei>(postProcessTextures.size()), postProcessTextures.data());
     }
     prePassFBO = prePassTexture = prePassDepth = ssaoFBO = ssaoTexture = ssaoBlurFBO = ssaoBlurTexture = ssaoNoiseTexture = 0;
-    ssgiRadianceFBO = ssgiRadianceTexture = ssgiFBO = ssgiTexture = ssgiBlurFBO = ssgiBlurTexture = 0;
+    ssgiRadianceFBO = ssgiRadianceTexture = ssgiRadianceDepth = ssgiFBO = ssgiTexture = ssgiBlurFBO = ssgiBlurTexture = 0;
     sceneColorFBO = sceneColorTexture = sceneDepthTexture = 0;
     postProcessFBOs.fill(0);
     postProcessTextures.fill(0);
@@ -487,6 +495,7 @@ void Renderer::shutdown() {
     ssaoBlurShader.reset();
     ssgiShader.reset();
     ssgiBlurShader.reset();
+    ssgiDebugShader.reset();
     postProcessPassthroughShader.reset();
     postProcessPasses.clear();
 
@@ -813,7 +822,9 @@ void Renderer::resizeSSAOTargets(int width, int height) {
     ssgiWidth = std::max(1, width / 2);
     ssgiHeight = std::max(1, height / 2);
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, ssgiWidth, ssgiHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glBindTexture(GL_TEXTURE_2D, ssgiRadianceDepth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ssgiWidth, ssgiHeight, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
     for (GLuint texture : {ssgiTexture, ssgiBlurTexture}) {
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, ssgiWidth, ssgiHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
@@ -1574,6 +1585,20 @@ bool Renderer::renderScene(Scene& scene, float aspectRatio) {
     renderSSGI(scene, instanceGroups, aspectRatio);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(outputFramebuffer));
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+    if (s.ssgi_debug_view && s.ssgi && ssgiDebugShader && ssgiDebugShader->isValid()) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
+        ssgiDebugShader->use();
+        ssgiDebugShader->set("ssgiInput", 0);
+        ssgiDebugShader->set("displayIntensity", std::max(0.01f, s.ssgi_intensity));
+        renderQuad();
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        return true;
+    }
 
     if (!resizePostProcessTargets(framebufferWidth, framebufferHeight)) {
         return false;

@@ -75,12 +75,14 @@ void main() {
 
             float rayDepth = -rayPosition.z;
             float depthDelta = rayDepth - sceneDepth;
-            float thickness = max(0.15, distanceAlongRay * 0.25);
+            // A wide thickness accepts surfaces far behind the ray and causes
+            // color to leak across unrelated geometry. Keep the depth slab tight.
+            float thickness = max(0.06, distanceAlongRay * 0.08);
 
             if (depthDelta > 0.01 && depthDelta < thickness) {
                 vec3 hitNormal = normalize(hitData.rgb);
                 if (dot(hitNormal, -rayDirection) > 0.0) {
-                    float distFade = 1.0 - smoothstep(0.6, 1.0, t);
+                    float distFade = 1.0 - smoothstep(0.35, 1.0, t);
                     vec2 edgeDist = smoothstep(vec2(0.0), vec2(0.08), sampleUV) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), sampleUV));
                     float edgeFade = edgeDist.x * edgeDist.y;
 
