@@ -37,6 +37,7 @@
 - [ ] Volumetric 렌더링/레이마칭
 - [x] Post-processing
 - [x] Bloom
+- [ ] Godray
 - [ ] 기타 고급 그래픽 기술
 
 #### 투명한 물체
