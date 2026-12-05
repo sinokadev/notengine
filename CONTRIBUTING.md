@@ -57,6 +57,7 @@ Run the relevant built demo or tool and exercise the behavior you changed. The `
 - Follow the formatting produced by `clang-format`; `make format` is required before submitting.
 - Keep public headers under `include/knot/` and implementations under `src/` where appropriate. Add or update API documentation when changing a public interface.
 - Keep shader changes in `shaders/` and verify the affected rendering path in a demo when possible.
+- All demos must use the Apache License, Version 2.0, except `demo/demo.cpp`. (The demo, currently under the Unlicense, will be transitioned to the Apache 2 license in the future.)
 - Keep sample assets and their license/source information accurate. Avoid unrelated generated files and build outputs in a contribution.
 - Update relevant README or `docs/` material when behavior, setup, or public APIs change.
 - Be mindful of portability: the project supports CMake presets for Ninja, Unix Makefiles, and Visual Studio.

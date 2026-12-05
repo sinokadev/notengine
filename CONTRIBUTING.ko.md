@@ -56,6 +56,7 @@ make
 - `clang-format` 결과를 따르고 제출 전에 반드시 `make format`을 실행해 주세요.
 - 공개 헤더는 적절한 경우 `include/knot/`에, 구현부는 `src/`에 둡니다. 공개 인터페이스를 바꾸면 API 문서도 갱신해 주세요.
 - 셰이더 변경은 `shaders/`에 반영하고, 가능하면 관련 데모에서 렌더링 경로를 확인해 주세요.
+- `demo/demo.cpp`를 제외한 모든 데모는 Apache License 2.0을 사용해야 합니다. (현재 Unlicense가 적용된 이 데모는 향후 Apache 2 라이선스로 전환될 예정입니다.)
 - 샘플 에셋과 라이선스·출처 정보를 정확하게 유지해 주세요. 무관한 생성 파일이나 빌드 결과물은 기여에 포함하지 마세요.
 - 동작, 설치 방법, 공개 API가 바뀌면 관련 README나 `docs/` 문서를 갱신해 주세요.
 - 프로젝트는 Ninja, Unix Makefiles, Visual Studio용 CMake 프리셋을 제공하므로 이식성을 고려해 주세요.
