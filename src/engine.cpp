@@ -4,7 +4,8 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
-#include <knot/utility/splash.h>
+
+#include "splash.h"
 
 #include <iostream>
 

@@ -16,6 +16,8 @@
 #include <knot/utility.h>
 #include <knot/utility/mesh_helper.h>
 
+#include "scene_asset_path.h"
+
 namespace knot {
 namespace {
 bool isGLTFPath(const std::string& path) {

@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <string>
 
-#include <knot/loading_image.h>
+#include "loading_image.h"
 
 namespace knot::utility {
 namespace detail {

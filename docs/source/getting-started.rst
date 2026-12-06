@@ -273,9 +273,10 @@ CMake-configured root, or to the process working directory if CMake did not
 configure one.
 
 It is not automatically prepended by every resource-loading function. Scene
-files can refer to it explicitly with the ``{sourceRoot}`` path token; see
-:doc:`api/scene-asset-path`. The runtime shader registry also uses
-SourceRoot-relative keys.
+files can refer to it explicitly with the ``{sourceRoot}`` path token; the
+legacy ``{assetRoot}`` token is also supported. Relative scene asset paths are
+resolved from the scene file's directory. The runtime shader registry also
+uses SourceRoot-relative keys.
 
 The Not Engine source root is separate. Built-in engine resources are resolved
 from this root, which CMake defaults to the Not Engine source directory. It can
