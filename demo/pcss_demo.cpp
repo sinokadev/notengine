@@ -20,8 +20,8 @@
 
 namespace {
 
-void addBox(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& cube, const std::shared_ptr<knot::Shader>& shader,
-            const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color) {
+void addBox(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& cube, const std::shared_ptr<knot::Shader>& shader, const glm::vec3& position,
+            const glm::vec3& scale, const glm::vec3& color) {
     auto material = std::make_shared<knot::PbrMaterial>(shader, color, 0.1f, 0.6f);
     auto object = std::make_shared<knot::Object>(cube, material);
     object->position = position;
@@ -29,8 +29,8 @@ void addBox(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& cube, const s
     scene.getObjectManager().registerObject(object);
 }
 
-void addSphere(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& sphere, const std::shared_ptr<knot::Shader>& shader,
-               const glm::vec3& position, float radius, const glm::vec3& color) {
+void addSphere(knot::Scene& scene, const std::shared_ptr<knot::Mesh>& sphere, const std::shared_ptr<knot::Shader>& shader, const glm::vec3& position,
+               float radius, const glm::vec3& color) {
     auto material = std::make_shared<knot::PbrMaterial>(shader, color, 0.2f, 0.4f);
     auto object = std::make_shared<knot::Object>(sphere, material);
     object->position = position;
@@ -91,12 +91,8 @@ int main() {
     addBox(scene, cubeMesh, shader, glm::vec3(6.0f, 4.28f, -2.0f), glm::vec3(1.6f, 0.6f, 1.6f), glm::vec3(0.9f, 0.4f, 0.6f));
 
     // Directional Light
-    auto dirLight = std::make_shared<knot::DirLight>(
-        glm::vec3(-0.35f, -1.0f, -0.4f),
-        glm::vec3(0.05f),
-        glm::vec3(1.0f, 0.98f, 0.92f),
-        glm::vec3(1.0f)
-    );
+    auto dirLight =
+        std::make_shared<knot::DirLight>(glm::vec3(-0.35f, -1.0f, -0.4f), glm::vec3(0.05f), glm::vec3(1.0f, 0.98f, 0.92f), glm::vec3(1.0f));
     scene.getLightManager().registerLight(dirLight);
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 3.5f, 8.5f), 55.0f);
@@ -111,8 +107,7 @@ int main() {
     const auto updateTitle = [&] {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
-        ss << "Not Engine | PCSS: " << (knot::s.pcss ? "ON [P]" : "OFF (PCF) [P]")
-           << " | LightSize: " << knot::s.pcss_light_size << " [K/L]"
+        ss << "Not Engine | PCSS: " << (knot::s.pcss ? "ON [P]" : "OFF (PCF) [P]") << " | LightSize: " << knot::s.pcss_light_size << " [K/L]"
            << " | PCF Samples: " << knot::s.pcss_pcf_samples << " [N/M]";
         glfwSetWindowTitle(engine.getWindow().getHandle(), ss.str().c_str());
     };

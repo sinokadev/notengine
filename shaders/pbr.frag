@@ -227,10 +227,7 @@ vec2 getReceiverPlaneDepthBias(vec3 projCoords) {
     float det = dx.x * dy.y - dx.y * dy.x;
     if (abs(det) < 0.0000001)
         return vec2(0.0);
-    vec2 bias = vec2(
-        (dy.y * dx.z - dx.y * dy.z) / det,
-        (dx.x * dy.z - dy.x * dx.z) / det
-    );
+    vec2 bias = vec2((dy.y * dx.z - dx.y * dy.z) / det, (dx.x * dy.z - dy.x * dx.z) / det);
     // Clamp to prevent light leaks on silhouette edges where dz/duv explodes
     // Large UV slopes amplify tiny screen-space derivatives across a wide PCSS
     // kernel and create visible bands/light leaks on grazing receivers.
@@ -335,8 +332,7 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
     float receiverDistance = dirShadowNearPlane + currentDepth * depthRange;
     float blockerDistance = dirShadowNearPlane + avgBlockerDepth * depthRange;
     float lightWidth = sourceRadius * dirShadowFrustumWidth;
-    float penumbraRadius = ((receiverDistance - blockerDistance) * lightWidth) /
-                           (max(blockerDistance, 0.001) * max(dirShadowFrustumWidth, 0.001));
+    float penumbraRadius = ((receiverDistance - blockerDistance) * lightWidth) / (max(blockerDistance, 0.001) * max(dirShadowFrustumWidth, 0.001));
     // Do not let the filter footprint exceed the configured virtual emitter;
     // the previous 3x cap made shadows look like a broad post-process blur.
     float maxPenumbraRadius = sourceRadius;
