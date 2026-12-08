@@ -168,11 +168,16 @@ vec3 computeFresnelWithRoughness(float cosTheta, vec3 baseReflectivity, float ro
 }
 
 vec3 boxProjectedDirection(vec3 worldPosition, vec3 reflectionDirection) {
-    vec3 safeDirection = mix(vec3(0.00001), reflectionDirection, greaterThan(abs(reflectionDirection), vec3(0.00001)));
+    const float directionEpsilon = 0.00001;
+    vec3 directionSign = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(reflectionDirection, vec3(0.0)));
+    vec3 safeDirection = directionSign * max(abs(reflectionDirection), vec3(directionEpsilon));
     vec3 firstPlane = (reflectionProbeBoundsMin - worldPosition) / safeDirection;
     vec3 secondPlane = (reflectionProbeBoundsMax - worldPosition) / safeDirection;
     vec3 furthestPlane = max(firstPlane, secondPlane);
-    float distanceToBox = min(min(furthestPlane.x, furthestPlane.y), furthestPlane.z);
+    // A ray parallel to a box face never exits through that axis. Treat that
+    // axis as unbounded instead of letting epsilon division create a false hit.
+    furthestPlane = mix(furthestPlane, vec3(1.0e30), lessThan(abs(reflectionDirection), vec3(directionEpsilon)));
+    float distanceToBox = max(min(min(furthestPlane.x, furthestPlane.y), furthestPlane.z), 0.0);
     return normalize(worldPosition + reflectionDirection * distanceToBox - reflectionProbePosition);
 }
 
