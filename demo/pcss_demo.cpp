@@ -108,7 +108,7 @@ int main() {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
         ss << "Not Engine | PCSS: " << (knot::engine_settings.pcss ? "ON [P]" : "OFF (PCF) [P]")
-           << " | Emitter: " << knot::engine_settings.pcss_light_size * knot::directional_shadow_frustum_width << " world units [K/L]"
+           << " | Emitter: " << knot::engine_settings.pcss_light_size * knot::engine_settings.directional_shadow_frustum_width << " world units [K/L]"
            << " | PCF Samples: " << knot::engine_settings.pcss_pcf_samples << " [N/M]";
         glfwSetWindowTitle(engine.getWindow().getHandle(), ss.str().c_str());
     };
@@ -135,13 +135,13 @@ int main() {
                 } else if (event.key == knot::ScanCode::K) {
                     knot::engine_settings.pcss_light_size = std::max(0.005f, knot::engine_settings.pcss_light_size - 0.005f);
                     updateTitle();
-                    std::cout << "Emitter width: " << knot::engine_settings.pcss_light_size * knot::directional_shadow_frustum_width
+                    std::cout << "Emitter width: " << knot::engine_settings.pcss_light_size * knot::engine_settings.directional_shadow_frustum_width
                               << " world units\n";
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::L) {
                     knot::engine_settings.pcss_light_size = std::min(0.1f, knot::engine_settings.pcss_light_size + 0.005f);
                     updateTitle();
-                    std::cout << "Emitter width: " << knot::engine_settings.pcss_light_size * knot::directional_shadow_frustum_width
+                    std::cout << "Emitter width: " << knot::engine_settings.pcss_light_size * knot::engine_settings.directional_shadow_frustum_width
                               << " world units\n";
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::N) {

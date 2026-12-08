@@ -1228,12 +1228,13 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         shader->set("pcssEnabled", engine_settings.pcss);
         // Keep the public setting as a fraction of the shadow frustum width;
         // the shader receives the corresponding world-space emitter width.
-        shader->set("pcssLightWorldSize", std::max(0.0f, engine_settings.pcss_light_size) * directional_shadow_frustum_width);
+        const float shadowFrustumWidth = std::max(engine_settings.directional_shadow_frustum_width, 0.001f);
+        shader->set("pcssLightWorldSize", std::max(0.0f, engine_settings.pcss_light_size) * shadowFrustumWidth);
         shader->set("pcssBlockerSamples", std::clamp(engine_settings.pcss_blocker_samples, 4, 64));
         shader->set("pcssPCFSamples", std::clamp(engine_settings.pcss_pcf_samples, 4, 64));
         shader->set("dirShadowNearPlane", directionalShadowNearPlane);
         shader->set("dirShadowFarPlane", directionalShadowFarPlane);
-        shader->set("dirShadowFrustumWidth", directional_shadow_frustum_width);
+        shader->set("dirShadowFrustumWidth", shadowFrustumWidth);
 
         glActiveTexture(GL_TEXTURE13);
         glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
@@ -1952,7 +1953,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     }
 
     // Build the directional light's orthographic view-projection matrix.
-    const float halfFrustumWidth = directional_shadow_frustum_width * 0.5f;
+    const float halfFrustumWidth = std::max(engine_settings.directional_shadow_frustum_width, 0.001f) * 0.5f;
     glm::mat4 lightProjection =
         glm::ortho(-halfFrustumWidth, halfFrustumWidth, -halfFrustumWidth, halfFrustumWidth, directionalShadowNearPlane, directionalShadowFarPlane);
 

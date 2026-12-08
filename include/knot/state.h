@@ -4,9 +4,6 @@
 
 namespace knot {
 
-/** @brief World-space width of the orthographic directional shadow frustum. */
-inline constexpr float directional_shadow_frustum_width = 30.0f;
-
 /** @brief Runtime feature switches and shadow quality settings for the renderer. */
 struct EngineSettings {
     /** @brief Default near clipping plane distance for cameras. */
@@ -63,6 +60,8 @@ struct EngineSettings {
     float ambient = 1.0f;
     /** @brief Resolution of the directional shadow map in pixels. */
     unsigned int dir_shadow_res = 2048;
+    /** @brief World-space width of the orthographic directional shadow frustum. */
+    float directional_shadow_frustum_width = 30.0f;
     /** @brief Resolution of each point-light shadow face in pixels. */
     unsigned int point_shadow_res = 512;
 
