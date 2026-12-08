@@ -164,10 +164,6 @@ add_executable(ssgi_demo EXCLUDE_FROM_ALL demo/ssgi_demo.cpp)
 target_link_libraries(ssgi_demo PRIVATE notengine)
 set_target_properties(ssgi_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-add_executable(ssgi_comparison_demo EXCLUDE_FROM_ALL demo/ssgi_comparison_demo.cpp)
-target_link_libraries(ssgi_comparison_demo PRIVATE notengine)
-set_target_properties(ssgi_comparison_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 add_executable(bloom_demo EXCLUDE_FROM_ALL demo/bloom_demo.cpp)
 target_link_libraries(bloom_demo PRIVATE notengine)
 set_target_properties(bloom_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
