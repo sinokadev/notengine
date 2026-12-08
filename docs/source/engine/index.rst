@@ -6,4 +6,5 @@ Engine behavior
 .. toctree::
    :maxdepth: 2
 
+   instancing
    post-processing

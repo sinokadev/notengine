@@ -14,6 +14,7 @@ struct EngineSettings {
     unsigned int particle_min_count = 1;
     unsigned int particle_max_count = 1u << 20u;
 
+    /** @brief Minimum number of objects sharing a model before using instanced rendering. */
     std::size_t renderer_instance_threshold = 4;
     static constexpr int renderer_max_point_shadows = 4;
     float renderer_min_point_shadow_contribution = 0.01f; // not use
