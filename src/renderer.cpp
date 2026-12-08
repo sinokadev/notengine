@@ -106,8 +106,15 @@ bool Renderer::init(GLADloadfunc loadProc) {
 
     GLint maxTextureSize = 0;
     GLint maxCubeMapSize = 0;
+    GLint maxFragmentTextureUnits = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
     glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &maxCubeMapSize);
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxFragmentTextureUnits);
+    if (maxFragmentTextureUnits < 18) {
+        std::cerr << "[Error] Directional shadow samplers require at least 18 fragment texture units; available: " << maxFragmentTextureUnits
+                  << std::endl;
+        return false;
+    }
     if (maxTextureSize > 0 && config.dir_shadow_res > static_cast<unsigned int>(maxTextureSize)) {
         std::cerr << "[Error] dir_shadow_res (" << config.dir_shadow_res << ") exceeds GL_MAX_TEXTURE_SIZE (" << maxTextureSize << ")" << std::endl;
         return false;
@@ -119,10 +126,17 @@ bool Renderer::init(GLADloadfunc loadProc) {
     }
 
     dirShadowRes = config.dir_shadow_res;
+    dirShadowCascadeCount = config.dir_shadow_cascade_count;
     pointShadowRes = config.point_shadow_res;
 
     if (!ShaderManager::get().init()) {
         dirShadowRes = 0;
+        dirShadowCascadeCount = 0;
+        dirLightSpaceMatrices.fill(glm::mat4(1.0f));
+        dirShadowCascadeSplits.fill(0.0f);
+        dirShadowCascadeNear.fill(0.0f);
+        dirShadowCascadeFar.fill(0.0f);
+        dirShadowCascadeWidth.fill(0.0f);
         pointShadowRes = 0;
         ShaderManager::get().shutdown();
         return false;
@@ -157,28 +171,39 @@ bool Renderer::init(GLADloadfunc loadProc) {
     // Shadow Map
     glGenFramebuffers(1, &depthMapFBO);
 
-    // depth map texture gen (sampler2DShadow: comparison mode for PCF)
+    // Directional shadow cascades are stored in a depth texture array.
     glGenTextures(1, &depthMap);
-    glBindTexture(GL_TEXTURE_2D, depthMap);
-    // Immutable storage is required so the same depth image can be exposed
-    // through a non-comparison texture view for the PCSS blocker search.
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT24, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
+    glBindTexture(GL_TEXTURE_2D_ARRAY, depthMap);
+    glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_DEPTH_COMPONENT24, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes),
+                   static_cast<GLsizei>(dirShadowCascadeCount));
 
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_BORDER);
+
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+
+    float borderColor[] = {1.0f, 1.0f, 1.0f, 1.0f};
+    glTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BORDER_COLOR, borderColor);
+
+    // Layer-zero views preserve the legacy single-map sampler path when CSM is disabled.
+    glGenTextures(1, &legacyDepthMap);
+    glTextureView(legacyDepthMap, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
+    glBindTexture(GL_TEXTURE_2D, legacyDepthMap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-
-    float borderColor[] = {1.0f, 1.0f, 1.0f, 1.0f};
     glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
 
-    // Raw depth texture view (sampler2D: no comparison, for PCSS blocker search)
-    glGenTextures(1, &depthMapRaw);
-    glTextureView(depthMapRaw, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
-    glBindTexture(GL_TEXTURE_2D, depthMapRaw);
+    glGenTextures(1, &legacyDepthMapRaw);
+    glTextureView(legacyDepthMapRaw, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
+    glBindTexture(GL_TEXTURE_2D, legacyDepthMapRaw);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
@@ -186,16 +211,29 @@ bool Renderer::init(GLADloadfunc loadProc) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
     glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
 
+    // Raw depth texture view (sampler2DArray: no comparison, for PCSS blocker search)
+    glGenTextures(1, &depthMapRaw);
+    glTextureView(depthMapRaw, GL_TEXTURE_2D_ARRAY, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, dirShadowCascadeCount);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapRaw);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    glTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BORDER_COLOR, borderColor);
+
     // depth map bind
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
 
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
+    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, 0);
 
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         std::cerr << "[Error] Shadow framebuffer is not complete!\n";
+        shutdown();
+        return false;
     } else {
         glClear(GL_DEPTH_BUFFER_BIT);
     }
@@ -516,11 +554,13 @@ void Renderer::shutdown() {
     if (hasContext) {
         glDeleteFramebuffers(1, &depthMapFBO);
         glDeleteFramebuffers(1, &pointDepthFBO);
+        glDeleteTextures(1, &legacyDepthMapRaw);
+        glDeleteTextures(1, &legacyDepthMap);
         glDeleteTextures(1, &depthMapRaw);
         glDeleteTextures(1, &depthMap);
         glDeleteTextures(1, &pointDepthMap);
     }
-    depthMapFBO = depthMap = depthMapRaw = pointDepthFBO = pointDepthMap = 0;
+    depthMapFBO = depthMap = depthMapRaw = legacyDepthMap = legacyDepthMapRaw = pointDepthFBO = pointDepthMap = 0;
     dirShadowRes = 0;
     pointShadowRes = 0;
     pointShadowCount = 0;
@@ -1246,12 +1286,20 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         // Bind the directional and point shadow maps.
         // Shadow map
         glActiveTexture(GL_TEXTURE11);
-        glBindTexture(GL_TEXTURE_2D, depthMap);
-        shader->set("shadowMap", 11);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, depthMap);
+        shader->set("csmShadowMap", 11);
 
         glActiveTexture(GL_TEXTURE6);
-        glBindTexture(GL_TEXTURE_2D, depthMapRaw);
-        shader->set("shadowMapRaw", 6);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapRaw);
+        shader->set("csmShadowMapRaw", 6);
+
+        glActiveTexture(GL_TEXTURE16);
+        glBindTexture(GL_TEXTURE_2D, legacyDepthMap);
+        shader->set("legacyShadowMap", 16);
+
+        glActiveTexture(GL_TEXTURE17);
+        glBindTexture(GL_TEXTURE_2D, legacyDepthMapRaw);
+        shader->set("legacyShadowMapRaw", 17);
 
         glActiveTexture(GL_TEXTURE12);
         glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
@@ -1268,9 +1316,20 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         shader->set("pcssLightWorldSize", sanitizeNonNegative(runtime_settings.pcss_light_size, 0.005f) * shadowFrustumWidth);
         shader->set("pcssBlockerSamples", std::clamp(runtime_settings.pcss_blocker_samples, 4, 64));
         shader->set("pcssPCFSamples", std::clamp(runtime_settings.pcss_pcf_samples, 4, 64));
-        shader->set("dirShadowNearPlane", directionalShadowNearPlane);
-        shader->set("dirShadowFarPlane", directionalShadowFarPlane);
-        shader->set("dirShadowFrustumWidth", shadowFrustumWidth);
+        shader->set("dirShadowNearPlane", runtime_settings.csm ? directionalShadowNearPlane : legacyDirShadowNearPlane);
+        shader->set("dirShadowFarPlane", runtime_settings.csm ? directionalShadowFarPlane : legacyDirShadowFarPlane);
+        shader->set("dirShadowFrustumWidth", runtime_settings.csm ? shadowFrustumWidth : legacyDirShadowFrustumWidth);
+        shader->set("csmEnabled", runtime_settings.csm);
+        shader->set("dirShadowCascadeCount", runtime_settings.csm ? static_cast<int>(dirShadowCascadeCount) : 1);
+        shader->set("csmViewMatrix", scene.getCamera().getViewMatrix());
+        shader->set("legacyDirLightSpaceMatrix", dirLightSpaceMatrices[0]);
+        for (unsigned int cascade = 0; cascade < EngineConfig::renderer_max_dir_shadow_cascades; ++cascade) {
+            shader->set("dirLightSpaceMatrix[" + std::to_string(cascade) + "]", dirLightSpaceMatrices[cascade]);
+            shader->set("dirShadowCascadeSplits[" + std::to_string(cascade) + "]", dirShadowCascadeSplits[cascade]);
+            shader->set("dirShadowCascadeNear[" + std::to_string(cascade) + "]", dirShadowCascadeNear[cascade]);
+            shader->set("dirShadowCascadeFar[" + std::to_string(cascade) + "]", dirShadowCascadeFar[cascade]);
+            shader->set("dirShadowCascadeWidth[" + std::to_string(cascade) + "]", dirShadowCascadeWidth[cascade]);
+        }
 
         glActiveTexture(GL_TEXTURE13);
         glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
@@ -1306,8 +1365,6 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         shader->set("maxReflectionLOD", 4.0f);
 
         shader->set("ambientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
-
-        shader->set("lightSpaceMatrix", lightSpaceMatrix);
     };
 
     struct TranslucentDraw {
@@ -1970,7 +2027,7 @@ bool Renderer::captureReflectionProbe(Scene& scene) {
 }
 
 void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
-    if (!dirShadowShader || !dirShadowShader->isValid())
+    if (!dirShadowShader || !dirShadowShader->isValid() || dirShadowRes == 0 || dirShadowCascadeCount == 0)
         return;
 
     const auto dirLights = scene.getLightManager().getDirLights();
@@ -1988,37 +2045,216 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         lightDir = glm::normalize(lightDir);
     }
 
-    // Build the directional light's orthographic view-projection matrix.
-    const float halfFrustumWidth = sanitizeAtLeast(runtime_settings.dir_shadow_frustum_width, 0.1f, 30.0f) * 0.5f;
-    glm::mat4 lightProjection =
-        glm::ortho(-halfFrustumWidth, halfFrustumWidth, -halfFrustumWidth, halfFrustumWidth, directionalShadowNearPlane, directionalShadowFarPlane);
+    if (!runtime_settings.csm) {
+        glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
+        if (std::abs(glm::dot(lightDir, lightUpHint)) > 0.99f) {
+            lightUpHint = glm::vec3(1.0f, 0.0f, 0.0f);
+        }
+        const glm::vec3 lightRight = glm::normalize(glm::cross(lightDir, lightUpHint));
+        const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
+        const float frustumWidth = sanitizeAtLeast(runtime_settings.dir_shadow_frustum_width, 0.1f, 30.0f);
+        const float halfFrustumWidth = frustumWidth * 0.5f;
+        const float texelWorldSize = frustumWidth / static_cast<float>(dirShadowRes);
+        const glm::vec3 cameraTarget = scene.getCamera().position;
+        const float centerX = std::floor(glm::dot(cameraTarget, lightRight) / texelWorldSize + 0.5f) * texelWorldSize;
+        const float centerY = std::floor(glm::dot(cameraTarget, lightUp) / texelWorldSize + 0.5f) * texelWorldSize;
 
-    glm::vec3 lightPos = -lightDir * 10.0f;
-    glm::vec3 target = glm::vec3(0.0f);
-    glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
-    if (std::abs(glm::dot(lightDir, up)) > 0.99f) {
-        up = glm::vec3(0.0f, 0.0f, 1.0f);
+        float minZ = std::numeric_limits<float>::max();
+        float maxZ = std::numeric_limits<float>::lowest();
+        bool hasCasters = false;
+        for (const auto& [model, instances] : instanceGroups) {
+            if (!model)
+                continue;
+            for (const VisibleInstance& instance : instances) {
+                if (!instance.object)
+                    continue;
+
+                const glm::vec3 center = glm::vec3(instance.worldMatrix * glm::vec4(model->boundsCenter, 1.0f));
+                const glm::mat3 linear(instance.worldMatrix);
+                const glm::mat3 gram = glm::transpose(linear) * linear;
+                float maxRowSum = 0.0f;
+                for (int row = 0; row < 3; ++row) {
+                    float rowSum = 0.0f;
+                    for (int col = 0; col < 3; ++col) {
+                        rowSum += std::abs(gram[col][row]);
+                    }
+                    maxRowSum = std::max(maxRowSum, rowSum);
+                }
+                const float radius = model->boundsRadius * std::sqrt(maxRowSum);
+                const float centerZ = glm::dot(center, lightDir);
+                minZ = std::min(minZ, centerZ - radius);
+                maxZ = std::max(maxZ, centerZ + radius);
+                hasCasters = true;
+            }
+        }
+
+        if (!hasCasters) {
+            const float targetZ = glm::dot(cameraTarget, lightDir);
+            minZ = targetZ - 50.0f;
+            maxZ = targetZ + 50.0f;
+        }
+
+        const float depthRange = std::max(maxZ - minZ, 0.001f);
+        constexpr float depthPadding = 50.0f;
+        const glm::vec3 eye = lightRight * centerX + lightUp * centerY + lightDir * (minZ - depthPadding);
+        const glm::mat4 lightView = glm::lookAt(eye, eye + lightDir, lightUp);
+        legacyDirShadowNearPlane = 0.1f;
+        legacyDirShadowFarPlane = depthRange + 2.0f * depthPadding;
+        legacyDirShadowFrustumWidth = frustumWidth;
+        const glm::mat4 lightProjection =
+            glm::ortho(-halfFrustumWidth, halfFrustumWidth, -halfFrustumWidth, halfFrustumWidth, legacyDirShadowNearPlane, legacyDirShadowFarPlane);
+
+        dirLightSpaceMatrices[0] = lightProjection * lightView;
+
+        glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
+        glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, 0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_CLAMP);
+
+        dirShadowShader->use();
+        dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[0]);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1.1f, 1.0f);
+        renderShadowObjects(instanceGroups, dirShadowShader);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_DEPTH_CLAMP);
+
+        glBindVertexArray(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+        return;
     }
 
-    glm::mat4 lightView = glm::lookAt(lightPos, target, up);
+    const Camera& camera = scene.getCamera();
+    const float nearPlane = std::max(camera.nearPlane, 0.0001f);
+    const float farPlane = std::max(camera.farPlane, nearPlane + 0.0001f);
+    const float splitLambda = std::clamp(runtime_settings.dir_shadow_cascade_split_lambda, 0.0f, 1.0f);
+    const unsigned int cascadeCount = std::min(runtime_settings.csm ? dirShadowCascadeCount : 1u, EngineConfig::renderer_max_dir_shadow_cascades);
 
-    lightSpaceMatrix = lightProjection * lightView;
+    dirShadowCascadeSplits.fill(farPlane);
+    dirShadowCascadeSplits[cascadeCount - 1] = farPlane;
+    for (unsigned int i = 1; i < cascadeCount; ++i) {
+        const float fraction = static_cast<float>(i) / static_cast<float>(cascadeCount);
+        const float uniformSplit = nearPlane + (farPlane - nearPlane) * fraction;
+        const float logarithmicSplit = nearPlane * std::pow(farPlane / nearPlane, fraction);
+        dirShadowCascadeSplits[i - 1] = std::clamp(splitLambda * logarithmicSplit + (1.0f - splitLambda) * uniformSplit, nearPlane, farPlane);
+    }
 
-    // Render the directional shadow map.
+    const float aspectRatio =
+        framebufferWidth > 0 && framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
+    const glm::mat4 inverseCamera = glm::inverse(camera.getProjectionMatrix(aspectRatio) * camera.getViewMatrix());
+
+    const std::array<glm::vec4, 8> ndcCorners = {{
+        {-1.0f, -1.0f, -1.0f, 1.0f},
+        {1.0f, -1.0f, -1.0f, 1.0f},
+        {1.0f, 1.0f, -1.0f, 1.0f},
+        {-1.0f, 1.0f, -1.0f, 1.0f},
+        {-1.0f, -1.0f, 1.0f, 1.0f},
+        {1.0f, -1.0f, 1.0f, 1.0f},
+        {1.0f, 1.0f, 1.0f, 1.0f},
+        {-1.0f, 1.0f, 1.0f, 1.0f},
+    }};
+
+    std::array<glm::vec3, 8> fullCorners;
+    for (unsigned int i = 0; i < fullCorners.size(); ++i) {
+        glm::vec4 world = inverseCamera * ndcCorners[i];
+        fullCorners[i] = glm::vec3(world) / world.w;
+    }
+
+    glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
+    if (std::abs(glm::dot(lightDir, lightUpHint)) > 0.99f) {
+        lightUpHint = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    const glm::vec3 lightRight = glm::normalize(glm::cross(lightDir, lightUpHint));
+    const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
+    // Casters sitting between the light and the camera slice still need to land in the map.
+    // The eye is pulled back by the camera far distance; the ortho range itself stays on the slice
+    // so depth precision is not spent on that empty gap. GL_DEPTH_CLAMP keeps the nearer casters.
+    const float casterReach = std::max(farPlane, 1.0f);
+
     glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-    glClear(GL_DEPTH_BUFFER_BIT);
-
     glEnable(GL_DEPTH_CLAMP);
-
     dirShadowShader->use();
-
-    dirShadowShader->set("lightSpaceMatrix", lightSpaceMatrix);
-
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.1f, 1.0f);
 
-    renderShadowObjects(instanceGroups, dirShadowShader);
+    float previousSplit = nearPlane;
+    for (unsigned int cascade = 0; cascade < cascadeCount; ++cascade) {
+        const float farSplit = dirShadowCascadeSplits[cascade];
+        const float nearRatio = (previousSplit - nearPlane) / (farPlane - nearPlane);
+        const float farRatio = (farSplit - nearPlane) / (farPlane - nearPlane);
+
+        std::array<glm::vec3, 8> cascadeCorners;
+        for (unsigned int corner = 0; corner < 4; ++corner) {
+            const glm::vec3 nearCorner = glm::mix(fullCorners[corner], fullCorners[corner + 4], nearRatio);
+            cascadeCorners[corner] = nearCorner;
+            cascadeCorners[corner + 4] = glm::mix(fullCorners[corner], fullCorners[corner + 4], farRatio);
+        }
+
+        glm::vec3 center(0.0f);
+        for (const glm::vec3& corner : cascadeCorners) {
+            center += corner;
+        }
+        center /= static_cast<float>(cascadeCorners.size());
+
+        float minX = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float minY = std::numeric_limits<float>::max();
+        float maxY = std::numeric_limits<float>::lowest();
+        float minZ = std::numeric_limits<float>::max();
+        float maxZ = std::numeric_limits<float>::lowest();
+        for (const glm::vec3& corner : cascadeCorners) {
+            const glm::vec3 relative = corner - center;
+            minX = std::min(minX, glm::dot(relative, lightRight));
+            maxX = std::max(maxX, glm::dot(relative, lightRight));
+            minY = std::min(minY, glm::dot(relative, lightUp));
+            maxY = std::max(maxY, glm::dot(relative, lightUp));
+            const float lightZ = -glm::dot(relative, lightDir);
+            minZ = std::min(minZ, lightZ);
+            maxZ = std::max(maxZ, lightZ);
+        }
+
+        const float zRange = std::max(maxZ - minZ, 0.001f);
+        const float receiverPad = std::min(std::max(zRange * 0.1f, 0.5f), casterReach * 0.5f);
+        float extent = std::max(maxX - minX, maxY - minY);
+        extent = std::max(extent, 0.001f);
+        const float shadowMapSize = static_cast<float>(dirShadowRes);
+        extent += extent / shadowMapSize * 2.0f;
+
+        const float texelWorld = extent / shadowMapSize;
+        float centerX = std::floor(((minX + maxX) * 0.5f) / texelWorld) * texelWorld;
+        float centerY = std::floor(((minY + maxY) * 0.5f) / texelWorld) * texelWorld;
+        const float halfExtent = extent * 0.5f;
+
+        // glm::ortho takes positive distances. Light-view z is negative in front of the eye,
+        // so the old path (passing that z through as near/far) projected every receiver outside [0, 1].
+        const float pullback = maxZ + casterReach;
+        const glm::vec3 eye = center - lightDir * pullback;
+        const glm::mat4 lightView = glm::lookAt(eye, eye + lightDir, lightUp);
+        const float zNear = std::max(casterReach - receiverPad, 0.05f);
+        const float zFar = std::max(pullback - minZ + receiverPad, zNear + 0.1f);
+        const glm::mat4 lightProjection =
+            glm::ortho(centerX - halfExtent, centerX + halfExtent, centerY - halfExtent, centerY + halfExtent, zNear, zFar);
+        dirLightSpaceMatrices[cascade] = lightProjection * lightView;
+        dirShadowCascadeNear[cascade] = zNear;
+        dirShadowCascadeFar[cascade] = zFar;
+        dirShadowCascadeWidth[cascade] = extent;
+
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
+        glClear(GL_DEPTH_BUFFER_BIT);
+        dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[cascade]);
+        renderShadowObjects(instanceGroups, dirShadowShader);
+        previousSplit = farSplit;
+    }
+
+    for (unsigned int cascade = cascadeCount; cascade < EngineConfig::renderer_max_dir_shadow_cascades; ++cascade) {
+        dirLightSpaceMatrices[cascade] = dirLightSpaceMatrices[cascadeCount - 1];
+        dirShadowCascadeNear[cascade] = dirShadowCascadeNear[cascadeCount - 1];
+        dirShadowCascadeFar[cascade] = dirShadowCascadeFar[cascadeCount - 1];
+        dirShadowCascadeWidth[cascade] = dirShadowCascadeWidth[cascadeCount - 1];
+    }
 
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_DEPTH_CLAMP);
@@ -2083,7 +2319,10 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
         pointShadowCount = 0;
         if (depthMapFBO != 0) {
             glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-            glClear(GL_DEPTH_BUFFER_BIT);
+            for (unsigned int cascade = 0; cascade < dirShadowCascadeCount; ++cascade) {
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
+                glClear(GL_DEPTH_BUFFER_BIT);
+            }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
         return;

@@ -61,6 +61,10 @@ bool validateEngineConfig(const EngineConfig& config, std::string* errorMessage)
         return failValidation(errorMessage, "dir_shadow_res must be between 1 and INT_MAX");
     }
 
+    if (config.dir_shadow_cascade_count == 0 || config.dir_shadow_cascade_count > EngineConfig::renderer_max_dir_shadow_cascades) {
+        return failValidation(errorMessage, "dir_shadow_cascade_count must be between 1 and 4");
+    }
+
     if (config.point_shadow_res == 0 || config.point_shadow_res > kMaxGlSize) {
         return failValidation(errorMessage, "point_shadow_res must be between 1 and INT_MAX");
     }

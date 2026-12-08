@@ -74,6 +74,14 @@ struct EngineConfig {
      *           runtime without recreating renderer shadow resources. Requires >= 1 and <= GL_MAX_TEXTURE_SIZE. */
     unsigned int dir_shadow_res = 2048;
 
+    /** @brief Number of camera-fitted directional shadow cascades.
+     *  @details Allocates a 2D texture array and one framebuffer layer per cascade during Renderer::init().
+     *           Requires between 1 and 4. */
+    unsigned int dir_shadow_cascade_count = 4;
+
+    /** @brief Maximum supported directional-shadow cascade count. */
+    static constexpr unsigned int renderer_max_dir_shadow_cascades = 4;
+
     /** @brief Resolution of each point-light shadow cubemap face in pixels.
      *  @details Allocates cubemap-array GPU storage (`glTexImage3D`) when point shadows are allocated; cannot be
      *           changed at runtime without recreating shadow resources. Requires >= 1 and <= GL_MAX_CUBE_MAP_TEXTURE_SIZE. */
@@ -91,6 +99,10 @@ struct EngineConfig {
  *       instance isolation within a single process is not supported.
  */
 struct RuntimeSettings {
+    /** @brief Enables camera-fitted cascaded directional shadows.
+     *  @details When false, the directional shadow pass uses only cascade 0; applied next frame. */
+    bool csm = true;
+
     /** @brief Enables rendering of the environment skybox.
      *  @details Applied next frame in Renderer::renderSkybox(); zero reallocation cost. */
     bool skymap = true;
@@ -141,10 +153,14 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float dir_shadow_slope_bias = 0.0025f;
 
-    /** @brief Orthographic frustum width (in world units) covered by the directional shadow map.
-     *  @details Applied next frame to both the directional light orthographic projection and PCSS penumbra scaling;
-     *           clamped to >= 0.1f. */
-    float dir_shadow_frustum_width = 30.0f;
+    /** @brief Reference world width used to turn pcss_light_size into an emitter diameter.
+     *  @details Directional shadow coverage is the camera-fitted cascade, not this width.
+     *           Applied next frame via the PCSS light-size uniform; clamped to >= 0.1f. */
+    float dir_shadow_frustum_width = 80.0f;
+
+    /** @brief Blend between practical and logarithmic directional-shadow cascade splits.
+     *  @details Applied next frame when cascade distances are recalculated; clamped to [0, 1]. */
+    float dir_shadow_cascade_split_lambda = 0.65f;
 
     /** @brief Minimum point-shadow depth bias in world units.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
