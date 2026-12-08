@@ -433,4 +433,47 @@ inline ScanCode convertGlfwToKnotScancode(int glfwKey) {
     }
     return detail::getGlfwToScanCodeTable()[glfwKey];
 }
+
+/** @brief Remaps a QWERTY scancode to its Colemak key.
+ *  @details Scancodes without a Colemak remapping are returned unchanged. */
+inline ScanCode convertToColemak(ScanCode scancode) {
+    switch (scancode) {
+    case ScanCode::E:
+        return ScanCode::F;
+    case ScanCode::R:
+        return ScanCode::P;
+    case ScanCode::T:
+        return ScanCode::G;
+    case ScanCode::Y:
+        return ScanCode::J;
+    case ScanCode::U:
+        return ScanCode::L;
+    case ScanCode::I:
+        return ScanCode::U;
+    case ScanCode::O:
+        return ScanCode::Y;
+    case ScanCode::P:
+        return ScanCode::SEMICOLON;
+    case ScanCode::S:
+        return ScanCode::R;
+    case ScanCode::D:
+        return ScanCode::S;
+    case ScanCode::F:
+        return ScanCode::T;
+    case ScanCode::G:
+        return ScanCode::D;
+    case ScanCode::J:
+        return ScanCode::N;
+    case ScanCode::K:
+        return ScanCode::E;
+    case ScanCode::L:
+        return ScanCode::I;
+    case ScanCode::SEMICOLON:
+        return ScanCode::O;
+    case ScanCode::N:
+        return ScanCode::K;
+    default:
+        return scancode;
+    }
+}
 } // namespace knot

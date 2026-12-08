@@ -1,4 +1,5 @@
 #include <knot/window.h>
+#include <knot/state.h>
 
 #include <iostream>
 
@@ -131,6 +132,9 @@ void Window::keyCallback_glfw(GLFWwindow* window, int key, int scancode, int act
     }
 
     ScanCode knotScancode = convertGlfwToKnotScancode(key);
+    if (engine_settings.is_colemak) {
+        knotScancode = convertToColemak(knotScancode);
+    }
 
     self->keyInputCallback(knotScancode, (KeyState)action);
 }
