@@ -37,8 +37,8 @@ struct EngineSettings {
 
     /** @brief Enables the environment sky map. */
     bool skymap = true;
-    /** @brief Interprets keyboard input using the Colemak layout.
-     *  @details Remaps each incoming QWERTY scancode to its corresponding Colemak key before invoking the input callback.
+    /** @brief Reverses host-side Colemak keyboard remapping for key input.
+     *  @details Maps each incoming Colemak key to the QWERTY physical key position before invoking the input callback.
      *  @warning Experimental temporary feature. */
     bool is_colemak = false;
     /** @brief Enables shadow rendering. */

@@ -434,8 +434,8 @@ inline ScanCode convertGlfwToKnotScancode(int glfwKey) {
     return detail::getGlfwToScanCodeTable()[glfwKey];
 }
 
-/** @brief Remaps a QWERTY scancode to its Colemak key.
- *  @details Scancodes without a Colemak remapping are returned unchanged. */
+/** @brief Remaps a QWERTY physical key position to its Colemak key.
+ *  @details Useful when an application wants to emulate Colemak from QWERTY input. */
 inline ScanCode convertToColemak(ScanCode scancode) {
     switch (scancode) {
     case ScanCode::E:
@@ -472,6 +472,49 @@ inline ScanCode convertToColemak(ScanCode scancode) {
         return ScanCode::O;
     case ScanCode::N:
         return ScanCode::K;
+    default:
+        return scancode;
+    }
+}
+
+/** @brief Reverses a Colemak key to its QWERTY physical key position.
+ *  @details Use when the host has already translated physical keys through Colemak. */
+inline ScanCode convertFromColemak(ScanCode scancode) {
+    switch (scancode) {
+    case ScanCode::F:
+        return ScanCode::E;
+    case ScanCode::P:
+        return ScanCode::R;
+    case ScanCode::G:
+        return ScanCode::T;
+    case ScanCode::J:
+        return ScanCode::Y;
+    case ScanCode::L:
+        return ScanCode::U;
+    case ScanCode::U:
+        return ScanCode::I;
+    case ScanCode::Y:
+        return ScanCode::O;
+    case ScanCode::SEMICOLON:
+        return ScanCode::P;
+    case ScanCode::R:
+        return ScanCode::S;
+    case ScanCode::S:
+        return ScanCode::D;
+    case ScanCode::T:
+        return ScanCode::F;
+    case ScanCode::D:
+        return ScanCode::G;
+    case ScanCode::N:
+        return ScanCode::J;
+    case ScanCode::E:
+        return ScanCode::K;
+    case ScanCode::I:
+        return ScanCode::L;
+    case ScanCode::O:
+        return ScanCode::SEMICOLON;
+    case ScanCode::K:
+        return ScanCode::N;
     default:
         return scancode;
     }

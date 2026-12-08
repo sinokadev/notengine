@@ -148,6 +148,10 @@ add_executable(demo EXCLUDE_FROM_ALL demo/demo.cpp)
 target_link_libraries(demo PRIVATE notengine)
 set_target_properties(demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+add_executable(colemak_demo EXCLUDE_FROM_ALL demo/colemak_demo.cpp)
+target_link_libraries(colemak_demo PRIVATE notengine)
+set_target_properties(colemak_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_executable(spatial_audio EXCLUDE_FROM_ALL demo/spatial_audio.cpp)
 target_link_libraries(spatial_audio PRIVATE notengine)
 set_target_properties(spatial_audio PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
