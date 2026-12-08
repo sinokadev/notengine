@@ -4,6 +4,9 @@
 
 namespace knot {
 
+/** @brief World-space width of the orthographic directional shadow frustum. */
+inline constexpr float directional_shadow_frustum_width = 30.0f;
+
 /** @brief Runtime feature switches and shadow quality settings for the renderer. */
 struct EngineSettings {
     /** @brief Default near clipping plane distance for cameras. */
@@ -76,7 +79,7 @@ struct EngineSettings {
     int shadow_pcf_steps = 1;
     /** @brief Enables Percentage-Closer Soft Shadows (PCSS) for directional light. (Experimental feature) */
     bool pcss = false;
-    /** @brief Virtual light source width as a fraction of the directional shadow frustum width (UV space). */
+    /** @brief Virtual directional emitter width as a fraction of the shadow frustum width; converted to world units for PCSS. */
     float pcss_light_size = 0.005f;
     /** @brief Number of samples used during PCSS blocker search (clamped to [4, 64]). */
     int pcss_blocker_samples = 32;

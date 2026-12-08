@@ -25,6 +25,9 @@
 namespace knot {
 namespace {
 
+constexpr float directionalShadowNearPlane = 0.1f;
+constexpr float directionalShadowFarPlane = 30.0f;
+
 class ProbeCaptureCamera final : public Camera {
 public:
     ProbeCaptureCamera(const glm::vec3& position, const glm::vec3& direction, const glm::vec3& up) : Camera(position) {
@@ -1222,12 +1225,14 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         shader->set("pointShadowSlopeBias", std::max(0.0f, engine_settings.point_shadow_slope_bias));
         shader->set("shadowPCFSteps", std::clamp(engine_settings.shadow_pcf_steps, 0, 4));
         shader->set("pcssEnabled", engine_settings.pcss);
-        shader->set("pcssLightSize", std::max(0.0f, engine_settings.pcss_light_size));
+        // Keep the public setting as a fraction of the shadow frustum width;
+        // the shader receives the corresponding world-space emitter width.
+        shader->set("pcssLightWorldSize", std::max(0.0f, engine_settings.pcss_light_size) * directional_shadow_frustum_width);
         shader->set("pcssBlockerSamples", std::clamp(engine_settings.pcss_blocker_samples, 4, 64));
         shader->set("pcssPCFSamples", std::clamp(engine_settings.pcss_pcf_samples, 4, 64));
-        shader->set("dirShadowNearPlane", 0.1f);
-        shader->set("dirShadowFarPlane", 30.0f);
-        shader->set("dirShadowFrustumWidth", 30.0f);
+        shader->set("dirShadowNearPlane", directionalShadowNearPlane);
+        shader->set("dirShadowFarPlane", directionalShadowFarPlane);
+        shader->set("dirShadowFrustumWidth", directional_shadow_frustum_width);
 
         glActiveTexture(GL_TEXTURE13);
         glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
@@ -1944,7 +1949,9 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     }
 
     // Build the directional light's orthographic view-projection matrix.
-    glm::mat4 lightProjection = glm::ortho(-15.0f, 15.0f, -15.0f, 15.0f, 0.1f, 30.0f);
+    const float halfFrustumWidth = directional_shadow_frustum_width * 0.5f;
+    glm::mat4 lightProjection =
+        glm::ortho(-halfFrustumWidth, halfFrustumWidth, -halfFrustumWidth, halfFrustumWidth, directionalShadowNearPlane, directionalShadowFarPlane);
 
     glm::vec3 lightPos = -lightDir * 10.0f;
     glm::vec3 target = glm::vec3(0.0f);

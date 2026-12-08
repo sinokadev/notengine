@@ -105,7 +105,7 @@ uniform float pointShadowBias;
 uniform float pointShadowSlopeBias;
 uniform int shadowPCFSteps;
 uniform bool pcssEnabled;
-uniform float pcssLightSize;
+uniform float pcssLightWorldSize;
 uniform int pcssBlockerSamples;
 uniform int pcssPCFSamples;
 uniform float dirShadowNearPlane;
@@ -281,6 +281,13 @@ vec2 getReceiverPlaneDepthBias(vec3 projCoords) {
     return bias;
 }
 
+float receiverPlaneDepthOffset(vec2 dz_duv, vec2 sampleOffset, float bias) {
+    // Keep derivative correction within the configured bias budget. This
+    // suppresses extreme gradients at silhouettes without letting wide PCSS
+    // kernels accumulate an unbounded receiver-depth shift.
+    return clamp(dot(dz_duv, sampleOffset), -bias, bias);
+}
+
 // Blocker search: returns average blocker depth, or -1.0 if no blocker was found
 float findBlocker(vec2 uv, float currentDepth, vec2 dz_duv, float bias, float searchRadius, int sampleCount, float randomAngle) {
     int blockerCount = 0;
@@ -295,12 +302,12 @@ float findBlocker(vec2 uv, float currentDepth, vec2 dz_duv, float bias, float se
         ivec2 texelCoord = ivec2(sampleUV * vec2(mapSize));
         texelCoord = clamp(texelCoord, ivec2(0), mapSize - 1);
         float blockerDepth = texelFetch(shadowMapRaw, texelCoord, 0).r;
-        float expectedDepth = currentDepth + dot(dz_duv, offset);
+        float expectedDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias);
 
         if (blockerDepth < expectedDepth - bias) {
-            // Compare all blockers at the receiver's center so a sloped
-            // receiver does not make the penumbra depend on sample layout.
-            blockerSum += blockerDepth - dot(dz_duv, offset);
+            // Blocker depth remains in the light projection's depth space;
+            // only the receiver comparison follows the receiver plane.
+            blockerSum += blockerDepth;
             blockerCount++;
         }
     }
@@ -359,11 +366,16 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
 
     // Step 1: Blocker Search across the light source footprint
     int blockerSamples = clamp(pcssBlockerSamples, 4, 64);
-    float sourceRadius = max(pcssLightSize, texelSize.x * 1.5);
-    float searchRadius = max(sourceRadius, texelSize.x * 2.0);
-    // Receiver-plane derivatives can become unstable across large variable
-    // kernels. PCSS uses the normal/slope-scaled constant bias for blocker tests.
-    float avgBlockerDepth = findBlocker(projCoords.xy, currentDepth, vec2(0.0), bias, searchRadius, blockerSamples, randomAngle);
+    float depthRange = max(dirShadowFarPlane - dirShadowNearPlane, 0.001);
+    float receiverDistance = dirShadowNearPlane + currentDepth * depthRange;
+    float lightWorldSize = max(pcssLightWorldSize, 0.0);
+    // Orthographic PCSS search footprint: scale the finite emitter by the
+    // receiver's distance from the near plane, then convert world width to UV.
+    float searchRadiusWorld = lightWorldSize * max(receiverDistance - dirShadowNearPlane, 0.0) / max(receiverDistance, 0.001);
+    float searchRadius = searchRadiusWorld / max(dirShadowFrustumWidth, 0.001);
+    float maxSearchRadius = 0.5;
+    searchRadius = clamp(searchRadius, min(texelSize.x * 0.5, maxSearchRadius), maxSearchRadius);
+    float avgBlockerDepth = findBlocker(projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, randomAngle);
 
     // No occluder found -> fully lit
     if (avgBlockerDepth < 0.0)
@@ -373,22 +385,24 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
     // This renderer uses an orthographic directional-light projection. Convert
     // normalized depth back to light-space distance before estimating penumbra;
     // dividing normalized depth directly becomes unstable near the light plane.
-    float depthRange = max(dirShadowFarPlane - dirShadowNearPlane, 0.001);
-    float receiverDistance = dirShadowNearPlane + currentDepth * depthRange;
     float blockerDistance = dirShadowNearPlane + avgBlockerDepth * depthRange;
-    float lightWidth = sourceRadius * dirShadowFrustumWidth;
-    float penumbraRadius = ((receiverDistance - blockerDistance) * lightWidth) / (max(blockerDistance, 0.001) * max(dirShadowFrustumWidth, 0.001));
-    // Do not let the filter footprint exceed the configured virtual emitter;
-    // the previous 3x cap made shadows look like a broad post-process blur.
-    float maxPenumbraRadius = sourceRadius;
-    penumbraRadius = clamp(penumbraRadius, texelSize.x * 1.5, maxPenumbraRadius);
+    float penumbraWorld = lightWorldSize * max(receiverDistance - blockerDistance, 0.0) / max(blockerDistance, 0.001);
+    float penumbraRadius = penumbraWorld / max(dirShadowFrustumWidth, 0.001);
+    penumbraRadius = clamp(penumbraRadius, 0.0, 0.5);
+
+    // Sub-texel penumbrae are not resolvable in the shadow map. A single
+    // center comparison preserves a crisp contact instead of blurring it.
+    if (penumbraRadius <= texelSize.x * 0.5) {
+        float centerDepth = sampleShadowDepthNearest(projCoords.xy, currentDepth - bias);
+        return 1.0 - centerDepth;
+    }
 
     // Step 3: Variable-radius PCF over single-texel depth comparisons
     float shadow = 0.0;
     int pcfSamples = clamp(pcssPCFSamples, 4, 64);
     for (int i = 0; i < pcfSamples; ++i) {
         vec2 offset = vogelDiskSample(i, pcfSamples, randomAngle) * penumbraRadius;
-        float receiverDepth = currentDepth - bias;
+        float receiverDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias) - bias;
         float lightFactor = sampleShadowDepthNearest(projCoords.xy + offset, receiverDepth);
         shadow += (1.0 - lightFactor);
     }
