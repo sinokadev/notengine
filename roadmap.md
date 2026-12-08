@@ -192,6 +192,7 @@
 - [x] Audio를 싱글톤으로 만들기
 - [x] resource manager(shader manager)를 싱글톤으로 바꾸기
 - [ ] API 다듬기 (리턴, 입력값 통일화, 변수 스타일 통일화 등)
+- [ ] init 분리
 
 ### 문서화
 - [x] API 명세
