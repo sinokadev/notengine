@@ -5,12 +5,13 @@ The renderer automatically batches objects that share the same
 :cpp:class:`knot::Model`. In each render pass, it groups objects by the
 identity of their shared ``Model`` resource and keeps a separate world
 transform for every object. When a group reaches
-``s.renderer_instance_threshold``, each sub-mesh in that model is rendered
-with an instanced draw; smaller groups are rendered one object at a time.
+``engine_settings.renderer_instance_threshold``, each sub-mesh in that model
+is rendered with an instanced draw; smaller groups are rendered one object at
+a time.
 
 The default threshold is ``4`` (four or more objects). Change
-``knot::s.renderer_instance_threshold`` to adjust it; the field is documented
-as :cpp:member:`knot::EngineSettings::renderer_instance_threshold`. See
+``knot::engine_settings.renderer_instance_threshold`` to adjust it; the field
+is documented as :cpp:member:`knot::EngineSettings::renderer_instance_threshold`. See
 :doc:`Engine settings <../api/engine-settings>` for the available settings.
 Instancing is an automatic renderer optimization; objects do not need a
 separate instancing component or API call.

@@ -46,12 +46,12 @@ int main() {
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.025f, 0.03f, 0.04f, 1.0f);
 
-    knot::s.ssgi = true;
-    knot::s.ssao = false;
-    knot::s.skymap = false;
-    knot::s.ambient = 0.08f;
-    knot::s.ssgi_intensity = 1.6f;
-    knot::s.ssgi_radius = 2.0f;
+    knot::engine_settings.ssgi = true;
+    knot::engine_settings.ssao = false;
+    knot::engine_settings.skymap = false;
+    knot::engine_settings.ambient = 0.08f;
+    knot::engine_settings.ssgi_intensity = 1.6f;
+    knot::engine_settings.ssgi_radius = 2.0f;
 
     knot::Scene scene;
 
@@ -88,8 +88,8 @@ int main() {
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
 
     const auto updateTitle = [&] {
-        const std::string title = std::string("Not Engine | SSGI Color Bleed Demo | GI ") + (knot::s.ssgi ? "ON (G)" : "OFF (G)") + " | SSAO " +
-                                  (knot::s.ssao ? "ON (O)" : "OFF (O)");
+        const std::string title = std::string("Not Engine | SSGI Color Bleed Demo | GI ") + (knot::engine_settings.ssgi ? "ON (G)" : "OFF (G)") +
+                                  " | SSAO " + (knot::engine_settings.ssao ? "ON (O)" : "OFF (O)");
         glfwSetWindowTitle(engine.getWindow().getHandle(), title.c_str());
     };
     updateTitle();
@@ -105,12 +105,12 @@ int main() {
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::G) {
-                    knot::s.ssgi = !knot::s.ssgi;
+                    knot::engine_settings.ssgi = !knot::engine_settings.ssgi;
                     updateTitle();
-                    std::cout << "SSGI: " << (knot::s.ssgi ? "ON\n" : "OFF\n");
+                    std::cout << "SSGI: " << (knot::engine_settings.ssgi ? "ON\n" : "OFF\n");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::O) {
-                    knot::s.ssao = !knot::s.ssao;
+                    knot::engine_settings.ssao = !knot::engine_settings.ssao;
                     updateTitle();
                     event.handled = true;
                 }

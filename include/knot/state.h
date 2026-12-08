@@ -86,7 +86,8 @@ struct EngineSettings {
 
 /** @brief Global renderer settings used by the engine. */
 inline EngineSettings engine_settings;
-/** @brief Short alias for engine_settings. */
+/** @brief Backward-compatible short alias for engine_settings.
+ *  @deprecated Use knot::engine_settings instead. */
 inline auto& s = engine_settings;
 
 } // namespace knot
