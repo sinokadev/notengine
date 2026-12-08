@@ -121,22 +121,22 @@ int main(int argc, char** argv) {
                 }
 
                 if (event.key == knot::ScanCode::O) {
-                    knot::engine_settings.ssao = !knot::engine_settings.ssao;
+                    knot::runtime_settings.ssao = !knot::runtime_settings.ssao;
 
-                    const std::string title = std::string("Knot Demo | SSAO ") + (knot::engine_settings.ssao ? "ON (O)" : "OFF (O)") + " | SSGI " +
-                                              (knot::engine_settings.ssgi ? "ON (G)" : "OFF (G)");
+                    const std::string title = std::string("Knot Demo | SSAO ") + (knot::runtime_settings.ssao ? "ON (O)" : "OFF (O)") + " | SSGI " +
+                                              (knot::runtime_settings.ssgi ? "ON (G)" : "OFF (G)");
                     glfwSetWindowTitle(engine.getWindow().getHandle(), title.c_str());
-                    std::cout << "SSAO: " << (knot::engine_settings.ssao ? "ON" : "OFF") << '\n';
+                    std::cout << "SSAO: " << (knot::runtime_settings.ssao ? "ON" : "OFF") << '\n';
 
                     event.handled = true;
                 }
 
                 if (event.key == knot::ScanCode::G) {
-                    knot::engine_settings.ssgi = !knot::engine_settings.ssgi;
+                    knot::runtime_settings.ssgi = !knot::runtime_settings.ssgi;
 
-                    const char* ssgiState = knot::engine_settings.ssgi ? "ON" : "OFF";
+                    const char* ssgiState = knot::runtime_settings.ssgi ? "ON" : "OFF";
                     const std::string title =
-                        std::string("Knot Demo | SSAO ") + (knot::engine_settings.ssao ? "ON (O)" : "OFF (O)") + " | SSGI " + ssgiState + " (G)";
+                        std::string("Knot Demo | SSAO ") + (knot::runtime_settings.ssao ? "ON (O)" : "OFF (O)") + " | SSGI " + ssgiState + " (G)";
                     glfwSetWindowTitle(engine.getWindow().getHandle(), title.c_str());
                     std::cout << "SSGI: " << ssgiState << '\n';
 

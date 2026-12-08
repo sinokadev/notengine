@@ -62,10 +62,10 @@ int main() {
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.006f, 0.009f, 0.018f, 1.0f);
-    knot::engine_settings.skymap = false;
-    knot::engine_settings.ssao = false;
-    knot::engine_settings.ssgi = false;
-    knot::engine_settings.ambient = 0.12f;
+    knot::runtime_settings.skymap = false;
+    knot::runtime_settings.ssao = false;
+    knot::runtime_settings.ssgi = false;
+    knot::runtime_settings.ambient = 0.12f;
 
     knot::Scene scene;
     scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");

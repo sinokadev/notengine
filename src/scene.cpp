@@ -685,8 +685,9 @@ bool Scene::loadSeno(const std::string& path) {
                 position = readVec3(cameraData, "position");
             }
 
-            const float nearPlane = cameraData.value("near", engine_settings.camera_near_plane);
-            const float farPlane = cameraData.value("far", engine_settings.camera_far_plane);
+            const EngineConfig& config = getEngineConfig();
+            const float nearPlane = cameraData.value("near", config.camera_near_plane);
+            const float farPlane = cameraData.value("far", config.camera_far_plane);
 
             if (type == "OrthographicCamera") {
                 const float size = cameraData.value("size", 10.0f);

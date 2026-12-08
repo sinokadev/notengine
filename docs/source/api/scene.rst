@@ -13,6 +13,7 @@ lighting, and the global environment have been set up. Captures are explicit;
 call the renderer method again after changing the scene or probe position.
 The probe contributes diffuse and specular IBL inside its bounds, blending back
 to the scene's global environment near the bounds' edges. Set
-``knot::engine_settings.reflection_probe`` in ``knot/state.h`` to enable or disable probe
+:cpp:member:`knot::runtime_settings.reflection_probe <knot::RuntimeSettings::reflection_probe>`
+in :doc:`knot/state.h <engine-settings>` to enable or disable probe
 contributions at runtime.
 

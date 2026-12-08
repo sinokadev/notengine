@@ -70,7 +70,7 @@ const char* scanCodeName(knot::ScanCode key) {
 } // namespace
 
 int main() {
-    knot::engine_settings.is_colemak = true;
+    knot::runtime_settings.is_colemak = true;
 
     knot::Window window;
     if (!window.init(480, 160, "Colemak Input Check") || !window.active()) {

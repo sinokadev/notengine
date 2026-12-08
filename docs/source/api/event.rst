@@ -10,5 +10,5 @@ Events and input API
 :cpp:func:`knot::Engine::setEventCallback`. Keyboard and mouse values use
 :cpp:class:`knot::ScanCode`, :cpp:class:`knot::KeyState`, and
 :cpp:class:`knot::MouseKey` from
-``knot/key.h``.
+:doc:`knot/key.h <key>`.
 
