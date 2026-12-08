@@ -6,21 +6,33 @@ namespace knot {
 
 /** @brief Runtime feature switches and shadow quality settings for the renderer. */
 struct EngineSettings {
+    /** @brief Default near clipping plane distance for cameras. */
     float camera_near_plane = 0.1f;
+    /** @brief Default far clipping plane distance for cameras. */
     float camera_far_plane = 100.0f;
 
+    /** @brief Maximum elapsed time accepted by one particle-system update, in seconds. */
     float particle_max_delta_time = 0.25f;
+    /** @brief Maximum time step used for particle simulation, in seconds. */
     float particle_max_substep = 1.0f / 60.0f;
+    /** @brief Minimum capacity allowed when creating a particle system. */
     unsigned int particle_min_count = 1;
+    /** @brief Maximum capacity allowed when creating a particle system. */
     unsigned int particle_max_count = 1u << 20u;
 
     /** @brief Minimum number of objects sharing a model before using instanced rendering. */
     std::size_t renderer_instance_threshold = 4;
+    /** @brief Maximum number of point lights that can cast shadows in one scene. */
     static constexpr int renderer_max_point_shadows = 4;
-    float renderer_min_point_shadow_contribution = 0.01f; // not use
+    /** @brief Minimum point-light contribution for shadow rendering (currently unused). */
+    float renderer_min_point_shadow_contribution = 0.01f;
+    /** @brief Maximum particle billboard stretch relative to its size. */
     float renderer_particle_max_stretch = 24.0f;
+    /** @brief Texture unit used for the current input in post-processing shaders. */
     static constexpr int post_process_input_texture_unit = 0;
+    /** @brief Texture unit used for the original scene color in post-processing shaders. */
     static constexpr int post_process_scene_color_texture_unit = 1;
+    /** @brief Texture unit used for the original scene depth in post-processing shaders. */
     static constexpr int post_process_scene_depth_texture_unit = 2;
 
     /** @brief Enables the environment sky map. */
