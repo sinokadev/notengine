@@ -12,17 +12,33 @@ void main() {
     vec2 texel = 1.0 / screenSize;
     vec4 centerData = texture(gNormalDepth, TexCoords);
     float centerDepth = centerData.a;
-    vec3 centerNormal = normalize(centerData.rgb);
+    float centerNormalLength = length(centerData.rgb);
+    if (centerDepth <= 0.0 || centerNormalLength < 0.5) {
+        BlurredAO = 1.0;
+        return;
+    }
+    vec3 centerNormal = centerData.rgb / centerNormalLength;
     float weightedAO = 0.0;
     float totalWeight = 0.0;
 
-    for (int y = -2; y <= 1; ++y) {
-        for (int x = -2; x <= 1; ++x) {
+    float depthThreshold = max(0.025, centerDepth * 0.0125);
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
             vec2 uv = TexCoords + vec2(x, y) * texel;
+            if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+                continue;
+            }
             vec4 sampleData = texture(gNormalDepth, uv);
-            float depthWeight = exp(-abs(sampleData.a - centerDepth) * 8.0);
-            float normalWeight = pow(max(dot(normalize(sampleData.rgb), centerNormal), 0.0), 8.0);
-            float weight = depthWeight * normalWeight;
+            float sampleNormalLength = length(sampleData.rgb);
+            if (sampleData.a <= 0.0 || sampleNormalLength < 0.5) {
+                continue;
+            }
+            float depthDelta = sampleData.a - centerDepth;
+            float depthWeight = exp(-(depthDelta * depthDelta) / (2.0 * depthThreshold * depthThreshold));
+            vec3 sampleNormal = sampleData.rgb / sampleNormalLength;
+            float normalWeight = pow(max(dot(sampleNormal, centerNormal), 0.0), 16.0);
+            float spatialWeight = exp(-0.25 * float(x * x + y * y));
+            float weight = depthWeight * normalWeight * spatialWeight;
             weightedAO += texture(ssaoInput, uv).r * weight;
             totalWeight += weight;
         }

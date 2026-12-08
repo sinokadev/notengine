@@ -8,7 +8,6 @@ in vec3 FragPos;
 in vec3 Normal;
 in vec2 TexCoords;
 in mat3 TBN;
-in vec4 LightSpaceFragPos;
 
 struct DirLight {
     vec3 direction;
@@ -42,6 +41,7 @@ struct Material {
 };
 uniform Material material;
 uniform float materialOpacity;
+uniform bool albedoMapIsLinear;
 
 uniform vec3 cameraPos;
 uniform float maxReflectionLOD;
@@ -95,9 +95,18 @@ vec3 sampleEdgeAwareSSGI(vec2 uv) {
     }
     return result / max(totalWeight, 0.0001);
 }
-uniform sampler2DShadow shadowMap;
-uniform sampler2D shadowMapRaw;
+uniform sampler2DArrayShadow csmShadowMap;
+uniform sampler2DArray csmShadowMapRaw;
+uniform sampler2DShadow legacyShadowMap;
+uniform sampler2D legacyShadowMapRaw;
+uniform mat4 legacyDirLightSpaceMatrix;
+uniform mat4 dirLightSpaceMatrix[4];
+uniform float dirShadowCascadeSplits[4];
+uniform int dirShadowCascadeCount;
+uniform mat4 csmViewMatrix;
+uniform bool csmEnabled;
 uniform samplerCubeArrayShadow pointShadowMap;
+uniform bool shadowsEnabled;
 uniform int pointShadowCount;
 uniform float dirShadowBias;
 uniform float dirShadowSlopeBias;
@@ -105,12 +114,15 @@ uniform float pointShadowBias;
 uniform float pointShadowSlopeBias;
 uniform int shadowPCFSteps;
 uniform bool pcssEnabled;
-uniform float pcssLightSize;
+uniform float pcssLightWorldSize;
 uniform int pcssBlockerSamples;
 uniform int pcssPCFSamples;
 uniform float dirShadowNearPlane;
 uniform float dirShadowFarPlane;
 uniform float dirShadowFrustumWidth;
+uniform float dirShadowCascadeNear[4];
+uniform float dirShadowCascadeFar[4];
+uniform float dirShadowCascadeWidth[4];
 uniform samplerCube irradianceMap;
 uniform samplerCube prefilterMap;
 uniform samplerCube reflectionProbeIrradianceMap;
@@ -168,11 +180,16 @@ vec3 computeFresnelWithRoughness(float cosTheta, vec3 baseReflectivity, float ro
 }
 
 vec3 boxProjectedDirection(vec3 worldPosition, vec3 reflectionDirection) {
-    vec3 safeDirection = mix(vec3(0.00001), reflectionDirection, greaterThan(abs(reflectionDirection), vec3(0.00001)));
+    const float directionEpsilon = 0.00001;
+    vec3 directionSign = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(reflectionDirection, vec3(0.0)));
+    vec3 safeDirection = directionSign * max(abs(reflectionDirection), vec3(directionEpsilon));
     vec3 firstPlane = (reflectionProbeBoundsMin - worldPosition) / safeDirection;
     vec3 secondPlane = (reflectionProbeBoundsMax - worldPosition) / safeDirection;
     vec3 furthestPlane = max(firstPlane, secondPlane);
-    float distanceToBox = min(min(furthestPlane.x, furthestPlane.y), furthestPlane.z);
+    // A ray parallel to a box face never exits through that axis. Treat that
+    // axis as unbounded instead of letting epsilon division create a false hit.
+    furthestPlane = mix(furthestPlane, vec3(1.0e30), lessThan(abs(reflectionDirection), vec3(directionEpsilon)));
+    float distanceToBox = max(min(min(furthestPlane.x, furthestPlane.y), furthestPlane.z), 0.0);
     return normalize(worldPosition + reflectionDirection * distanceToBox - reflectionProbePosition);
 }
 
@@ -185,7 +202,11 @@ vec3 calcPbrLight(vec3 N, vec3 V, vec3 L, vec3 lightColor, vec3 albedo, float me
         return vec3(0.0);
 
     float NdotV = max(dot(N, V), 0.0001);
-    vec3 H = normalize(V + L);
+    vec3 halfVector = V + L;
+    float halfVectorLength = length(halfVector);
+    if (halfVectorLength < 0.0001)
+        return vec3(0.0);
+    vec3 H = halfVector / halfVectorLength;
     float HdotV = max(dot(H, V), 0.0);
 
     float D = computeMicrofacetDistribution(N, H, roughness);
@@ -277,11 +298,32 @@ vec2 getReceiverPlaneDepthBias(vec3 projCoords) {
     return bias;
 }
 
+float receiverPlaneDepthOffset(vec2 dz_duv, vec2 sampleOffset, float bias) {
+    // Keep derivative correction within the configured bias budget. This
+    // suppresses extreme gradients at silhouettes without letting wide PCSS
+    // kernels accumulate an unbounded receiver-depth shift.
+    return clamp(dot(dz_duv, sampleOffset), -bias, bias);
+}
+
 // Blocker search: returns average blocker depth, or -1.0 if no blocker was found
+int getDirCascade() {
+    if (!csmEnabled)
+        return 0;
+    int cascade = 0;
+    float viewDistance = -((csmViewMatrix * vec4(FragPos, 1.0)).z);
+    int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
+    for (int i = 0; i < cascadeCount - 1; ++i) {
+        if (viewDistance > dirShadowCascadeSplits[i])
+            cascade = i + 1;
+    }
+    return cascade;
+}
+
 float findBlocker(vec2 uv, float currentDepth, vec2 dz_duv, float bias, float searchRadius, int sampleCount, float randomAngle) {
     int blockerCount = 0;
     float blockerSum = 0.0;
-    ivec2 mapSize = textureSize(shadowMapRaw, 0);
+    int cascade = getDirCascade();
+    ivec2 mapSize = csmEnabled ? textureSize(csmShadowMapRaw, 0).xy : textureSize(legacyShadowMapRaw, 0);
 
     for (int i = 0; i < sampleCount; ++i) {
         vec2 offset = vogelDiskSample(i, sampleCount, randomAngle) * searchRadius;
@@ -290,13 +332,14 @@ float findBlocker(vec2 uv, float currentDepth, vec2 dz_duv, float bias, float se
             continue;
         ivec2 texelCoord = ivec2(sampleUV * vec2(mapSize));
         texelCoord = clamp(texelCoord, ivec2(0), mapSize - 1);
-        float blockerDepth = texelFetch(shadowMapRaw, texelCoord, 0).r;
-        float expectedDepth = currentDepth + dot(dz_duv, offset);
+        float blockerDepth =
+            csmEnabled ? texelFetch(csmShadowMapRaw, ivec3(texelCoord, cascade), 0).r : texelFetch(legacyShadowMapRaw, texelCoord, 0).r;
+        float expectedDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias);
 
         if (blockerDepth < expectedDepth - bias) {
-            // Compare all blockers at the receiver's center so a sloped
-            // receiver does not make the penumbra depend on sample layout.
-            blockerSum += blockerDepth - dot(dz_duv, offset);
+            // Blocker depth remains in the light projection's depth space;
+            // only the receiver comparison follows the receiver plane.
+            blockerSum += blockerDepth;
             blockerCount++;
         }
     }
@@ -313,13 +356,17 @@ float sampleShadowDepthNearest(vec2 uv, float receiverDepth) {
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
         return 1.0;
 
-    ivec2 mapSize = textureSize(shadowMapRaw, 0);
+    int cascade = getDirCascade();
+    ivec2 mapSize = csmEnabled ? textureSize(csmShadowMapRaw, 0).xy : textureSize(legacyShadowMapRaw, 0);
     ivec2 texelCoord = clamp(ivec2(uv * vec2(mapSize)), ivec2(0), mapSize - 1);
-    float storedDepth = texelFetch(shadowMapRaw, texelCoord, 0).r;
+    float storedDepth = csmEnabled ? texelFetch(csmShadowMapRaw, ivec3(texelCoord, cascade), 0).r : texelFetch(legacyShadowMapRaw, texelCoord, 0).r;
     return receiverDepth <= storedDepth ? 1.0 : 0.0;
 }
 
-float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
+float calcDirShadow(vec3 normal, vec3 lightDir) {
+    int cascade = csmEnabled ? getDirCascade() : 0;
+
+    vec4 lightSpaceFragPos = csmEnabled ? dirLightSpaceMatrix[cascade] * vec4(FragPos, 1.0) : legacyDirLightSpaceMatrix * vec4(FragPos, 1.0);
     vec3 projCoords = lightSpaceFragPos.xyz / lightSpaceFragPos.w;
     projCoords = projCoords * 0.5 + 0.5;
 
@@ -330,7 +377,7 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
     float normalLightAlignment = clamp(dot(normal, lightDir), 0.0, 1.0);
 
     float bias = max(dirShadowSlopeBias * (1.0 - normalLightAlignment), dirShadowBias);
-    vec2 texelSize = 1.0 / vec2(textureSize(shadowMap, 0));
+    vec2 texelSize = csmEnabled ? 1.0 / vec2(textureSize(csmShadowMap, 0).xy) : 1.0 / vec2(textureSize(legacyShadowMap, 0));
     vec2 dz_duv = getReceiverPlaneDepthBias(projCoords);
 
     if (!pcssEnabled) {
@@ -342,7 +389,8 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
             for (int y = -pcfSteps; y <= pcfSteps; ++y) {
                 vec2 offset = vec2(x, y) * texelSize;
                 float receiverDepth = currentDepth + dot(dz_duv, offset) - bias;
-                float lightFactor = texture(shadowMap, vec3(projCoords.xy + offset, receiverDepth));
+                float lightFactor = csmEnabled ? texture(csmShadowMap, vec4(projCoords.xy + offset, float(cascade), receiverDepth))
+                                               : texture(legacyShadowMap, vec3(projCoords.xy + offset, receiverDepth));
                 shadow += (1.0 - lightFactor);
                 ++sampleCount;
             }
@@ -353,13 +401,22 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
     // --- PCSS (Percentage-Closer Soft Shadows) ---
     float randomAngle = interleavedGradientNoise(gl_FragCoord.xy) * 6.28318530718;
 
-    // Step 1: Blocker Search across the light source footprint
+    // Step 1: Blocker Search across the light source footprint.
+    // Each cascade has its own orthographic depth range and world width.
     int blockerSamples = clamp(pcssBlockerSamples, 4, 64);
-    float sourceRadius = max(pcssLightSize, texelSize.x * 1.5);
-    float searchRadius = max(sourceRadius, texelSize.x * 2.0);
-    // Receiver-plane derivatives can become unstable across large variable
-    // kernels. PCSS uses the normal/slope-scaled constant bias for blocker tests.
-    float avgBlockerDepth = findBlocker(projCoords.xy, currentDepth, vec2(0.0), bias, searchRadius, blockerSamples, randomAngle);
+    float cascadeNear = csmEnabled ? dirShadowCascadeNear[cascade] : dirShadowNearPlane;
+    float cascadeFar = csmEnabled ? dirShadowCascadeFar[cascade] : dirShadowFarPlane;
+    float cascadeWidth = csmEnabled ? max(dirShadowCascadeWidth[cascade], 0.001) : max(dirShadowFrustumWidth, 0.001);
+    float depthRange = max(cascadeFar - cascadeNear, 0.001);
+    float receiverDistance = cascadeNear + currentDepth * depthRange;
+    float lightWorldSize = max(pcssLightWorldSize, 0.0);
+    // Orthographic PCSS search footprint: scale the finite emitter by the
+    // receiver's distance from the near plane, then convert world width to UV.
+    float searchRadiusWorld = lightWorldSize * max(receiverDistance - cascadeNear, 0.0) / max(receiverDistance, 0.001);
+    float searchRadius = searchRadiusWorld / cascadeWidth;
+    float maxSearchRadius = 0.5;
+    searchRadius = clamp(searchRadius, min(texelSize.x * 0.5, maxSearchRadius), maxSearchRadius);
+    float avgBlockerDepth = findBlocker(projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, randomAngle);
 
     // No occluder found -> fully lit
     if (avgBlockerDepth < 0.0)
@@ -369,22 +426,24 @@ float calcDirShadow(vec4 lightSpaceFragPos, vec3 normal, vec3 lightDir) {
     // This renderer uses an orthographic directional-light projection. Convert
     // normalized depth back to light-space distance before estimating penumbra;
     // dividing normalized depth directly becomes unstable near the light plane.
-    float depthRange = max(dirShadowFarPlane - dirShadowNearPlane, 0.001);
-    float receiverDistance = dirShadowNearPlane + currentDepth * depthRange;
-    float blockerDistance = dirShadowNearPlane + avgBlockerDepth * depthRange;
-    float lightWidth = sourceRadius * dirShadowFrustumWidth;
-    float penumbraRadius = ((receiverDistance - blockerDistance) * lightWidth) / (max(blockerDistance, 0.001) * max(dirShadowFrustumWidth, 0.001));
-    // Do not let the filter footprint exceed the configured virtual emitter;
-    // the previous 3x cap made shadows look like a broad post-process blur.
-    float maxPenumbraRadius = sourceRadius;
-    penumbraRadius = clamp(penumbraRadius, texelSize.x * 1.5, maxPenumbraRadius);
+    float blockerDistance = cascadeNear + avgBlockerDepth * depthRange;
+    float penumbraWorld = lightWorldSize * max(receiverDistance - blockerDistance, 0.0) / max(blockerDistance, 0.001);
+    float penumbraRadius = penumbraWorld / cascadeWidth;
+    penumbraRadius = clamp(penumbraRadius, 0.0, 0.5);
+
+    // Sub-texel penumbrae are not resolvable in the shadow map. A single
+    // center comparison preserves a crisp contact instead of blurring it.
+    if (penumbraRadius <= texelSize.x * 0.5) {
+        float centerDepth = sampleShadowDepthNearest(projCoords.xy, currentDepth - bias);
+        return 1.0 - centerDepth;
+    }
 
     // Step 3: Variable-radius PCF over single-texel depth comparisons
     float shadow = 0.0;
     int pcfSamples = clamp(pcssPCFSamples, 4, 64);
     for (int i = 0; i < pcfSamples; ++i) {
         vec2 offset = vogelDiskSample(i, pcfSamples, randomAngle) * penumbraRadius;
-        float receiverDepth = currentDepth - bias;
+        float receiverDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias) - bias;
         float lightFactor = sampleShadowDepthNearest(projCoords.xy + offset, receiverDepth);
         shadow += (1.0 - lightFactor);
     }
@@ -403,10 +462,10 @@ void main() {
     vec3 V = normalize(cameraPos - FragPos);
 
     // Texture Sampling & sRGB to Linear conversion
-    vec3 albedo = pow(albedoSample.rgb, vec3(2.2));
-    float metallic = texture(material.metallicMap, TexCoords).r;
-    float roughness = texture(material.roughnessMap, TexCoords).r;
-    float ao = texture(material.aoMap, TexCoords).r;
+    vec3 albedo = albedoMapIsLinear ? albedoSample.rgb : pow(albedoSample.rgb, vec3(2.2));
+    float metallic = clamp(texture(material.metallicMap, TexCoords).r, 0.0, 1.0);
+    float roughness = clamp(texture(material.roughnessMap, TexCoords).r, 0.045, 1.0);
+    float ao = clamp(texture(material.aoMap, TexCoords).r, 0.0, 1.0);
 
     // Normal Mapping
     vec3 normalMap = texture(material.normalMap, TexCoords).rgb;
@@ -418,7 +477,7 @@ void main() {
 
     // Directional Light
     vec3 L_dir = normalize(-dirLight.direction);
-    float dirShadow = calcDirShadow(LightSpaceFragPos, geometricNormal, L_dir);
+    float dirShadow = shadowsEnabled ? calcDirShadow(geometricNormal, L_dir) : 0.0;
     vec3 directLighting = calcPbrLight(N, V, L_dir, dirLight.diffuse, albedo, metallic, roughness, F0, dirShadow);
 
     // Point Lights
@@ -428,7 +487,7 @@ void main() {
         float dist = length(L_point);
         float radius = pointLights[i].radius;
 
-        if (dist >= radius)
+        if (dist <= 0.0001 || radius <= 0.0 || dist >= radius)
             continue;
 
         L_point /= dist;
@@ -445,7 +504,7 @@ void main() {
         vec3 lightColor = pointLights[i].color.rgb * pointLights[i].color.a * attenuation;
 
         float pointShadow = 0.0;
-        if (attenuation > 0.001) {
+        if (shadowsEnabled && attenuation > 0.001) {
             pointShadow = calcPointShadow(i, geometricNormal, L_point);
         }
 

@@ -267,7 +267,18 @@ private:
     unsigned int depthMapFBO = 0;
     unsigned int depthMap = 0;
     unsigned int depthMapRaw = 0;
+    unsigned int legacyDepthMap = 0;
+    unsigned int legacyDepthMapRaw = 0;
     unsigned int dirShadowRes = 0;
+    unsigned int dirShadowCascadeCount = 0;
+    std::array<glm::mat4, 4> dirLightSpaceMatrices{};
+    std::array<float, 4> dirShadowCascadeSplits{};
+    std::array<float, 4> dirShadowCascadeNear{};
+    std::array<float, 4> dirShadowCascadeFar{};
+    std::array<float, 4> dirShadowCascadeWidth{};
+    float legacyDirShadowNearPlane = 0.1f;
+    float legacyDirShadowFarPlane = 30.0f;
+    float legacyDirShadowFrustumWidth = 30.0f;
     unsigned int pointDepthFBO = 0;
     unsigned int pointDepthMap = 0;
     unsigned int pointShadowRes = 0;
@@ -302,7 +313,6 @@ private:
 
     std::shared_ptr<Shader> pointShadowShader;
     std::shared_ptr<Shader> dirShadowShader;
-    glm::mat4 lightSpaceMatrix{1.0f};
 
     int framebufferWidth = 1;
     int framebufferHeight = 1;

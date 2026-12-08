@@ -11,6 +11,7 @@ uniform int sampleCount;
 uniform mat4 projection;
 uniform mat4 inverseProjection;
 uniform vec2 screenSize;
+uniform bool orthographicProjection;
 
 const float SAMPLE_RADIUS = 0.6;
 const float DEPTH_BIAS = 0.025;
@@ -19,6 +20,10 @@ vec3 reconstructViewPosition(vec2 uv, float depth) {
     vec4 clipPosition = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
     vec4 viewRay = inverseProjection * clipPosition;
     viewRay.xyz /= max(abs(viewRay.w), 0.00001);
+    if (orthographicProjection) {
+        viewRay.z = -depth;
+        return viewRay.xyz;
+    }
     return viewRay.xyz * (depth / max(-viewRay.z, 0.00001));
 }
 
@@ -31,9 +36,19 @@ void main() {
     }
 
     vec3 position = reconstructViewPosition(TexCoords, depth);
-    vec3 normal = normalize(packedData.rgb);
-    vec3 randomVector = normalize(texture(noiseTexture, TexCoords * screenSize / 4.0).xyz * 2.0 - 1.0);
-    vec3 tangent = normalize(randomVector - normal * dot(randomVector, normal));
+    float normalLength = length(packedData.rgb);
+    if (normalLength < 0.5) {
+        AmbientOcclusion = 1.0;
+        return;
+    }
+    vec3 normal = packedData.rgb / normalLength;
+    vec3 randomVector = texture(noiseTexture, TexCoords * screenSize / 4.0).xyz * 2.0 - 1.0;
+    vec3 tangentCandidate = randomVector - normal * dot(randomVector, normal);
+    if (dot(tangentCandidate, tangentCandidate) < 0.0001) {
+        vec3 helper = abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+        tangentCandidate = cross(helper, normal);
+    }
+    vec3 tangent = normalize(tangentCandidate);
     vec3 bitangent = cross(normal, tangent);
     mat3 tbn = mat3(tangent, bitangent, normal);
 
@@ -41,6 +56,9 @@ void main() {
     for (int i = 0; i < sampleCount; ++i) {
         vec3 samplePosition = position + tbn * samples[i] * SAMPLE_RADIUS;
         vec4 projected = projection * vec4(samplePosition, 1.0);
+        if (projected.w <= 0.0) {
+            continue;
+        }
         projected.xyz /= projected.w;
         vec2 sampleUV = projected.xy * 0.5 + 0.5;
 

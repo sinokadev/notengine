@@ -11,9 +11,10 @@ struct Material {
 };
 uniform Material material;
 uniform int alphaPass;
+uniform float materialOpacity;
 
 void main() {
-    float alpha = texture(material.albedoMap, TexCoords).a;
+    float alpha = texture(material.albedoMap, TexCoords).a * materialOpacity;
     if (alpha <= 0.0 || (alphaPass == 1 && alpha < 1.0)) {
         discard;
     }

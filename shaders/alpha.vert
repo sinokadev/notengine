@@ -11,14 +11,12 @@ layout(location = 4) in mat4 instanceModel;
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
-uniform mat4 lightSpaceMatrix;
 uniform bool isInstanced;
 
 out vec3 FragPos;
 out vec2 TexCoords;
 out vec3 Normal;
 out mat3 TBN;
-out vec4 LightSpaceFragPos;
 
 void main() {
     // isInstanced 플래그에 따라 적용할 modelMatrix 결정
@@ -32,11 +30,15 @@ void main() {
     // World-space normal
     vec3 N = normalize(normalMatrix * aNormal);
 
-    // World-space tangent
-    vec3 T = normalize(normalMatrix * aTangent);
-
-    // Orthogonalize tangent against normal
-    T = normalize(T - dot(T, N) * N);
+    // Tangents transform with the model matrix; normals use its inverse
+    // transpose. Re-orthogonalize after non-uniform scaling.
+    vec3 tangentCandidate = mat3(modelMatrix) * aTangent;
+    tangentCandidate -= dot(tangentCandidate, N) * N;
+    if (dot(tangentCandidate, tangentCandidate) < 0.000001) {
+        vec3 helper = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+        tangentCandidate = cross(helper, N);
+    }
+    vec3 T = normalize(tangentCandidate);
 
     // Bitangent
     vec3 B = normalize(cross(N, T));
@@ -45,8 +47,6 @@ void main() {
     TBN = mat3(T, B, N);
 
     TexCoords = aTexCoords;
-
-    LightSpaceFragPos = lightSpaceMatrix * vec4(FragPos, 1.0);
 
     gl_Position = projection * view * modelMatrix * vec4(aPos, 1.0);
 }

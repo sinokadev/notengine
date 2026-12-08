@@ -11,9 +11,10 @@ void main() {
 
     vec3 irradiance = vec3(0.0);
 
-    vec3 up = vec3(0.0, 1.0, 0.0);
-    vec3 right = normalize(cross(up, N));
-    up = cross(N, right);
+    // Avoid a zero tangent when the cubemap normal points along +/-Y.
+    vec3 helper = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 right = normalize(cross(helper, N));
+    vec3 up = cross(N, right);
 
     float sampleDelta = 0.025;
     float nrSamples = 0.0;

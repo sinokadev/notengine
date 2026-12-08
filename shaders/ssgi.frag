@@ -91,6 +91,11 @@ void main() {
             // bounded to avoid accepting geometry behind thin surfaces.
             float thickness = clamp(max(centerDepth * 0.0015, distanceAlongRay * 0.025), 0.015, 0.12);
             float intersectionBias = max(0.002, centerDepth * 0.0002);
+            // A large positive depth delta means the ray crossed a foreground
+            // surface. Do not keep marching through it and collect a rear wall.
+            if (depthDelta > thickness) {
+                break;
+            }
             if (depthDelta > intersectionBias && depthDelta <= thickness) {
                 float hitNormalLength = length(hitData.rgb);
                 vec3 hitNormal = hitNormalLength > 0.5 ? hitData.rgb / hitNormalLength : vec3(0.0);

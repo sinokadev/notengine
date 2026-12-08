@@ -382,6 +382,11 @@ public:
         refreshFallback(aoMap, isAoAllocated, glm::vec3(baseAo));
     }
 
+    /** @brief Returns the material opacity used for opaque/translucent classification. */
+    float getOpacity() const {
+        return opacity;
+    }
+
     /** @brief Binds PBR maps to texture units 0 through 4. */
     void bind() override {
         if (!shader)
@@ -392,6 +397,7 @@ public:
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, albedoMap);
         shader->set("material.albedoMap", 0);
+        shader->set("albedoMapIsLinear", isAlbedoAllocated);
 
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, metallicMap);
