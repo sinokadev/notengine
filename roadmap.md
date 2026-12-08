@@ -14,7 +14,7 @@
 - [x] 인스턴싱
 - [x] 타이머 (특정 시간이나 특정 주기마다 이벤트 자동실행)
 
-**### 그래픽스**
+### 그래픽스
 - [x] 퐁 셰이더 만들기
 - [x] 라이트(light) 오브젝트
 - [x] PBR 셰이더 만들기
@@ -39,7 +39,7 @@
 - [x] Bloom
 - [ ] Godray
 
-**### Anti-Aliasing 및 Temporal Rendering**
+### Anti-Aliasing 및 Temporal Rendering
 - [ ] MSAA
 - [ ] FXAA
 - [ ] TAA (Temporal Anti-Aliasing)
@@ -49,7 +49,7 @@
 - [ ] Temporal Upscaling
 - [ ] FSR Upscaling
 
-**### Reflection 및 Lighting**
+### Reflection 및 Lighting
 - [ ] Screen Space Reflections (SSR)
 - [ ] Planar Reflections
 - [ ] Area Lights
@@ -62,7 +62,7 @@
 - [ ] Local Volumetric Lighting
 - [ ] HDR Rendering Pipeline 개선
 
-**### Shadow 기술**
+### Shadow 기술
 - [ ] Variance Shadow Mapping (VSM)
 - [ ] Exponential Shadow Mapping (ESM)
 - [ ] Contact Hardening Shadows
@@ -72,7 +72,7 @@
 - [ ] GPU 기반 Shadow Culling
 - [ ] Virtual Shadow Maps
 
-**### Advanced Materials**
+### Advanced Materials
 - [ ] Clearcoat BRDF
 - [ ] Sheen BRDF
 - [ ] Anisotropic BRDF
@@ -86,7 +86,7 @@
 - [ ] Transmission / Refraction
 - [ ] Emissive Materials 개선
 
-**### Environment Rendering**
+### Environment Rendering
 - [ ] Procedural Sky
 - [ ] Dynamic Sky
 - [ ] Atmospheric Scattering
@@ -100,7 +100,7 @@
 - [ ] GPU Grass Rendering
 - [ ] Procedural Vegetation
 
-**### Post-processing**
+### Post-processing
 - [ ] Depth of Field (DOF)
 - [ ] Motion Blur
 - [ ] Chromatic Aberration
@@ -114,7 +114,7 @@
 - [ ] Sharpening Filter
 - [ ] Depth-based Outline
 
-**### Geometry 및 Rendering Optimization**
+### Geometry 및 Rendering Optimization
 - [ ] GPU Instancing 개선
 - [ ] Frustum Culling 개선
 - [ ] Occlusion Culling
@@ -130,7 +130,7 @@
 - [ ] GPU Particle Simulation
 - [ ] Compute Shader 기반 렌더링
 
-**### Advanced Rendering**
+### Advanced Rendering
 - [ ] Deferred Rendering
 - [ ] Forward+ Rendering
 - [ ] Clustered Shading
@@ -144,7 +144,7 @@
 - [ ] ReSTIR Direct Lighting
 - [ ] ReSTIR Global Illumination
 
-**### Debugging 및 Graphics Tools**
+### Debugging 및 Graphics Tools
 - [ ] Wireframe Rendering
 - [ ] Normal Visualization
 - [ ] Depth Visualization
