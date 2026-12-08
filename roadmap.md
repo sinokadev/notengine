@@ -14,7 +14,7 @@
 - [x] 인스턴싱
 - [x] 타이머 (특정 시간이나 특정 주기마다 이벤트 자동실행)
 
-### 그래픽스
+**### 그래픽스**
 - [x] 퐁 셰이더 만들기
 - [x] 라이트(light) 오브젝트
 - [x] PBR 셰이더 만들기
@@ -38,7 +38,123 @@
 - [x] Post-processing
 - [x] Bloom
 - [ ] Godray
-- [ ] 기타 고급 그래픽 기술
+
+**### Anti-Aliasing 및 Temporal Rendering**
+- [ ] MSAA
+- [ ] FXAA
+- [ ] TAA (Temporal Anti-Aliasing)
+- [ ] SMAA
+- [ ] Motion Vector Buffer
+- [ ] Temporal Reprojection
+- [ ] Temporal Upscaling
+- [ ] FSR Upscaling
+
+**### Reflection 및 Lighting**
+- [ ] Screen Space Reflections (SSR)
+- [ ] Planar Reflections
+- [ ] Area Lights
+- [ ] Spot Lights
+- [ ] Rectangular Lights
+- [ ] Contact Shadows
+- [ ] Light Cookies
+- [ ] Light Shafts
+- [ ] Light Probe Blending
+- [ ] Local Volumetric Lighting
+- [ ] HDR Rendering Pipeline 개선
+
+**### Shadow 기술**
+- [ ] Variance Shadow Mapping (VSM)
+- [ ] Exponential Shadow Mapping (ESM)
+- [ ] Contact Hardening Shadows
+- [ ] Shadow Cascade Blending
+- [ ] Shadow Filtering 개선
+- [ ] PCF 최적화
+- [ ] GPU 기반 Shadow Culling
+- [ ] Virtual Shadow Maps
+
+**### Advanced Materials**
+- [ ] Clearcoat BRDF
+- [ ] Sheen BRDF
+- [ ] Anisotropic BRDF
+- [ ] Thin-Film Iridescence
+- [ ] Parallax Mapping
+- [ ] Parallax Occlusion Mapping
+- [ ] Height Mapping
+- [ ] Displacement Mapping
+- [ ] Detail Normal Mapping
+- [ ] Subsurface Scattering (Screen Space)
+- [ ] Transmission / Refraction
+- [ ] Emissive Materials 개선
+
+**### Environment Rendering**
+- [ ] Procedural Sky
+- [ ] Dynamic Sky
+- [ ] Atmospheric Scattering
+- [ ] Volumetric Clouds
+- [ ] Height Fog
+- [ ] Volumetric Fog
+- [ ] Water Rendering
+- [ ] Ocean Simulation
+- [ ] Planar Water Reflections
+- [ ] Terrain Rendering
+- [ ] GPU Grass Rendering
+- [ ] Procedural Vegetation
+
+**### Post-processing**
+- [ ] Depth of Field (DOF)
+- [ ] Motion Blur
+- [ ] Chromatic Aberration
+- [ ] Vignette
+- [ ] Color Grading
+- [ ] Film Grain
+- [ ] Auto Exposure
+- [ ] HDR Tonemapping 개선
+- [ ] Lens Flare
+- [ ] Screen Space God Rays
+- [ ] Sharpening Filter
+- [ ] Depth-based Outline
+
+**### Geometry 및 Rendering Optimization**
+- [ ] GPU Instancing 개선
+- [ ] Frustum Culling 개선
+- [ ] Occlusion Culling
+- [ ] Hierarchical Z-Buffer (Hi-Z)
+- [ ] GPU Driven Rendering
+- [ ] Indirect Drawing
+- [ ] Mesh LOD
+- [ ] HLOD
+- [ ] Geometry Streaming
+- [ ] Meshlet Rendering
+- [ ] Virtual Geometry
+- [ ] Bindless Textures
+- [ ] GPU Particle Simulation
+- [ ] Compute Shader 기반 렌더링
+
+**### Advanced Rendering**
+- [ ] Deferred Rendering
+- [ ] Forward+ Rendering
+- [ ] Clustered Shading
+- [ ] Tile-based Lighting
+- [ ] Depth Prepass 최적화
+- [ ] GBuffer 시스템
+- [ ] Ray Traced Shadows
+- [ ] Ray Traced Reflections
+- [ ] Ray Traced Global Illumination
+- [ ] Denoising
+- [ ] ReSTIR Direct Lighting
+- [ ] ReSTIR Global Illumination
+
+**### Debugging 및 Graphics Tools**
+- [ ] Wireframe Rendering
+- [ ] Normal Visualization
+- [ ] Depth Visualization
+- [ ] Roughness Visualization
+- [ ] Metallic Visualization
+- [ ] Overdraw Visualization
+- [ ] Light Complexity Visualization
+- [ ] Shadow Map Debugger
+- [ ] GPU Timing Profiler
+- [ ] RenderDoc 디버깅 지원
 
 #### 투명한 물체
 - [ ] 굴절되는 물체 (유리, 물 등)
