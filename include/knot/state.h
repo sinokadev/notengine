@@ -100,8 +100,8 @@ struct EngineConfig {
  */
 struct RuntimeSettings {
     /** @brief Enables camera-fitted cascaded directional shadows.
-     *  @details When false, the directional shadow pass uses only cascade 0; applied next frame. */
-    bool csm = true;
+     *  @details When false, the directional shadow pass uses only cascade 0; applied next frame. @warning Experimental feature. */
+    bool csm = false;
 
     /** @brief Enables rendering of the environment skybox.
      *  @details Applied next frame in Renderer::renderSkybox(); zero reallocation cost. */
@@ -120,8 +120,9 @@ struct RuntimeSettings {
      *  @details Applied next frame in Renderer::renderSSAO() and lighting shaders; uses preallocated SSAO targets. */
     bool ssao = true;
 
-    /** @brief Enables screen-space indirect diffuse lighting (SSGI). (Experimental feature)
-     *  @details Applied next frame in Renderer::renderSSGI() and lighting shaders; uses preallocated SSGI targets. */
+    /** @brief Enables screen-space indirect diffuse lighting (SSGI).
+     *  @details Applied next frame in Renderer::renderSSGI() and lighting shaders; uses preallocated SSGI targets.
+     *  @warning Experimental feature. */
     bool ssgi = false;
 
     /** @brief Displays only the computed SSGI buffer for debugging when SSGI is enabled.
@@ -136,8 +137,9 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform in Renderer::renderSSGI(); clamped to >= 0.01f. */
     float ssgi_radius = 2.0f;
 
-    /** @brief Enables local reflection-probe contributions to image-based lighting. (Experimental feature)
-     *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps). */
+    /** @brief Enables local reflection-probe contributions to image-based lighting.
+     *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps).
+     *  @warning Experimental feature. */
     bool reflection_probe = false;
 
     /** @brief Ambient IBL intensity and skybox exposure scale.
