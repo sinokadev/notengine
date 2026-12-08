@@ -1465,6 +1465,7 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
     ssaoShader->use();
     ssaoShader->set("projection", projection);
     ssaoShader->set("inverseProjection", glm::inverse(projection));
+    ssaoShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
     ssaoShader->set("screenSize", glm::vec2(static_cast<float>(ssaoWidth), static_cast<float>(ssaoHeight)));
     renderQuad();
 

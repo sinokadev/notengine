@@ -185,7 +185,11 @@ vec3 calcPbrLight(vec3 N, vec3 V, vec3 L, vec3 lightColor, vec3 albedo, float me
         return vec3(0.0);
 
     float NdotV = max(dot(N, V), 0.0001);
-    vec3 H = normalize(V + L);
+    vec3 halfVector = V + L;
+    float halfVectorLength = length(halfVector);
+    if (halfVectorLength < 0.0001)
+        return vec3(0.0);
+    vec3 H = halfVector / halfVectorLength;
     float HdotV = max(dot(H, V), 0.0);
 
     float D = computeMicrofacetDistribution(N, H, roughness);
@@ -404,9 +408,9 @@ void main() {
 
     // Texture Sampling & sRGB to Linear conversion
     vec3 albedo = pow(albedoSample.rgb, vec3(2.2));
-    float metallic = texture(material.metallicMap, TexCoords).r;
-    float roughness = texture(material.roughnessMap, TexCoords).r;
-    float ao = texture(material.aoMap, TexCoords).r;
+    float metallic = clamp(texture(material.metallicMap, TexCoords).r, 0.0, 1.0);
+    float roughness = clamp(texture(material.roughnessMap, TexCoords).r, 0.045, 1.0);
+    float ao = clamp(texture(material.aoMap, TexCoords).r, 0.0, 1.0);
 
     // Normal Mapping
     vec3 normalMap = texture(material.normalMap, TexCoords).rgb;
@@ -428,7 +432,7 @@ void main() {
         float dist = length(L_point);
         float radius = pointLights[i].radius;
 
-        if (dist >= radius)
+        if (dist <= 0.0001 || radius <= 0.0 || dist >= radius)
             continue;
 
         L_point /= dist;
