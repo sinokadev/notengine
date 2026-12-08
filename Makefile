@@ -5,7 +5,13 @@ docs:
 	cd docs && doxygen Doxyfile
 
 format:
-	find demo src include/knot shaders -type f \( -name "*.cpp" -o -name "*.h" -o -name "*.frag" -o -name "*.vert" \) -exec clang-format -i {} +
+	@if [ -n "$$FORMAT_FILES" ]; then \
+		printf '%s\n' "$$FORMAT_FILES" | while IFS= read -r file; do \
+			[ -z "$$file" ] || clang-format -i "$$file" || exit $$?; \
+		done; \
+	else \
+		git diff --name-only -z --diff-filter=ACMR HEAD -- demo src include/knot shaders | xargs -0 -r clang-format -i; \
+	fi
 
 all:
 	cmake --build --preset ninja-release-all

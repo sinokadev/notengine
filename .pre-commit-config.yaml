@@ -2,7 +2,7 @@ repos:
   - repo: local
     hooks:
       - id: make-format
-        name: Run make format
-        entry: make format
+        name: Format and stage changed C++ files
+        entry: "bash -c 'FORMAT_FILES=\"$(printf \"%s\\n\" \"$@\")\" make format && git add -- \"$@\"' --"
         language: system
-        pass_filenames: false
+        files: '^(demo|src|include/knot|shaders)/.*\.(cpp|h|frag|vert)$'
