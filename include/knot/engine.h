@@ -4,6 +4,7 @@
 #include <string>
 
 #include <knot/renderer.h>
+#include <knot/state.h>
 #include <knot/window.h>
 #include <knot/scene.h>
 #include <knot/event.h>
@@ -74,7 +75,8 @@ public:
     /**
      * @brief Initializes the engine.
      *
-     * Initializes the application window and renderer, configures input
+     * Validates @p config and initializes the process-wide read-only EngineConfig
+     * singleton, then creates the application window and renderer, configures input
      * callbacks, enables VSync, and prepares the engine for the main loop.
      *
      * If sourceRoot is empty, the engine uses the CMake-configured source root,
@@ -83,11 +85,25 @@ public:
      * @param width The initial window width in pixels.
      * @param height The initial window height in pixels.
      * @param title The title of the application window.
+     * @param config Startup engine configuration validated and stored as read-only for this run.
      * @param sourceRoot The game source root used to locate game-owned files.
      *
-     * @return true if initialization succeeds, false otherwise.
+     * @return true if initialization succeeds, false if config is invalid or initialization fails.
      */
-    bool init(int width, int height, const std::string& title, const std::string& sourceRoot = "");
+    bool init(int width, int height, const std::string& title, const EngineConfig& config = {}, const std::string& sourceRoot = "");
+
+    /**
+     * @brief Initializes the engine with an explicit game source root and startup configuration.
+     *
+     * @param width The initial window width in pixels.
+     * @param height The initial window height in pixels.
+     * @param title The title of the application window.
+     * @param sourceRoot The game source root used to locate game-owned files.
+     * @param config Startup engine configuration validated and stored as read-only for this run.
+     *
+     * @return true if initialization succeeds, false if config is invalid or initialization fails.
+     */
+    bool init(int width, int height, const std::string& title, const std::string& sourceRoot, const EngineConfig& config = {});
 
     /**
      * @brief Runs the main engine loop.
@@ -318,6 +334,7 @@ private:
     bool shouldQuit = false;
 
     bool initialized = false;
+    bool configActive = false;
     float deltaTime = 0.0f;
     float fixedDeltaTime = 0.0f;
     float millisecondRemainder = 0.0f;

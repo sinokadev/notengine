@@ -176,6 +176,16 @@ public:
         return particleStretch;
     }
 
+    /** @brief Returns the directional shadow map resolution (width and height in pixels) allocated during init(). */
+    unsigned int getDirShadowResolution() const {
+        return dirShadowRes;
+    }
+
+    /** @brief Returns the point-light shadow cubemap face resolution (in pixels) allocated for shadow maps. */
+    unsigned int getPointShadowResolution() const {
+        return pointShadowRes;
+    }
+
 private:
     Renderer() = default;
 
@@ -257,8 +267,10 @@ private:
     unsigned int depthMapFBO = 0;
     unsigned int depthMap = 0;
     unsigned int depthMapRaw = 0;
+    unsigned int dirShadowRes = 0;
     unsigned int pointDepthFBO = 0;
     unsigned int pointDepthMap = 0;
+    unsigned int pointShadowRes = 0;
     int pointShadowCount = 0;
     int pointShadowCapacity = 0;
     std::vector<const PbrPointLight*> shadowedPointLights;

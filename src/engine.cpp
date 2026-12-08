@@ -15,7 +15,21 @@ Engine::~Engine() {
     shutdown();
 }
 
-bool Engine::init(int width, int height, const std::string& title, const std::string& sourceRoot) {
+bool Engine::init(int width, int height, const std::string& title, const EngineConfig& config, const std::string& sourceRoot) {
+    if (initialized) {
+        std::cerr << "[Error] Engine is already initialized" << std::endl;
+        return false;
+    }
+
+    std::string configError;
+    if (!validateEngineConfig(config, &configError)) {
+        std::cerr << "[Error] Invalid EngineConfig: " << configError << std::endl;
+        return false;
+    }
+
+    EngineConfigStore::instance = config;
+    configActive = true;
+
     this->width = width;
     this->height = height;
     this->title = title;
@@ -157,6 +171,15 @@ void Engine::shutdown() {
     window.shutdown();
 
     initialized = false;
+
+    if (configActive) {
+        EngineConfigStore::instance = EngineConfig{};
+        configActive = false;
+    }
+}
+
+bool Engine::init(int width, int height, const std::string& title, const std::string& sourceRoot, const EngineConfig& config) {
+    return init(width, height, title, config, sourceRoot);
 }
 
 bool Engine::saveScreenshot(const std::string& path, int width, int height) {

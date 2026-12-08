@@ -113,8 +113,8 @@ int main() {
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
     float orbitAngle = 0.0f;
 
-    knot::engine_settings.reflection_probe = true;
-    knot::engine_settings.point_shadow_bias = 0.095;
+    knot::runtime_settings.reflection_probe = true;
+    knot::runtime_settings.point_shadow_bias = 0.095;
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -128,8 +128,8 @@ int main() {
                     std::cout << (captured ? "[Info] Reflection probe recaptured\n" : "[Error] Reflection probe capture failed\n");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::P) {
-                    knot::engine_settings.reflection_probe = !knot::engine_settings.reflection_probe;
-                    std::cout << "[Info] Local reflection probe " << (knot::engine_settings.reflection_probe ? "ON\n" : "OFF\n");
+                    knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
+                    std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::SPACE) {
                     animateReflector = !animateReflector;

@@ -27,7 +27,10 @@ glm::vec2 orderedRange(const glm::vec2& range) {
 } // namespace
 
 ParticleSystemSettings ParticleSystem::sanitize(ParticleSystemSettings settings) {
-    settings.maxParticles = std::clamp(settings.maxParticles, engine_settings.particle_min_count, engine_settings.particle_max_count);
+    const EngineConfig& config = getEngineConfig();
+    const unsigned int minCount = std::max(1u, config.particle_min_count);
+    const unsigned int maxCount = std::max(minCount, config.particle_max_count);
+    settings.maxParticles = std::clamp(settings.maxParticles, minCount, maxCount);
     settings.emissionRate = std::max(settings.emissionRate, 0.0f);
     settings.spawnHalfExtents = glm::max(settings.spawnHalfExtents, glm::vec3(0.0f));
     settings.lifetimeRange = glm::max(orderedRange(settings.lifetimeRange), glm::vec2(1.0e-4f));
@@ -71,8 +74,13 @@ void ParticleSystem::update(float dt) {
     if (!std::isfinite(dt) || dt <= 0.0f)
         return;
 
-    const float clamped = std::min(dt, engine_settings.particle_max_delta_time);
-    const float substepCount = std::ceil(clamped / engine_settings.particle_max_substep);
+    const EngineConfig& config = getEngineConfig();
+    const float maxDeltaTime =
+        std::isfinite(config.particle_max_delta_time) && config.particle_max_delta_time > 0.0f ? config.particle_max_delta_time : 0.25f;
+    const float maxSubstep =
+        std::isfinite(config.particle_max_substep) && config.particle_max_substep > 0.0f ? config.particle_max_substep : (1.0f / 60.0f);
+    const float clamped = std::min(dt, maxDeltaTime);
+    const float substepCount = std::ceil(clamped / maxSubstep);
     const int steps = std::max(1, static_cast<int>(substepCount));
     const float stepDt = clamped / static_cast<float>(steps);
 

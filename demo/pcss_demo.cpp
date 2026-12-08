@@ -48,12 +48,12 @@ int main() {
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.1f, 0.12f, 0.16f, 1.0f);
 
-    knot::engine_settings.shadow = true;
-    knot::engine_settings.pcss = true;
-    knot::engine_settings.pcss_light_size = 0.005f;
-    knot::engine_settings.pcss_blocker_samples = 32;
-    knot::engine_settings.pcss_pcf_samples = 64;
-    knot::engine_settings.ambient = 0.25f;
+    knot::runtime_settings.shadow = true;
+    knot::runtime_settings.pcss = true;
+    knot::runtime_settings.pcss_light_size = 0.005f;
+    knot::runtime_settings.pcss_blocker_samples = 32;
+    knot::runtime_settings.pcss_pcf_samples = 64;
+    knot::runtime_settings.ambient = 0.25f;
 
     knot::Scene scene;
     scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
@@ -107,9 +107,9 @@ int main() {
     const auto updateTitle = [&] {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
-        ss << "Not Engine | PCSS: " << (knot::engine_settings.pcss ? "ON [P]" : "OFF (PCF) [P]")
-           << " | LightSize: " << knot::engine_settings.pcss_light_size << " [K/L]"
-           << " | PCF Samples: " << knot::engine_settings.pcss_pcf_samples << " [N/M]";
+        ss << "Not Engine | PCSS: " << (knot::runtime_settings.pcss ? "ON [P]" : "OFF (PCF) [P]")
+           << " | LightSize: " << knot::runtime_settings.pcss_light_size << " [K/L]"
+           << " | PCF Samples: " << knot::runtime_settings.pcss_pcf_samples << " [N/M]";
         glfwSetWindowTitle(engine.getWindow().getHandle(), ss.str().c_str());
     };
     updateTitle();
@@ -128,29 +128,29 @@ int main() {
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::P) {
-                    knot::engine_settings.pcss = !knot::engine_settings.pcss;
+                    knot::runtime_settings.pcss = !knot::runtime_settings.pcss;
                     updateTitle();
-                    std::cout << "PCSS: " << (knot::engine_settings.pcss ? "ENABLED\n" : "DISABLED (Regular PCF)\n");
+                    std::cout << "PCSS: " << (knot::runtime_settings.pcss ? "ENABLED\n" : "DISABLED (Regular PCF)\n");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::K) {
-                    knot::engine_settings.pcss_light_size = std::max(0.005f, knot::engine_settings.pcss_light_size - 0.005f);
+                    knot::runtime_settings.pcss_light_size = std::max(0.005f, knot::runtime_settings.pcss_light_size - 0.005f);
                     updateTitle();
-                    std::cout << "Light size: " << knot::engine_settings.pcss_light_size << "\n";
+                    std::cout << "Light size: " << knot::runtime_settings.pcss_light_size << "\n";
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::L) {
-                    knot::engine_settings.pcss_light_size = std::min(0.1f, knot::engine_settings.pcss_light_size + 0.005f);
+                    knot::runtime_settings.pcss_light_size = std::min(0.1f, knot::runtime_settings.pcss_light_size + 0.005f);
                     updateTitle();
-                    std::cout << "Light size: " << knot::engine_settings.pcss_light_size << "\n";
+                    std::cout << "Light size: " << knot::runtime_settings.pcss_light_size << "\n";
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::N) {
-                    knot::engine_settings.pcss_pcf_samples = std::max(4, knot::engine_settings.pcss_pcf_samples - 4);
+                    knot::runtime_settings.pcss_pcf_samples = std::max(4, knot::runtime_settings.pcss_pcf_samples - 4);
                     updateTitle();
-                    std::cout << "PCF samples: " << knot::engine_settings.pcss_pcf_samples << "\n";
+                    std::cout << "PCF samples: " << knot::runtime_settings.pcss_pcf_samples << "\n";
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::M) {
-                    knot::engine_settings.pcss_pcf_samples = std::min(64, knot::engine_settings.pcss_pcf_samples + 4);
+                    knot::runtime_settings.pcss_pcf_samples = std::min(64, knot::runtime_settings.pcss_pcf_samples + 4);
                     updateTitle();
-                    std::cout << "PCF samples: " << knot::engine_settings.pcss_pcf_samples << "\n";
+                    std::cout << "PCF samples: " << knot::runtime_settings.pcss_pcf_samples << "\n";
                     event.handled = true;
                 }
 

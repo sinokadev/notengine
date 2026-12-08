@@ -53,7 +53,7 @@ int main() {
         scene.getLightManager().registerLight(pl);
     }
 
-    knot::engine_settings.ambient = 5.0f;
+    knot::runtime_settings.ambient = 5.0f;
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
     camera->speed = 0.008f;
@@ -102,18 +102,18 @@ int main() {
                 }
 
                 if (ev.key == knot::ScanCode::G) {
-                    knot::engine_settings.ssgi = !knot::engine_settings.ssgi;
+                    knot::runtime_settings.ssgi = !knot::runtime_settings.ssgi;
 
-                    std::cout << "SSGI: " << knot::engine_settings.ssgi << '\n';
+                    std::cout << "SSGI: " << knot::runtime_settings.ssgi << '\n';
 
                     ev.handled = true;
                 }
 
                 if (ev.key == knot::ScanCode::V) {
-                    knot::engine_settings.ssgi_debug_view = !knot::engine_settings.ssgi_debug_view;
-                    if (knot::engine_settings.ssgi_debug_view)
-                        knot::engine_settings.ssgi = true;
-                    std::cout << "SSGI-only view: " << (knot::engine_settings.ssgi_debug_view ? "ON (V to return)" : "OFF") << '\n';
+                    knot::runtime_settings.ssgi_debug_view = !knot::runtime_settings.ssgi_debug_view;
+                    if (knot::runtime_settings.ssgi_debug_view)
+                        knot::runtime_settings.ssgi = true;
+                    std::cout << "SSGI-only view: " << (knot::runtime_settings.ssgi_debug_view ? "ON (V to return)" : "OFF") << '\n';
                     ev.handled = true;
                 }
 
@@ -170,11 +170,11 @@ int main() {
 
     engine.setRenderLoopCallback([&](float) {
         knot::utility::drawText(12, 12, "FPS: " + std::to_string(fps));
-        knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::engine_settings.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
-        knot::utility::drawText(12, 52, "Point shadow bias: " + std::to_string(knot::engine_settings.point_shadow_bias));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 72, 192, knot::engine_settings.point_shadow_bias, 0.0f, 0.1f);
+        knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::runtime_settings.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
+        knot::utility::drawText(12, 52, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
+        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 72, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
         if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 96, "Reset bias"))
-            knot::engine_settings.point_shadow_bias = 0.008f;
+            knot::runtime_settings.point_shadow_bias = 0.008f;
     });
 
     engine.setScene(scene);

@@ -75,8 +75,8 @@ public:
      * @param nearPlane The near clipping plane distance.
      * @param farPlane The far clipping plane distance.
      */
-    Camera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 3.0f), float nearPlane = engine_settings.camera_near_plane,
-           float farPlane = engine_settings.camera_far_plane);
+    Camera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 3.0f), float nearPlane = getEngineConfig().camera_near_plane,
+           float farPlane = getEngineConfig().camera_far_plane);
 
     virtual ~Camera() = default;
 
@@ -117,10 +117,10 @@ public:
     const Frustum& getFrustum(float aspectRatio) const;
 
     /** @brief Distance to the near clipping plane. */
-    float nearPlane = engine_settings.camera_near_plane;
+    float nearPlane = getEngineConfig().camera_near_plane;
 
     /** @brief Distance to the far clipping plane. */
-    float farPlane = engine_settings.camera_far_plane;
+    float farPlane = getEngineConfig().camera_far_plane;
 
 protected:
     /** @brief Cached view frustum used for frustum culling. */
@@ -140,8 +140,8 @@ public:
      * @param nearPlane The near clipping plane distance.
      * @param farPlane The far clipping plane distance.
      */
-    PerspectiveCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 3.0f), float fov = 45.0f, float nearPlane = engine_settings.camera_near_plane,
-                      float farPlane = engine_settings.camera_far_plane);
+    PerspectiveCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 3.0f), float fov = 45.0f, float nearPlane = getEngineConfig().camera_near_plane,
+                      float farPlane = getEngineConfig().camera_far_plane);
 
     /**
      * @brief Gets the perspective view matrix.
@@ -183,10 +183,10 @@ public:
      * @param nearPlane The near clipping plane distance.
      * @param farPlane The far clipping plane distance.
      */
-    MovingCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 5.0f), float fov = 45.0f, float nearPlane = engine_settings.camera_near_plane,
-                 float farPlane = engine_settings.camera_far_plane); // 솔직히 MovingCamera만 Transform::rotate를 안쓰고 yaw, pitch를 쓴다는거, 진짜
-                                                                     // 별로인 생각같지만 이렇게 안하면 어떻게 해야할지 모르겠어. 그치만 뭐...
-                                                                     // 버그가 난다면 누군가 고쳐주겠지.
+    MovingCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 5.0f), float fov = 45.0f, float nearPlane = getEngineConfig().camera_near_plane,
+                 float farPlane = getEngineConfig().camera_far_plane); // 솔직히 MovingCamera만 Transform::rotate를 안쓰고 yaw, pitch를 쓴다는거, 진짜
+                                                                       // 별로인 생각같지만 이렇게 안하면 어떻게 해야할지 모르겠어. 그치만 뭐...
+                                                                       // 버그가 난다면 누군가 고쳐주겠지.
 
     /**
      * @brief Moves the camera.
@@ -264,8 +264,8 @@ public:
      * @param farPlane The far clipping plane distance.
      * @param size The vertical size of the orthographic view.
      */
-    OrthographicCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 3.0f), float nearPlane = engine_settings.camera_near_plane,
-                       float farPlane = engine_settings.camera_far_plane, float size = 10.0f);
+    OrthographicCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 3.0f), float nearPlane = getEngineConfig().camera_near_plane,
+                       float farPlane = getEngineConfig().camera_far_plane, float size = 10.0f);
 
     /**
      * @brief Gets the orthographic view matrix.

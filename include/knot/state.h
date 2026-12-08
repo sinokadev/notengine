@@ -1,93 +1,230 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 namespace knot {
 
-/** @brief Runtime feature switches and shadow quality settings for the renderer. */
-struct EngineSettings {
-    /** @brief Default near clipping plane distance for cameras. */
+class Engine;
+
+/**
+ * @brief Startup and initialization configuration for the engine.
+ *
+ * Populate an EngineConfig instance and pass it to Engine::init() before
+ * entering the main loop. Engine::init() validates these values and initializes
+ * the process-wide read-only EngineConfig singleton (knot::engine_config /
+ * knot::getEngineConfig()). Modifying the caller's original struct after
+ * Engine::init() does not affect the running engine.
+ *
+ * @note All settings in knot::state are process-wide singletons; per-Engine
+ *       instance configuration isolation within a single process is not supported.
+ */
+struct EngineConfig {
+    /** @brief Default near clipping plane distance for newly created cameras and point-shadow projection floor.
+     *  @details Applied at camera/scene creation and point-shadow projection; requires finite value > 0.0f. */
     float camera_near_plane = 0.1f;
-    /** @brief Default far clipping plane distance for cameras. */
+
+    /** @brief Default far clipping plane distance for newly created cameras and scene loading.
+     *  @details Applied at camera/scene creation; requires finite value > camera_near_plane. */
     float camera_far_plane = 100.0f;
 
-    /** @brief Maximum elapsed time accepted by one particle-system update, in seconds. */
+    /** @brief Maximum elapsed time accepted by one particle-system update, in seconds.
+     *  @details Read on ParticleSystem::update(); requires finite value > 0.0f. */
     float particle_max_delta_time = 0.25f;
-    /** @brief Maximum time step used for particle simulation, in seconds. */
+
+    /** @brief Maximum simulation step size used when substepping particle updates, in seconds.
+     *  @details Read on ParticleSystem::update(); requires finite value > 0.0f. */
     float particle_max_substep = 1.0f / 60.0f;
-    /** @brief Minimum capacity allowed when creating a particle system. */
+
+    /** @brief Minimum particle pool capacity allowed when creating or configuring a ParticleSystem.
+     *  @details Enforced at ParticleSystem construction/setSettings(); requires >= 1. */
     unsigned int particle_min_count = 1;
-    /** @brief Maximum capacity allowed when creating a particle system. */
+
+    /** @brief Maximum particle pool capacity allowed when creating or configuring a ParticleSystem.
+     *  @details Enforced at ParticleSystem construction/setSettings(); requires >= particle_min_count. */
     unsigned int particle_max_count = 1u << 20u;
 
-    /** @brief Minimum number of objects sharing a model before using instanced rendering. */
+    /** @brief Minimum number of visible instances sharing a Model before Renderer batches them into an instanced draw.
+     *  @details Read during render passes as a startup batching policy; requires >= 1. */
     std::size_t renderer_instance_threshold = 4;
-    /** @brief Maximum number of point lights that can cast shadows in one scene. */
+
+    /** @brief Compile-time cap on point lights that can cast shadows in one scene.
+     *  @details Fixed shader/renderer constant. */
     static constexpr int renderer_max_point_shadows = 4;
-    /** @brief Minimum point-light contribution for shadow rendering (currently unused). */
+
+    /** @brief Minimum point-light contribution threshold for shadow culling (currently reserved).
+     *  @details Startup renderer configuration; requires finite value >= 0.0f. */
     float renderer_min_point_shadow_contribution = 0.01f;
-    /** @brief Maximum particle billboard stretch relative to its size. */
+
+    /** @brief Maximum particle billboard length multiplier relative to its size.
+     *  @details Uploaded to the particle shader during particle rendering; requires finite value >= 1.0f. */
     float renderer_particle_max_stretch = 24.0f;
-    /** @brief Texture unit used for the current input in post-processing shaders. */
+
+    /** @brief Texture unit reserved for the current pass input in post-processing shaders. */
     static constexpr int post_process_input_texture_unit = 0;
-    /** @brief Texture unit used for the original scene color in post-processing shaders. */
+
+    /** @brief Texture unit reserved for the original scene color texture in post-processing shaders. */
     static constexpr int post_process_scene_color_texture_unit = 1;
-    /** @brief Texture unit used for the original scene depth in post-processing shaders. */
+
+    /** @brief Texture unit reserved for the original scene depth texture in post-processing shaders. */
     static constexpr int post_process_scene_depth_texture_unit = 2;
 
-    /** @brief Enables the environment sky map. */
+    /** @brief Resolution of the directional shadow map texture in pixels (width and height).
+     *  @details Allocates immutable GPU storage (`glTexStorage2D`) during Renderer::init(); cannot be changed at
+     *           runtime without recreating renderer shadow resources. Requires >= 1 and <= GL_MAX_TEXTURE_SIZE. */
+    unsigned int dir_shadow_res = 2048;
+
+    /** @brief Resolution of each point-light shadow cubemap face in pixels.
+     *  @details Allocates cubemap-array GPU storage (`glTexImage3D`) when point shadows are allocated; cannot be
+     *           changed at runtime without recreating shadow resources. Requires >= 1 and <= GL_MAX_CUBE_MAP_TEXTURE_SIZE. */
+    unsigned int point_shadow_res = 512;
+};
+
+/**
+ * @brief Dynamic runtime settings applied on the next frame or input event.
+ *
+ * Unlike EngineConfig, fields in RuntimeSettings do not require GPU resource
+ * reallocation and may be modified freely at runtime through the global
+ * knot::runtime_settings singleton.
+ *
+ * @note All settings in knot::state are process-wide singletons; per-Engine
+ *       instance isolation within a single process is not supported.
+ */
+struct RuntimeSettings {
+    /** @brief Enables rendering of the environment skybox.
+     *  @details Applied next frame in Renderer::renderSkybox(); zero reallocation cost. */
     bool skymap = true;
+
     /** @brief Reverses host-side Colemak keyboard remapping for key input.
-     *  @details Maps each incoming Colemak key to the QWERTY physical key position before invoking the input callback.
+     *  @details Applied on the next key event in Window; zero reallocation cost.
      *  @warning Experimental temporary feature. */
     bool is_colemak = false;
-    /** @brief Enables shadow rendering. */
+
+    /** @brief Enables directional and point-light shadow rendering.
+     *  @details Applied next frame in Renderer::renderShadow(); disabling clears shadow maps and skips shadow passes. */
     bool shadow = true;
-    /** @brief Enables screen-space ambient occlusion. */
+
+    /** @brief Enables screen-space ambient occlusion (SSAO).
+     *  @details Applied next frame in Renderer::renderSSAO() and lighting shaders; uses preallocated SSAO targets. */
     bool ssao = true;
-    /** @brief Enables screen-space indirect diffuse lighting. (Experimental feature) */
+
+    /** @brief Enables screen-space indirect diffuse lighting (SSGI). (Experimental feature)
+     *  @details Applied next frame in Renderer::renderSSGI() and lighting shaders; uses preallocated SSGI targets. */
     bool ssgi = false;
-    /** @brief Displays only the computed SSGI buffer for debugging. */
+
+    /** @brief Displays only the computed SSGI buffer for debugging when SSGI is enabled.
+     *  @details Applied next frame in Renderer::renderScene(); zero reallocation cost. */
     bool ssgi_debug_view = false;
-    /** @brief Screen-space indirect diffuse lighting intensity. */
+
+    /** @brief Screen-space indirect diffuse lighting intensity multiplier.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f (>= 0.01f in debug view). */
     float ssgi_intensity = 0.35f;
-    /** @brief Screen-space indirect diffuse lighting ray length in world units. */
+
+    /** @brief Screen-space indirect diffuse lighting ray length in world units.
+     *  @details Applied next frame via shader uniform in Renderer::renderSSGI(); clamped to >= 0.01f. */
     float ssgi_radius = 2.0f;
-    /** @brief Enables local reflection-probe contributions to image-based lighting. (Experimental features) */
+
+    /** @brief Enables local reflection-probe contributions to image-based lighting. (Experimental feature)
+     *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps). */
     bool reflection_probe = false;
 
-    /** @brief Ambient light strength. */
+    /** @brief Ambient IBL intensity and skybox exposure scale.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float ambient = 1.0f;
-    /** @brief Resolution of the directional shadow map in pixels. */
-    unsigned int dir_shadow_res = 2048;
-    /** @brief Resolution of each point-light shadow face in pixels. */
-    unsigned int point_shadow_res = 512;
 
     /** @brief Minimum directional-shadow depth bias in normalized depth units.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f.
      *  @see https://docs.unity.com/en-us/engine/6000.6/manual/lighting-overview/shadows/shadow-performance */
     float dir_shadow_bias = 0.0005f;
-    /** @brief Additional directional-shadow bias at grazing angles. */
+
+    /** @brief Additional directional-shadow depth bias at grazing angles.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float dir_shadow_slope_bias = 0.0025f;
-    /** @brief Minimum point-shadow bias in world units. */
+
+    /** @brief Orthographic frustum width (in world units) covered by the directional shadow map.
+     *  @details Applied next frame to both the directional light orthographic projection and PCSS penumbra scaling;
+     *           clamped to >= 0.1f. */
+    float dir_shadow_frustum_width = 30.0f;
+
+    /** @brief Minimum point-shadow depth bias in world units.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float point_shadow_bias = 0.008f;
-    /** @brief Additional point-shadow bias at grazing angles in world units. */
+
+    /** @brief Additional point-shadow depth bias at grazing angles in world units.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float point_shadow_slope_bias = 0.03f;
-    /** @brief PCF kernel radius: 0 = 1x1, 1 = 3x3; values are clamped to [0, 4]. */
+
+    /** @brief PCF kernel radius: 0 = 1x1, 1 = 3x3; clamped to [0, 4].
+     *  @details Applied next frame via shader uniform; fragment cost scales with (2 * steps + 1)^2 taps. */
     int shadow_pcf_steps = 1;
-    /** @brief Enables Percentage-Closer Soft Shadows (PCSS) for directional light. (Experimental feature) */
+
+    /** @brief Enables Percentage-Closer Soft Shadows (PCSS) for directional light. (Experimental feature)
+     *  @details Applied next frame via shader uniform; switches directional shadow filtering between PCF and PCSS. */
     bool pcss = false;
-    /** @brief Virtual light source width as a fraction of the directional shadow frustum width (UV space). */
+
+    /** @brief Virtual light source width as a fraction of the directional shadow frustum width (UV space).
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float pcss_light_size = 0.005f;
-    /** @brief Number of samples used during PCSS blocker search (clamped to [4, 64]). */
+
+    /** @brief Number of samples used during PCSS blocker search; clamped to [4, 64].
+     *  @details Applied next frame via shader uniform; fragment cost scales linearly with sample count. */
     int pcss_blocker_samples = 32;
-    /** @brief Number of samples used during PCSS PCF filtering (clamped to [4, 64]). */
+
+    /** @brief Number of samples used during PCSS PCF filtering; clamped to [4, 64].
+     *  @details Applied next frame via shader uniform; fragment cost scales linearly with sample count. */
     int pcss_pcf_samples = 64;
 };
 
-/** @brief Global renderer settings used by the engine. */
-inline EngineSettings engine_settings;
-/** @brief Backward-compatible short alias for engine_settings.
- *  @deprecated Use knot::engine_settings instead. */
-inline auto& s = engine_settings;
+/**
+ * @brief Validates an EngineConfig before initializing the engine or renderer.
+ *
+ * @param config Configuration to validate.
+ * @param errorMessage Optional output string receiving a human-readable reason when validation fails.
+ * @return true if all configuration fields are valid, false otherwise.
+ */
+bool validateEngineConfig(const EngineConfig& config, std::string* errorMessage = nullptr);
+
+/** @brief Internal write gate for the process-wide EngineConfig singleton.
+ *  @note Only knot::Engine may initialize or reset the active EngineConfig. */
+class EngineConfigStore {
+private:
+    friend class Engine;
+    friend const EngineConfig& getEngineConfig();
+    static inline EngineConfig instance{};
+};
+
+/**
+ * @brief Returns read-only access to the active process-wide EngineConfig singleton.
+ *
+ * Before Engine::init() succeeds (or after Engine::shutdown()), this returns
+ * the default EngineConfig values.
+ */
+inline const EngineConfig& getEngineConfig() {
+    return EngineConfigStore::instance;
+}
+
+/** @brief Read-only reference to the active process-wide EngineConfig singleton. */
+inline const EngineConfig& engine_config = getEngineConfig();
+
+/** @brief Mutable process-wide runtime settings applied on the next frame or input event. */
+inline RuntimeSettings runtime_settings;
+
+/** @brief Backward-compatible type alias for RuntimeSettings.
+ *  @deprecated Use knot::EngineConfig for startup options and knot::RuntimeSettings for runtime options.
+ *              Scheduled for removal in 0.3.0. */
+[[deprecated("Use knot::EngineConfig for startup options and knot::RuntimeSettings for runtime options; scheduled for removal in 0.3.0.")]]
+typedef RuntimeSettings EngineSettings;
+
+/** @brief Backward-compatible global alias for runtime_settings.
+ *  @deprecated Use knot::runtime_settings for runtime options and pass knot::EngineConfig to Engine::init()
+ *              for startup options. Scheduled for removal in 0.3.0. */
+[[deprecated("Use knot::runtime_settings for runtime options and pass knot::EngineConfig to Engine::init() for startup options; "
+             "scheduled for removal in 0.3.0.")]]
+inline RuntimeSettings& engine_settings = runtime_settings;
+
+/** @brief Backward-compatible short alias for runtime_settings.
+ *  @deprecated Use knot::runtime_settings instead. Scheduled for removal in 0.3.0. */
+[[deprecated("Use knot::runtime_settings instead; scheduled for removal in 0.3.0.")]]
+inline RuntimeSettings& s = runtime_settings;
 
 } // namespace knot

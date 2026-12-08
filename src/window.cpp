@@ -132,7 +132,7 @@ void Window::keyCallback_glfw(GLFWwindow* window, int key, int scancode, int act
     }
 
     ScanCode knotScancode = convertGlfwToKnotScancode(key);
-    if (engine_settings.is_colemak) {
+    if (runtime_settings.is_colemak) {
         knotScancode = convertFromColemak(knotScancode);
     }
 
