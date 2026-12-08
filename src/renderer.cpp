@@ -1219,6 +1219,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
         shader->set("pointShadowMap", 12);
         shader->set("pointShadowCount", pointShadowCount);
+        shader->set("shadowsEnabled", engine_settings.shadow);
         shader->set("dirShadowBias", std::max(0.0f, engine_settings.dir_shadow_bias));
         shader->set("dirShadowSlopeBias", std::max(0.0f, engine_settings.dir_shadow_slope_bias));
         shader->set("pointShadowBias", std::max(0.0f, engine_settings.point_shadow_bias));
@@ -1433,6 +1434,8 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
             subMesh.material->bind();
             prePassShader->use();
             prePassShader->set("material.albedoMap", 0);
+            const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
+            prePassShader->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
 
             if (useInstancing) {
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);

@@ -42,6 +42,7 @@ struct Material {
 };
 uniform Material material;
 uniform float materialOpacity;
+uniform bool albedoMapIsLinear;
 
 uniform vec3 cameraPos;
 uniform float maxReflectionLOD;
@@ -98,6 +99,7 @@ vec3 sampleEdgeAwareSSGI(vec2 uv) {
 uniform sampler2DShadow shadowMap;
 uniform sampler2D shadowMapRaw;
 uniform samplerCubeArrayShadow pointShadowMap;
+uniform bool shadowsEnabled;
 uniform int pointShadowCount;
 uniform float dirShadowBias;
 uniform float dirShadowSlopeBias;
@@ -426,7 +428,7 @@ void main() {
     vec3 V = normalize(cameraPos - FragPos);
 
     // Texture Sampling & sRGB to Linear conversion
-    vec3 albedo = pow(albedoSample.rgb, vec3(2.2));
+    vec3 albedo = albedoMapIsLinear ? albedoSample.rgb : pow(albedoSample.rgb, vec3(2.2));
     float metallic = clamp(texture(material.metallicMap, TexCoords).r, 0.0, 1.0);
     float roughness = clamp(texture(material.roughnessMap, TexCoords).r, 0.045, 1.0);
     float ao = clamp(texture(material.aoMap, TexCoords).r, 0.0, 1.0);
@@ -441,7 +443,7 @@ void main() {
 
     // Directional Light
     vec3 L_dir = normalize(-dirLight.direction);
-    float dirShadow = calcDirShadow(LightSpaceFragPos, geometricNormal, L_dir);
+    float dirShadow = shadowsEnabled ? calcDirShadow(LightSpaceFragPos, geometricNormal, L_dir) : 0.0;
     vec3 directLighting = calcPbrLight(N, V, L_dir, dirLight.diffuse, albedo, metallic, roughness, F0, dirShadow);
 
     // Point Lights
@@ -468,7 +470,7 @@ void main() {
         vec3 lightColor = pointLights[i].color.rgb * pointLights[i].color.a * attenuation;
 
         float pointShadow = 0.0;
-        if (attenuation > 0.001) {
+        if (shadowsEnabled && attenuation > 0.001) {
             pointShadow = calcPointShadow(i, geometricNormal, L_point);
         }
 

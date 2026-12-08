@@ -57,13 +57,21 @@ void calculateMeshTangents(std::vector<Vertex>& vertices, const std::vector<unsi
         glm::vec2 deltaUV1 = v1.TexCoords - v0.TexCoords;
         glm::vec2 deltaUV2 = v2.TexCoords - v0.TexCoords;
 
-        float f = 1.0f / (deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y);
+        const float determinant = deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y;
+        if (std::abs(determinant) < 1.0e-8f) {
+            continue;
+        }
+        const float f = 1.0f / determinant;
 
         glm::vec3 tangent;
         tangent.x = f * (deltaUV2.y * edge1.x - deltaUV1.y * edge2.x);
         tangent.y = f * (deltaUV2.y * edge1.y - deltaUV1.y * edge2.y);
         tangent.z = f * (deltaUV2.y * edge1.z - deltaUV1.y * edge2.z);
-        tangent = glm::normalize(tangent);
+        const float tangentLengthSquared = glm::dot(tangent, tangent);
+        if (tangentLengthSquared < 1.0e-12f) {
+            continue;
+        }
+        tangent /= std::sqrt(tangentLengthSquared);
 
         v0.Tangent += tangent;
         v1.Tangent += tangent;
@@ -71,7 +79,21 @@ void calculateMeshTangents(std::vector<Vertex>& vertices, const std::vector<unsi
     }
 
     for (auto& v : vertices) {
-        v.Tangent = glm::normalize(v.Tangent - v.Normal * glm::dot(v.Normal, v.Tangent));
+        glm::vec3 normal = v.Normal;
+        const float normalLengthSquared = glm::dot(normal, normal);
+        if (normalLengthSquared < 1.0e-12f) {
+            normal = glm::vec3(0.0f, 1.0f, 0.0f);
+        } else {
+            normal /= std::sqrt(normalLengthSquared);
+        }
+
+        glm::vec3 tangent = v.Tangent - normal * glm::dot(normal, v.Tangent);
+        const float tangentLengthSquared = glm::dot(tangent, tangent);
+        if (tangentLengthSquared < 1.0e-12f) {
+            const glm::vec3 helper = std::abs(normal.z) < 0.999f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            tangent = glm::cross(helper, normal);
+        }
+        v.Tangent = glm::normalize(tangent);
     }
 }
 
@@ -561,13 +583,22 @@ unsigned int cgltfLoadTexture(const cgltf_texture_view& view, const std::string&
         return 0;
     }
 
-    // The engine samples separate RGB/red maps, while glTF packs roughness in G and metallic in B.
+    // glTF base-color images are sRGB encoded but their factor is linear.
+    // Combine them in linear space, then keep the sRGB-encoded bytes expected
+    // by the PBR shader's explicit albedo decode.
     for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
         unsigned char* pixel = pixels + i * 4;
-        const glm::vec3 rgb = channel >= 0 ? glm::vec3(pixel[channel]) : glm::vec3(pixel[0], pixel[1], pixel[2]);
-        const glm::vec3 scaled = glm::clamp(rgb * factor, glm::vec3(0.0f), glm::vec3(255.0f));
-        for (int c = 0; c < 3; ++c)
-            pixel[c] = static_cast<unsigned char>(scaled[c]);
+        if (channel >= 0) {
+            for (int c = 0; c < 3; ++c) {
+                pixel[c] = static_cast<unsigned char>(glm::clamp(static_cast<float>(pixel[channel]) * factor[c], 0.0f, 255.0f));
+            }
+        } else {
+            for (int c = 0; c < 3; ++c) {
+                const float encoded = static_cast<float>(pixel[c]) / 255.0f;
+                const float linear = std::pow(encoded, 2.2f) * factor[c];
+                pixel[c] = static_cast<unsigned char>(std::round(std::pow(glm::clamp(linear, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f));
+            }
+        }
     }
     const unsigned int texId = knot::createTexture(pixels, w, h, GL_RGBA);
     stbi_image_free(pixels);

@@ -32,11 +32,15 @@ void main() {
     // World-space normal
     vec3 N = normalize(normalMatrix * aNormal);
 
-    // World-space tangent
-    vec3 T = normalize(normalMatrix * aTangent);
-
-    // Orthogonalize tangent against normal
-    T = normalize(T - dot(T, N) * N);
+    // Tangents transform with the model matrix; normals use its inverse
+    // transpose. Re-orthogonalize after non-uniform scaling.
+    vec3 tangentCandidate = mat3(modelMatrix) * aTangent;
+    tangentCandidate -= dot(tangentCandidate, N) * N;
+    if (dot(tangentCandidate, tangentCandidate) < 0.000001) {
+        vec3 helper = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+        tangentCandidate = cross(helper, N);
+    }
+    vec3 T = normalize(tangentCandidate);
 
     // Bitangent
     vec3 B = normalize(cross(N, T));

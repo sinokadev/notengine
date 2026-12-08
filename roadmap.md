@@ -61,6 +61,7 @@
 - [ ] Light Probe Blending
 - [ ] Local Volumetric Lighting
 - [ ] HDR Rendering Pipeline 개선
+- [ ] Linear HDR를 투명도 합성과 후처리까지 유지한 뒤 최종 출력에서 톤매핑·감마 인코딩 (Bloom 포함)
 
 ### Shadow 기술
 - [ ] Variance Shadow Mapping (VSM)
@@ -82,6 +83,7 @@
 - [ ] Height Mapping
 - [ ] Displacement Mapping
 - [ ] Detail Normal Mapping
+- [ ] glTF tangent handedness를 보존해 미러링 UV의 Normal Map 방향 수정
 - [ ] Subsurface Scattering (Screen Space)
 - [ ] Transmission / Refraction
 - [ ] Emissive Materials 개선
