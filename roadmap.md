@@ -28,7 +28,7 @@
 - [ ] Cascaded PCSS
 - [x] SSAO
 - [ ] 다이나믹 큐브맵
-- [ ] SSGI (실험적으로 구현되었지만 제대로 작동하지 않음)
+- [x] SSGI
 - [x] Reflection Probe
 - [ ] Ray Tracing
 - [ ] Fog - 12월
