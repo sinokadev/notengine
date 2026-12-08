@@ -15,7 +15,7 @@ format:
 
 all:
 	cmake --build --preset ninja-release-all
-
+	
 setting:
 	cmake --preset ninja-release
 

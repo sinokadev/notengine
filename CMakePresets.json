@@ -1,6 +1,5 @@
 {
     "version": 6,
-
     "configurePresets": [
         {
             "name": "ninja-debug",
@@ -24,7 +23,6 @@
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
             }
         },
-
         {
             "name": "ninja-multi",
             "displayName": "Ninja Multi-Config",
@@ -35,7 +33,6 @@
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
             }
         },
-
         {
             "name": "make-debug",
             "displayName": "Make - Debug",
@@ -58,7 +55,6 @@
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
             }
         },
-
         {
             "name": "vs2022",
             "displayName": "Visual Studio 2022",
@@ -76,7 +72,6 @@
             "architecture": "x64"
         }
     ],
-
     "buildPresets": [
         {
             "name": "ninja-debug-notengine",
@@ -99,18 +94,7 @@
             "displayName": "Ninja Debug - All",
             "configurePreset": "ninja-debug",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
         {
@@ -118,21 +102,9 @@
             "displayName": "Ninja Release - All",
             "configurePreset": "ninja-release",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
-
         {
             "name": "ninja-multi-debug-notengine",
             "displayName": "Ninja Multi-Config Debug - notengine",
@@ -157,18 +129,7 @@
             "configurePreset": "ninja-multi",
             "configuration": "Debug",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
         {
@@ -177,21 +138,9 @@
             "configurePreset": "ninja-multi",
             "configuration": "Release",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
-
         {
             "name": "make-debug-notengine",
             "displayName": "Make Debug - notengine",
@@ -213,18 +162,7 @@
             "displayName": "Make Debug - All",
             "configurePreset": "make-debug",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
         {
@@ -232,21 +170,9 @@
             "displayName": "Make Release - All",
             "configurePreset": "make-release",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
-
         {
             "name": "vs2022-debug-notengine",
             "displayName": "VS 2022 Debug - notengine",
@@ -271,18 +197,7 @@
             "configurePreset": "vs2022",
             "configuration": "Debug",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
         {
@@ -291,21 +206,9 @@
             "configurePreset": "vs2022",
             "configuration": "Release",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
-
         {
             "name": "vs2026-debug-notengine",
             "displayName": "VS 2026 Debug - notengine",
@@ -330,18 +233,7 @@
             "configurePreset": "vs2026",
             "configuration": "Debug",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         },
         {
@@ -350,18 +242,7 @@
             "configurePreset": "vs2026",
             "configuration": "Release",
             "targets": [
-                "demo",
-                "spatial_audio",
-                "reflection_probe",
-                "ssgi_demo",
-                "bloom_demo",
-                "pcss_demo",
-                "benchmark",
-                "scene_render",
-                "ortho_test",
-                "gltf_model",
-                "gltf_scene",
-                "particle_rain"
+                "notengine_demos"
             ]
         }
     ]

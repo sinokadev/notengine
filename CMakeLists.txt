@@ -144,63 +144,18 @@ target_compile_definitions(notengine PRIVATE
 )
 
 # Demo executables
-add_executable(demo EXCLUDE_FROM_ALL demo/demo.cpp)
-target_link_libraries(demo PRIVATE notengine)
-set_target_properties(demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+file(GLOB DEMO_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/demo/*.cpp")
+set(NOTENGINE_DEMO_TARGETS "")
 
-add_executable(colemak_demo EXCLUDE_FROM_ALL demo/colemak_demo.cpp)
-target_link_libraries(colemak_demo PRIVATE notengine)
-set_target_properties(colemak_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(spatial_audio EXCLUDE_FROM_ALL demo/spatial_audio.cpp)
-target_link_libraries(spatial_audio PRIVATE notengine)
-set_target_properties(spatial_audio PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(reflection_probe EXCLUDE_FROM_ALL demo/reflection_probe.cpp)
-target_link_libraries(reflection_probe PRIVATE notengine)
-set_target_properties(reflection_probe PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(ssgi_demo EXCLUDE_FROM_ALL demo/ssgi_demo.cpp)
-target_link_libraries(ssgi_demo PRIVATE notengine)
-set_target_properties(ssgi_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(bloom_demo EXCLUDE_FROM_ALL demo/bloom_demo.cpp)
-target_link_libraries(bloom_demo PRIVATE notengine)
-set_target_properties(bloom_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(pcss_demo EXCLUDE_FROM_ALL demo/pcss_demo.cpp)
-target_link_libraries(pcss_demo PRIVATE notengine)
-set_target_properties(pcss_demo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(benchmark EXCLUDE_FROM_ALL demo/benchmark.cpp)
-target_link_libraries(benchmark PRIVATE notengine)
-set_target_properties(benchmark PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(scene_render EXCLUDE_FROM_ALL demo/scene_render.cpp)
-target_link_libraries(scene_render PRIVATE notengine)
-set_target_properties(scene_render PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(ortho_test EXCLUDE_FROM_ALL demo/ortho_test.cpp)
-target_link_libraries(ortho_test PRIVATE notengine)
-set_target_properties(ortho_test PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(particle_rain EXCLUDE_FROM_ALL demo/particle_rain.cpp)
-target_link_libraries(particle_rain PRIVATE notengine)
-set_target_properties(particle_rain PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(test_submesh EXCLUDE_FROM_ALL demo/test_submesh.cpp)
-target_link_libraries(test_submesh PRIVATE notengine)
-set_target_properties(test_submesh PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-add_executable(test_group EXCLUDE_FROM_ALL demo/test_group.cpp)
-target_link_libraries(test_group PRIVATE notengine)
-set_target_properties(test_group PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-foreach(gltf_demo IN ITEMS gltf_model gltf_scene test_seno_gltf)
-    add_executable(${gltf_demo} EXCLUDE_FROM_ALL demo/${gltf_demo}.cpp)
-    target_link_libraries(${gltf_demo} PRIVATE notengine)
-    set_target_properties(${gltf_demo} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+foreach(demo_src ${DEMO_SOURCES})
+    get_filename_component(demo_name ${demo_src} NAME_WE)
+    add_executable(${demo_name} EXCLUDE_FROM_ALL ${demo_src})
+    target_link_libraries(${demo_name} PRIVATE notengine)
+    set_target_properties(${demo_name} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    list(APPEND NOTENGINE_DEMO_TARGETS ${demo_name})
 endforeach()
+
+add_custom_target(notengine_demos DEPENDS ${NOTENGINE_DEMO_TARGETS})
 
 # Install configuration
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")
