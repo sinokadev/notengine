@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstddef>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <unordered_set>
 #include <random>
@@ -819,8 +820,10 @@ void Renderer::resizeSSAOTargets(int width, int height) {
     std::vector<float> fullyLit(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 1.0f);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, fullyLit.data());
 
-    ssgiWidth = std::max(1, width / 2);
-    ssgiHeight = std::max(1, height / 2);
+    // Ceil division keeps the half-resolution targets aligned with odd-sized
+    // framebuffers and covers the final row/column during reconstruction.
+    ssgiWidth = std::max(1, (width + 1) / 2);
+    ssgiHeight = std::max(1, (height + 1) / 2);
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, ssgiWidth, ssgiHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceDepth);
@@ -1233,6 +1236,9 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
         shader->set("ssgiMap", 5);
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, prePassTexture);
+        shader->set("ssgiNormalDepth", 7);
         shader->set("ssgiEnabled", engine_settings.ssgi && !captureRadiance && !ssgiRadiancePass);
         shader->set("ssgiRadiancePass", ssgiRadiancePass);
         shader->set("ssgiIntensity", std::max(0.0f, engine_settings.ssgi_intensity));
@@ -1514,6 +1520,7 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
     ssgiShader->set("radianceMap", 1);
     ssgiShader->set("projection", projection);
     ssgiShader->set("inverseProjection", glm::inverse(projection));
+    ssgiShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
     ssgiShader->set("radius", std::max(0.01f, engine_settings.ssgi_radius));
     renderQuad();
 
@@ -1526,6 +1533,8 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
     ssgiBlurShader->use();
     ssgiBlurShader->set("ssgiInput", 0);
     ssgiBlurShader->set("gNormalDepth", 1);
+    ssgiBlurShader->set("inverseProjection", glm::inverse(projection));
+    ssgiBlurShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
 
     ssgiBlurShader->set("screenSize", glm::vec2(static_cast<float>(ssgiWidth), static_cast<float>(ssgiHeight)));
     renderQuad();

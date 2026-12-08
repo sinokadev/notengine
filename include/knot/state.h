@@ -45,7 +45,7 @@ struct EngineSettings {
     bool shadow = true;
     /** @brief Enables screen-space ambient occlusion. */
     bool ssao = true;
-    /** @brief Enables screen-space indirect diffuse lighting. (Experimental feature) @warning I am not sure if this feature is working properly. */
+    /** @brief Enables screen-space indirect diffuse lighting. (Experimental feature) */
     bool ssgi = false;
     /** @brief Displays only the computed SSGI buffer for debugging. */
     bool ssgi_debug_view = false;

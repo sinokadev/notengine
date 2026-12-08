@@ -51,9 +51,50 @@ uniform sampler2D brdfLUT;
 uniform sampler2D ssaoMap;
 uniform bool ssaoEnabled;
 uniform sampler2D ssgiMap;
+uniform sampler2D ssgiNormalDepth;
 uniform bool ssgiEnabled;
 uniform bool ssgiRadiancePass;
 uniform float ssgiIntensity;
+
+vec3 sampleEdgeAwareSSGI(vec2 uv) {
+    vec4 center = texture(ssgiNormalDepth, uv);
+    float centerDepth = center.a;
+    float normalLength = length(center.rgb);
+    if (centerDepth <= 0.0 || normalLength < 0.5)
+        return vec3(0.0);
+
+    vec3 centerNormal = center.rgb / normalLength;
+    ivec2 size = textureSize(ssgiMap, 0);
+    vec2 samplePosition = uv * vec2(size) - 0.5;
+    vec2 base = floor(samplePosition);
+    vec2 fraction = fract(samplePosition);
+    vec3 result = vec3(0.0);
+    float totalWeight = 0.0;
+
+    for (int y = 0; y <= 1; ++y) {
+        for (int x = 0; x <= 1; ++x) {
+            vec2 corner = vec2(x, y);
+            vec2 sampleUV = (base + corner + 0.5) / vec2(size);
+            sampleUV = clamp(sampleUV, vec2(0.5) / vec2(size), 1.0 - vec2(0.5) / vec2(size));
+            vec4 geometry = texture(ssgiNormalDepth, sampleUV);
+            float sampleNormalLength = length(geometry.rgb);
+            if (geometry.a <= 0.0 || sampleNormalLength < 0.5)
+                continue;
+
+            vec3 sampleNormal = geometry.rgb / sampleNormalLength;
+            float depthThreshold = max(0.025, centerDepth * 0.0125);
+            float depthDelta = geometry.a - centerDepth;
+            float depthWeight = exp(-(depthDelta * depthDelta) / (2.0 * depthThreshold * depthThreshold));
+            float normalWeight = pow(max(dot(centerNormal, sampleNormal), 0.0), 16.0);
+            vec2 bilinear = mix(1.0 - fraction, fraction, corner);
+            float spatialWeight = bilinear.x * bilinear.y;
+            float weight = depthWeight * normalWeight * spatialWeight;
+            result += texture(ssgiMap, sampleUV).rgb * weight;
+            totalWeight += weight;
+        }
+    }
+    return result / max(totalWeight, 0.0001);
+}
 uniform sampler2DShadow shadowMap;
 uniform sampler2D shadowMapRaw;
 uniform samplerCubeArrayShadow pointShadowMap;
@@ -444,8 +485,12 @@ void main() {
 
     vec3 specularIBL = prefilteredColor * (F_ibl * brdf.x + brdf.y);
 
-    float ssao = ssaoEnabled ? texture(ssaoMap, gl_FragCoord.xy / vec2(textureSize(ssaoMap, 0))).r : 1.0;
-    vec3 diffuseSSGI = ssgiEnabled ? texture(ssgiMap, gl_FragCoord.xy / vec2(textureSize(ssgiMap, 0))).rgb * albedo : vec3(0.0);
+    // Use the full-resolution SSAO target as the screen-space coordinate
+    // reference. Dividing by the half-resolution SSGI texture size pushed
+    // most full-resolution fragments beyond UV 1.0 and clamped them to edges.
+    vec2 screenUV = gl_FragCoord.xy / vec2(textureSize(ssaoMap, 0));
+    float ssao = ssaoEnabled ? texture(ssaoMap, screenUV).r : 1.0;
+    vec3 diffuseSSGI = ssgiEnabled ? sampleEdgeAwareSSGI(screenUV) * albedo : vec3(0.0);
     vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) + specularIBL) * ao * ambientIntensity * ssao;
 
     vec3 finalColor = ambient + directLighting;

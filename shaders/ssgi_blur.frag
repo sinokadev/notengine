@@ -7,12 +7,17 @@ in vec2 TexCoords;
 uniform sampler2D ssgiInput;
 uniform sampler2D gNormalDepth;
 uniform mat4 inverseProjection;
+uniform bool orthographicProjection;
 
 vec3 reconstructViewPosition(vec2 uv, float depth) {
     vec4 clipPosition = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
     vec4 viewRay = inverseProjection * clipPosition;
-    viewRay.xyz /= max(abs(viewRay.w), 0.00001);
-    return viewRay.xyz * (depth / max(-viewRay.z, 0.00001));
+    vec3 viewPoint = viewRay.xyz / max(abs(viewRay.w), 0.00001);
+    if (orthographicProjection) {
+        viewPoint.z = -depth;
+        return viewPoint;
+    }
+    return viewPoint * (depth / max(-viewPoint.z, 0.00001));
 }
 
 void main() {
@@ -23,7 +28,12 @@ void main() {
         return;
     }
 
-    vec3 centerNormal = normalize(centerData.rgb);
+    float centerNormalLength = length(centerData.rgb);
+    if (centerNormalLength < 0.5) {
+        BlurredIndirectLight = vec4(0.0);
+        return;
+    }
+    vec3 centerNormal = centerData.rgb / centerNormalLength;
     vec3 centerPos = reconstructViewPosition(TexCoords, centerDepth);
 
     // uniform으로 전달받는 screenSize 대신 실제 ssgiInput(절반 해상도) 텍스처 크기를 직접 참조
@@ -48,17 +58,24 @@ void main() {
             if (sampleDepth <= 0.0)
                 continue;
 
-            vec3 sampleNormal = normalize(sampleData.rgb);
+            float sampleNormalLength = length(sampleData.rgb);
+            if (sampleNormalLength < 0.5)
+                continue;
+            vec3 sampleNormal = sampleData.rgb / sampleNormalLength;
             vec3 samplePos = reconstructViewPosition(sampleUV, sampleDepth);
 
             // 단순 깊이 차이가 아니라 중심 픽셀의 접평면으로부터 떨어진 수직 거리를 계산
             float planeDist = abs(dot(samplePos - centerPos, centerNormal));
             float planeWeight = exp(-(planeDist * planeDist) * invTwoSigmaSq);
 
+            float depthDifference = abs(sampleDepth - centerDepth);
+            float depthThreshold = max(0.025, centerDepth * 0.0125);
+            float depthWeight = exp(-(depthDifference * depthDifference) / (2.0 * depthThreshold * depthThreshold));
+
             float normalWeight = pow(max(dot(sampleNormal, centerNormal), 0.0), 16.0);
             float spatialWeight = exp(-dot(offset, offset) * 0.25);
 
-            float weight = planeWeight * normalWeight * spatialWeight;
+            float weight = planeWeight * depthWeight * normalWeight * spatialWeight;
             weightedLight += texture(ssgiInput, sampleUV).rgb * weight;
             totalWeight += weight;
         }

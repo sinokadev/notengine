@@ -9,6 +9,7 @@ uniform sampler2D radianceMap;
 uniform mat4 projection;
 uniform mat4 inverseProjection;
 uniform float radius;
+uniform bool orthographicProjection;
 
 #define PI 3.14159265359
 const int RAY_COUNT = 8;
@@ -17,8 +18,12 @@ const int STEP_COUNT = 12;
 vec3 reconstructViewPosition(vec2 uv, float depth) {
     vec4 clipPosition = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
     vec4 viewRay = inverseProjection * clipPosition;
-    viewRay.xyz /= max(abs(viewRay.w), 0.00001);
-    return viewRay.xyz * (depth / max(-viewRay.z, 0.00001));
+    vec3 viewPoint = viewRay.xyz / max(abs(viewRay.w), 0.00001);
+    if (orthographicProjection) {
+        viewPoint.z = -depth;
+        return viewPoint;
+    }
+    return viewPoint * (depth / max(-viewPoint.z, 0.00001));
 }
 
 float interleavedGradientNoise(vec2 pixel) {
@@ -34,7 +39,13 @@ void main() {
     }
 
     vec3 origin = reconstructViewPosition(TexCoords, centerDepth);
-    vec3 normal = normalize(centerData.rgb);
+    vec3 normal = centerData.rgb;
+    float normalLength = length(normal);
+    if (normalLength < 0.5) {
+        IndirectLight = vec4(0.0);
+        return;
+    }
+    normal /= normalLength;
 
     vec3 helper = abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
     vec3 tangent = normalize(cross(helper, normal));
@@ -58,7 +69,8 @@ void main() {
         for (int step = 1; step <= STEP_COUNT; ++step) {
             float t = (float(step) - stepJitter) / float(STEP_COUNT);
             float distanceAlongRay = radius * t;
-            vec3 rayPosition = origin + normal * 0.05 + rayDirection * distanceAlongRay;
+            float originBias = max(0.005, centerDepth * 0.0005);
+            vec3 rayPosition = origin + normal * originBias + rayDirection * distanceAlongRay;
 
             vec4 projected = projection * vec4(rayPosition, 1.0);
             if (projected.w <= 0.0)
@@ -75,20 +87,21 @@ void main() {
 
             float rayDepth = -rayPosition.z;
             float depthDelta = rayDepth - sceneDepth;
-            // A wide thickness accepts surfaces far behind the ray and causes
-            // color to leak across unrelated geometry. Keep the depth slab tight.
-            float thickness = max(0.06, distanceAlongRay * 0.08);
-
-            if (depthDelta > 0.01 && depthDelta < thickness) {
-                vec3 hitNormal = normalize(hitData.rgb);
-                if (dot(hitNormal, -rayDirection) > 0.0) {
+            // Scale the slab with view depth and ray distance while keeping it
+            // bounded to avoid accepting geometry behind thin surfaces.
+            float thickness = clamp(max(centerDepth * 0.0015, distanceAlongRay * 0.025), 0.015, 0.12);
+            float intersectionBias = max(0.002, centerDepth * 0.0002);
+            if (depthDelta > intersectionBias && depthDelta <= thickness) {
+                float hitNormalLength = length(hitData.rgb);
+                vec3 hitNormal = hitNormalLength > 0.5 ? hitData.rgb / hitNormalLength : vec3(0.0);
+                if (hitNormalLength > 0.5 && dot(hitNormal, -rayDirection) > 0.05 && distanceAlongRay > originBias * 2.0) {
                     float distFade = 1.0 - smoothstep(0.35, 1.0, t);
                     vec2 edgeDist = smoothstep(vec2(0.0), vec2(0.08), sampleUV) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), sampleUV));
                     float edgeFade = edgeDist.x * edgeDist.y;
 
                     rayRadiance = texture(radianceMap, sampleUV).rgb * distFade * edgeFade;
+                    break;
                 }
-                break;
             }
         }
 
