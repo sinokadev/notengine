@@ -163,89 +163,42 @@ public:
 };
 
 /**
- * @brief A perspective camera with movement and FPS-style rotation controls.
- *
- * Unlike other Transform-based objects, MovingCamera does not use
- * Transform::rotation for its orientation. Its orientation is represented
- * by yaw and pitch angles, which are used directly to calculate the view
- * matrix and camera direction vectors.
- *
- * Transform::rotation should not be modified or used to control the
- * orientation of a MovingCamera.
+ * @brief Perspective camera with movement and FPS-style rotation controls.
  */
 class MovingCamera : public PerspectiveCamera {
 public:
     /**
-     * @brief Constructs a moving perspective camera.
+     * @brief Creates a moving perspective camera.
      *
-     * @param startPos The initial camera position.
-     * @param fov The camera's field of view in degrees.
-     * @param nearPlane The near clipping plane distance.
-     * @param farPlane The far clipping plane distance.
+     * @param startPos Initial camera position.
+     * @param fov Vertical field of view in degrees.
+     * @param nearPlane Near clipping plane distance.
+     * @param farPlane Far clipping plane distance.
      */
     MovingCamera(glm::vec3 startPos = glm::vec3(0.0f, 0.0f, 5.0f), float fov = 45.0f, float nearPlane = getEngineConfig().camera_near_plane,
-                 float farPlane = getEngineConfig().camera_far_plane); // 솔직히 MovingCamera만 Transform::rotate를 안쓰고 yaw, pitch를 쓴다는거, 진짜
-                                                                       // 별로인 생각같지만 이렇게 안하면 어떻게 해야할지 모르겠어. 그치만 뭐...
-                                                                       // 버그가 난다면 누군가 고쳐주겠지.
+                 float farPlane = getEngineConfig().camera_far_plane);
 
     /**
-     * @brief Moves the camera.
+     * @brief Moves the camera along the given direction.
      *
-     * @param direction The movement direction.
-     * @param deltaTime The elapsed time since the previous frame, in seconds.
+     * @param direction Movement vector.
+     * @param deltaTime Elapsed frame time in seconds.
      */
     void move(glm::vec3 direction, float deltaTime);
 
     /**
-     * @brief Rotates the camera.
+     * @brief Rotates the camera using FPS yaw and pitch offsets.
      *
-     * @param xOffset The horizontal rotation offset.
-     * @param yOffset The vertical rotation offset.
+     * @param xOffset Horizontal rotation offset.
+     * @param yOffset Vertical rotation offset.
      */
     void rotate(float xOffset, float yOffset);
-
-    /**
-     * @brief Gets the camera's view matrix.
-     *
-     * Uses yaw and pitch instead of Transform::rotation.
-     *
-     * @return The view matrix.
-     */
-    glm::mat4 getViewMatrix() const override;
-
-    /**
-     * @brief Gets the camera's forward direction.
-     *
-     * @return Normalized forward direction.
-     */
-    glm::vec3 getFront() const;
-
-    /**
-     * @brief Gets the camera's right direction.
-     *
-     * @return Normalized right direction.
-     */
-    glm::vec3 getRight() const;
-
-    /**
-     * @brief Gets the camera's up direction.
-     *
-     * @return Normalized up direction.
-     */
-    glm::vec3 getUp() const;
 
     /** @brief Movement speed in world units per millisecond. */
     float speed;
 
     /** @brief Multiplier applied to rotation input offsets. */
     float sensitivity;
-
-private:
-    /** @brief Horizontal camera rotation in degrees. */
-    float yaw = -90.0f;
-
-    /** @brief Vertical camera rotation in degrees. */
-    float pitch = 0.0f;
 };
 
 /**

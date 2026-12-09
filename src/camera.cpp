@@ -118,46 +118,33 @@ glm::mat4 PerspectiveCamera::getProjectionMatrix(float aspectRatio) const {
 
 MovingCamera::MovingCamera(glm::vec3 startPos, float fov, float nearPlane, float farPlane)
     : PerspectiveCamera(startPos, fov, nearPlane, farPlane), speed(0.005f), sensitivity(0.1f) {
+    // Assumes Transform defaults to facing -Z. If your base forward is +Z, uncomment:
+    // rotation = lookRotation(glm::vec3(0.0f, 0.0f, -1.0f));
 }
+
 void MovingCamera::move(glm::vec3 direction, float deltaTime) {
     position += direction * (speed * (deltaTime * 1000.0f));
 }
 
 void MovingCamera::rotate(float xOffset, float yOffset) {
-    yaw += xOffset * sensitivity;
-    pitch += yOffset * sensitivity;
+    const float yawDelta = glm::radians(-xOffset * sensitivity);
+    const float pitchDelta = glm::radians(yOffset * sensitivity);
 
-    pitch = glm::clamp(pitch, -89.0f, 89.0f);
-}
+    // Apply yaw around world up to avoid camera roll
+    const glm::quat qYaw = glm::angleAxis(yawDelta, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::quat yawed = glm::normalize(qYaw * rotation);
 
-glm::vec3 MovingCamera::getFront() const {
-    const float yawRadians = glm::radians(yaw);
-    const float pitchRadians = glm::radians(pitch);
+    // Clamp pitch within [-89, 89] degrees to prevent gimbal flip
+    const glm::vec3 yawedFront = yawed * glm::vec3(0.0f, 0.0f, -1.0f);
+    const float currentPitch = std::asin(glm::clamp(yawedFront.y, -1.0f, 1.0f));
+    const float maxPitch = glm::radians(89.0f);
+    const float clampedPitchDelta = glm::clamp(currentPitch + pitchDelta, -maxPitch, maxPitch) - currentPitch;
 
-    glm::vec3 front;
+    // Apply clamped pitch around the local right axis
+    const glm::vec3 localRight = glm::normalize(glm::cross(yawedFront, glm::vec3(0.0f, 1.0f, 0.0f)));
+    const glm::quat qPitch = glm::angleAxis(clampedPitchDelta, localRight);
 
-    front.x = std::cos(yawRadians) * std::cos(pitchRadians);
-    front.y = std::sin(pitchRadians);
-    front.z = std::sin(yawRadians) * std::cos(pitchRadians);
-
-    return glm::normalize(front);
-}
-
-glm::vec3 MovingCamera::getRight() const {
-    const glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
-
-    return glm::normalize(glm::cross(getFront(), worldUp));
-}
-
-glm::vec3 MovingCamera::getUp() const {
-    const glm::vec3 front = getFront();
-    const glm::vec3 right = getRight();
-
-    return glm::normalize(glm::cross(right, front));
-}
-
-glm::mat4 MovingCamera::getViewMatrix() const {
-    return glm::lookAt(position, position + getFront(), getUp());
+    rotation = glm::normalize(qPitch * yawed);
 }
 
 OrthographicCamera::OrthographicCamera(glm::vec3 startPos, float nearPlane, float farPlane, float size)
