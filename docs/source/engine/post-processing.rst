@@ -38,9 +38,33 @@ framebuffer resolution.
 pass; :cpp:func:`knot::Renderer::clearPostProcessShaders` removes the entire
 chain.
 
-The ``bloom_demo`` target demonstrates Bloom assembled from ordinary
-post-processing shaders and registered passes. Bloom is not a special feature
-or mode in ``Renderer``.
+Ready-made post-processing effects
+----------------------------------
+
+The engine provides these ready-made effects:
+
+* **FXAA** is a single-pass shader. Load ``fxaa.frag`` and register it with
+  :cpp:func:`knot::Renderer::addPostProcessShader`, just like any other
+  post-processing shader. ``Engine::init`` creates and registers this pass
+  automatically; applications do not need to load or register it themselves.
+  It uses the current pass input and ``u_TexelSize``.
+* **Bloom** is provided as shader files and assembled using the regular
+  post-processing API. Create shaders from ``bloom_extract.frag``,
+  ``bloom_blur.frag``, and ``bloom_composite.frag`` with
+  :cpp:class:`knot::ShaderManager`, then register the extraction, alternating
+  horizontal/vertical blur, and composite passes in that order using
+  :cpp:func:`knot::Renderer::addPostProcessShader`. The ``bloom_demo`` target
+  contains a complete setup, including the per-pass uniforms.
+
+The window and renderer disable multisampling; the FXAA pass is registered by
+``Engine::init`` and runs in the same order as other registered passes.
+
+.. note::
+
+   This feature is still under development. The current effects work, but
+   configuring effects such as Bloom requires registering several passes
+   manually. The API will be improved in a future update to make ready-made
+   post-processing effects easier to use.
 
 .. dropdown:: View full code for bloom_demo.cpp
    :icon: code

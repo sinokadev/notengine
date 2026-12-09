@@ -58,6 +58,14 @@ bool Engine::init(int width, int height, const std::string& title, const EngineC
         return false;
     }
 
+    auto fxaaSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/fxaa.frag");
+    auto fxaaShader = ShaderManager::get().createShader(fxaaSource, "engine.postprocess.fxaa");
+    if (!fxaaShader || !Renderer::get().addPostProcessShader(fxaaShader)) {
+        std::cerr << "[Error] Failed to initialize the FXAA post-processing pass." << std::endl;
+        shutdown();
+        return false;
+    }
+
     window.setResizeCallback([this](int framebufferWidth, int framebufferHeight) {
         this->width = framebufferWidth;
         this->height = framebufferHeight;
