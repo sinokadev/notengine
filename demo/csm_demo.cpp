@@ -65,7 +65,7 @@ int main() {
     if (!shader)
         return 1;
 
-    auto groundMesh = knot::createPlane(100.0f, 100.0f);
+    auto groundMesh = knot::createPlane(180.0f, 180.0f);
     auto groundMaterial = std::make_shared<knot::PbrMaterial>(shader, glm::vec3(0.72f, 0.76f, 0.82f), 0.1f, 0.85f);
     auto ground = std::make_shared<knot::Object>(groundMesh, groundMaterial);
     ground->position = glm::vec3(0.0f, 0.0f, 0.0f);
@@ -89,12 +89,13 @@ int main() {
         }
     }
 
-    auto dirLight =
-        std::make_shared<knot::DirLight>(glm::vec3(-0.45f, -1.0f, -0.35f), glm::vec3(0.08f), glm::vec3(1.0f, 0.98f, 0.92f), glm::vec3(1.0f));
+    addBox(scene, cubeMesh, shader, glm::vec3(39.0f, 1.2f, -10.0f), glm::vec3(1.2f, 0.5f, 140.0f), glm::vec3(0.82f, 0.32f, 0.18f));
+
+    auto dirLight = std::make_shared<knot::DirLight>(glm::vec3(0.7f, -0.25f, 0.7f), glm::vec3(0.08f), glm::vec3(1.0f, 0.98f, 0.92f), glm::vec3(1.0f));
     scene.getLightManager().registerLight(dirLight);
 
-    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 4.5f, 48.0f), 55.0f);
-    camera->rotate(0.0f, -8.0f);
+    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(34.0f, 4.5f, 60.0f), 55.0f);
+    camera->rotate(0.0f, -12.0f);
     scene.setCamera(camera);
 
     std::unordered_map<knot::ScanCode, bool> keys;
