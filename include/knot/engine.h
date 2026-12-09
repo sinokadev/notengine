@@ -302,6 +302,14 @@ public:
     int repeat(int interval, uint32_t eventCode, std::any eventData = {});
 
     /**
+     * @brief Cancels a scheduled timer task by its ID.
+     *
+     * @param id The unique ID returned by after() or repeat().
+     * @return true if the timer task was found and removed, false otherwise.
+     */
+    bool cancelTimer(int id);
+
+    /**
      * @brief Requests the engine to stop running.
      *
      * The main loop exits after the current iteration finishes.

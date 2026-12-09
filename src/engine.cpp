@@ -281,4 +281,22 @@ int Engine::repeat(int interval, uint32_t eventCode, std::any eventData) {
     return repeatTimerTask.id;
 }
 
+bool Engine::cancelTimer(int id) {
+    for (auto it = afterTimerTasks.begin(); it != afterTimerTasks.end(); ++it) {
+        if (it->id == id) {
+            afterTimerTasks.erase(it);
+            return true;
+        }
+    }
+
+    for (auto it = repeatTimerTasks.begin(); it != repeatTimerTasks.end(); ++it) {
+        if (it->id == id) {
+            repeatTimerTasks.erase(it);
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace knot
