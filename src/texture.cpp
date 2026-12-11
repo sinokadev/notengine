@@ -1,5 +1,6 @@
 #include <iostream>
 #include <string>
+#include <algorithm>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
@@ -21,6 +22,23 @@ unsigned int createSolidColorTexture(glm::vec3 color) {
     return createTexture(pixelData, 1, 1, GL_RGBA);
 }
 
+namespace {
+bool supportsAnisotropicFiltering() {
+    static const bool supported = [] {
+        GLint extensionCount = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+        for (GLint i = 0; i < extensionCount; ++i) {
+            const auto* extension = glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i));
+            if (extension && std::string(reinterpret_cast<const char*>(extension)) == "GL_EXT_texture_filter_anisotropic") {
+                return true;
+            }
+        }
+        return false;
+    }();
+    return supported;
+}
+} // namespace
+
 unsigned int createTexture(unsigned char* data, int width, int height, GLenum format) {
     unsigned int textureID;
     glGenTextures(1, &textureID);
@@ -28,6 +46,11 @@ unsigned int createTexture(unsigned char* data, int width, int height, GLenum fo
     glBindTexture(GL_TEXTURE_2D, textureID);
     glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
     glGenerateMipmap(GL_TEXTURE_2D);
+    if (supportsAnisotropicFiltering()) {
+        float maxAniso = 1.0f;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &maxAniso);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAniso, 8.0f));
+    }
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);

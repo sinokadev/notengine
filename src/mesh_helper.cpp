@@ -699,6 +699,8 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
     float opacity = 1.0f;
+    float aoStrength = 1.0f;
+    bool doubleSided = false;
 
     unsigned int albedoMap = 0;
     unsigned int metallicMap = 0;
@@ -717,6 +719,8 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
     }
 
     if (mat) {
+        aoStrength = mat->occlusion_texture.scale;
+        doubleSided = mat->double_sided != 0;
         // KHR_materials_transmission has no direct equivalent in this raster renderer.
         // Approximate transmitted surfaces as translucent so the refrigerator contents remain visible.
         if (mat->has_transmission && mat->transmission.transmission_factor > 0.0f)
@@ -726,7 +730,7 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
     }
 
     return std::make_shared<knot::PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, albedoMap, metallicMap, roughnessMap,
-                                               aoMap, normalMap, opacity);
+                                               aoMap, normalMap, opacity, aoStrength, doubleSided);
 }
 
 } // anonymous namespace

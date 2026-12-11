@@ -56,6 +56,25 @@ float sanitizeAtLeast(float value, float minimum, float fallback) {
     return std::isfinite(value) ? std::max(minimum, value) : fallback;
 }
 
+bool setMaterialCullState(const std::shared_ptr<Material>& material) {
+    const bool wasEnabled = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
+    const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(material);
+    if (pbrMaterial && pbrMaterial->doubleSided) {
+        glDisable(GL_CULL_FACE);
+    } else {
+        glEnable(GL_CULL_FACE);
+    }
+    return wasEnabled;
+}
+
+void restoreCullState(bool wasEnabled) {
+    if (wasEnabled) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+}
+
 bool writePng(const std::string& path, int width, int height, std::vector<unsigned char>& pixels) {
     const std::size_t rowBytes = static_cast<std::size_t>(width) * 4u;
 
@@ -979,13 +998,18 @@ void Renderer::processDirLights(const std::shared_ptr<Shader>& shader, const std
     if (!shader)
         return;
 
-    if (!dirLights.empty()) {
-        const auto* dirLight = dirLights.front();
+    const DirLight* activeDirLight = nullptr;
+    for (const auto* dirLight : dirLights) {
+        if (dirLight && dirLight->intensity > 0.0f && glm::length(dirLight->diffuse) > 0.0001f) {
+            activeDirLight = dirLight;
+        }
+    }
 
-        shader->set("dirLight.direction", dirLight->getDirection());
-        shader->set("dirLight.ambient", dirLight->ambient);
-        shader->set("dirLight.diffuse", dirLight->diffuse);
-        shader->set("dirLight.specular", dirLight->specular);
+    if (activeDirLight) {
+        shader->set("dirLight.direction", activeDirLight->getDirection());
+        shader->set("dirLight.ambient", activeDirLight->ambient);
+        shader->set("dirLight.diffuse", activeDirLight->diffuse);
+        shader->set("dirLight.specular", activeDirLight->specular);
     } else {
         shader->set("dirLight.direction", glm::vec3(0.0f, -1.0f, 0.0f));
 
@@ -1017,7 +1041,7 @@ void Renderer::processPointLights(const std::vector<const PbrPointLight*>& point
 
         gpuLight.color = glm::vec4(light->color, light->intensity);
 
-        gpuLight.radius = 5.0f * std::sqrt(light->intensity);
+        gpuLight.radius = light->radius > 0.0f ? light->radius : 5.0f * std::sqrt(light->intensity);
 
         gpuLight.constant = 1.0f;
         gpuLight.linear = 0.09f;
@@ -1064,6 +1088,7 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
         if (!shader || !shader->isValid())
             continue;
 
+        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
         shader->use();
         subMesh.material->bind();
         shader->set("isInstanced", true);
@@ -1082,6 +1107,7 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
         glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
 
         glBindVertexArray(0);
+        restoreCullState(cullWasEnabled);
     }
 }
 
@@ -1098,6 +1124,7 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
         if (!shader || !shader->isValid())
             continue;
 
+        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
         shader->use();
         subMesh.material->bind();
 
@@ -1116,6 +1143,7 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
         glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
 
         glBindVertexArray(0);
+        restoreCullState(cullWasEnabled);
     }
 }
 
@@ -1448,6 +1476,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         const auto& subMesh = *draw.subMesh;
 
         auto shader = subMesh.material->getShader();
+        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
         subMesh.material->bind();
 
         shader->set("alphaPass", 2);
@@ -1460,6 +1489,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         glBindVertexArray(subMesh.mesh->vao);
         glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+        restoreCullState(cullWasEnabled);
 
         // Preserve the default behavior of subsequent direct renderSingle calls.
         shader->set("alphaPass", 0);
@@ -1531,6 +1561,7 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
             const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
             prePassShader->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
 
+            const bool cullWasEnabled = setMaterialCullState(subMesh.material);
             if (useInstancing) {
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
                 glBindVertexArray(subMesh.mesh->vao);
@@ -1543,6 +1574,7 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
                     glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
                 }
             }
+            restoreCullState(cullWasEnabled);
         }
     }
 
@@ -2392,7 +2424,9 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     // Render all six cube faces for each shadow-casting light.
     for (int light = 0; light < count; ++light) {
         const auto& position = shadowedPointLights[light]->position;
-        const float farPlane = std::max(pointShadowNear * 2.0f, 5.0f * std::sqrt(std::max(0.0f, shadowedPointLights[light]->intensity)));
+        const auto* pointLight = shadowedPointLights[light];
+        const float farPlane = std::max(pointShadowNear * 2.0f,
+                                        pointLight->radius > 0.0f ? pointLight->radius : 5.0f * std::sqrt(std::max(0.0f, pointLight->intensity)));
 
         const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, pointShadowNear, farPlane);
 

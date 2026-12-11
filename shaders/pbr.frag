@@ -41,6 +41,7 @@ struct Material {
 };
 uniform Material material;
 uniform float materialOpacity;
+uniform float aoStrength;
 uniform bool albedoMapIsLinear;
 
 uniform vec3 cameraPos;
@@ -482,7 +483,8 @@ void main() {
     vec3 albedo = albedoMapIsLinear ? albedoSample.rgb : pow(albedoSample.rgb, vec3(2.2));
     float metallic = clamp(texture(material.metallicMap, TexCoords).r, 0.0, 1.0);
     float roughness = clamp(texture(material.roughnessMap, TexCoords).r, 0.045, 1.0);
-    float ao = clamp(texture(material.aoMap, TexCoords).r, 0.0, 1.0);
+    float sampledAO = clamp(texture(material.aoMap, TexCoords).r, 0.0, 1.0);
+    float ao = mix(1.0, sampledAO, clamp(aoStrength, 0.0, 1.0));
 
     // Normal Mapping
     vec3 normalMap = texture(material.normalMap, TexCoords).rgb;
@@ -567,7 +569,9 @@ void main() {
     vec2 screenUV = gl_FragCoord.xy / vec2(textureSize(ssaoMap, 0));
     float ssao = ssaoEnabled ? texture(ssaoMap, screenUV).r : 1.0;
     vec3 diffuseSSGI = ssgiEnabled ? sampleEdgeAwareSSGI(screenUV) * albedo : vec3(0.0);
-    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) + specularIBL) * ao * ambientIntensity * ssao;
+    float diffuseOcclusion = ao * ssao;
+    float specularOcclusion = mix(1.0, diffuseOcclusion, 0.5);
+    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) * diffuseOcclusion + specularIBL * specularOcclusion) * ambientIntensity;
 
     vec3 finalColor = ambient + directLighting;
 

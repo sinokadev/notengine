@@ -233,10 +233,11 @@ public:
      *  @param normalM Optional normal texture ID. */
     PbrMaterial(std::shared_ptr<Shader> s, glm::vec3 albedoColor = glm::vec3(1.0f), float metallicFactor = 0.0f, float roughnessFactor = 0.5f,
                 float aoFactor = 1.0f, unsigned int albedoM = 0, unsigned int metallicM = 0, unsigned int roughnessM = 0, unsigned int aoM = 0,
-                unsigned int normalM = 0, float opacity = 1.0f)
+                unsigned int normalM = 0, float opacity = 1.0f, float aoStrength = 1.0f, bool doubleSided = false)
         : Material(std::move(s)), albedoMap(0), metallicMap(0), roughnessMap(0), aoMap(0), normalMap(0), isAlbedoAllocated(false),
           isMetallicAllocated(false), isRoughnessAllocated(false), isAoAllocated(false), isNormalAllocated(false), baseAlbedo(albedoColor),
-          baseMetallic(metallicFactor), baseRoughness(roughnessFactor), baseAo(aoFactor), opacity(glm::clamp(opacity, 0.0f, 1.0f)) {
+          baseMetallic(metallicFactor), baseRoughness(roughnessFactor), baseAo(aoFactor), opacity(glm::clamp(opacity, 0.0f, 1.0f)),
+          aoStrength(glm::clamp(aoStrength, 0.0f, 1.0f)), doubleSided(doubleSided) {
 
         if (albedoM != 0) {
             albedoMap = albedoM;
@@ -410,6 +411,7 @@ public:
         glActiveTexture(GL_TEXTURE3);
         glBindTexture(GL_TEXTURE_2D, aoMap);
         shader->set("material.aoMap", 3);
+        shader->set("aoStrength", aoStrength);
 
         glActiveTexture(GL_TEXTURE4);
         glBindTexture(GL_TEXTURE_2D, normalMap);
@@ -438,6 +440,8 @@ public:
     /** @brief Fallback ambient-occlusion value used when no map is provided. */
     float baseAo;
     float opacity;
+    float aoStrength;
+    bool doubleSided;
 
 private:
     bool isAlbedoAllocated = false;
@@ -741,6 +745,8 @@ class PbrPointLight : public Light {
 public:
     /** @brief Whether this light casts shadows. Lighting remains active when false. */
     bool castsShadow = true;
+    /** @brief Optional influence radius override; zero uses the intensity-derived radius. */
+    float radius = 0.0f;
 
     /** @brief Creates a point light at @p pos with color @p col and brightness @p bright. */
     PbrPointLight(glm::vec3 pos = glm::vec3(0.0f), glm::vec3 col = glm::vec3(1.0f), float bright = 1.0f) : Light(col, bright, pos) {
