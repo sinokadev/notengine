@@ -57,6 +57,17 @@ glm::quat readQuat(const nlohmann::json& parent, const char* key) {
     const auto v = readFloats(parent, key, 4);
     return glm::quat(v[0], v[1], v[2], v[3]);
 }
+
+unsigned int createCubeMapFromHDR(const std::string& path) {
+    const unsigned int hdrTexture = loadHDRTexture(path);
+    if (hdrTexture == 0) {
+        return 0;
+    }
+
+    const unsigned int cubemap = bakeHDRMapToCubemap(hdrTexture, 512);
+    glDeleteTextures(1, &hdrTexture);
+    return cubemap;
+}
 } // namespace
 
 Scene::Scene() = default;
@@ -70,6 +81,13 @@ void Scene::clear() {
     lightManager.clear();
     releaseReflectionProbeMaps();
     reflectionProbe.reset();
+
+    if (probeCubeMap != 0) {
+        if (probeCubeMap != cubeMap && glfwGetCurrentContext() != nullptr)
+            glDeleteTextures(1, &probeCubeMap);
+
+        probeCubeMap = 0;
+    }
 
     if (cubeMap != 0) {
         if (glfwGetCurrentContext() != nullptr)
@@ -131,6 +149,15 @@ void Scene::shutdown() {
 }
 
 void Scene::loadHDRMap(const std::string& path) {
+    const unsigned int newCubeMap = createCubeMapFromHDR(path);
+    if (newCubeMap == 0) {
+        std::cerr << "[Error] Failed to create environment cubemap from HDR: " << path << '\n';
+        return;
+    }
+
+    const unsigned int newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
+    const unsigned int newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
+
     if (cubeMap != 0)
         glDeleteTextures(1, &cubeMap);
     if (irradianceMap != 0)
@@ -138,15 +165,23 @@ void Scene::loadHDRMap(const std::string& path) {
     if (prefilterMap != 0)
         glDeleteTextures(1, &prefilterMap);
 
-    unsigned int tempHdrMap = loadHDRTexture(path);
+    cubeMap = newCubeMap;
+    irradianceMap = newIrradianceMap;
+    prefilterMap = newPrefilterMap;
+}
 
-    cubeMap = bakeHDRMapToCubemap(tempHdrMap, 512);
+bool Scene::loadProbeHDRMap(const std::string& path) {
+    const unsigned int newProbeCubeMap = createCubeMapFromHDR(path);
+    if (newProbeCubeMap == 0) {
+        std::cerr << "[Error] Failed to create probe cubemap from HDR: " << path << '\n';
+        return false;
+    }
 
-    irradianceMap = bakeCubemapToIrradianceMap(cubeMap, 32);
+    if (probeCubeMap != 0 && probeCubeMap != cubeMap)
+        glDeleteTextures(1, &probeCubeMap);
 
-    prefilterMap = bakeCubemapToPrefilterMap(cubeMap, 128);
-
-    glDeleteTextures(1, &tempHdrMap);
+    probeCubeMap = newProbeCubeMap;
+    return true;
 }
 
 void Scene::setUpdateCallback(UpdateCallback callback) {

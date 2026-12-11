@@ -2015,7 +2015,7 @@ bool Renderer::captureReflectionProbe(Scene& scene) {
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         ProbeCaptureCamera camera(probe.position, directions[face], up[face]);
-        renderSkybox(scene.getCubeMap(), camera, 1.0f, true);
+        renderSkybox(scene.getProbeCubeMap(), camera, 1.0f, true);
         renderObjects(scene, instances, camera, 1.0f, false, false, true);
     }
 

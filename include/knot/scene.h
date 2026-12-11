@@ -86,9 +86,17 @@ public:
     /** @brief Loads an equirectangular HDR environment and derives IBL maps. */
     void loadHDRMap(const std::string& path);
 
+    /** @brief Loads a separate HDR sky cubemap used only when capturing the local reflection probe. */
+    bool loadProbeHDRMap(const std::string& path);
+
     /** @brief Returns the environment cubemap texture ID. */
     unsigned int getCubeMap() const {
         return cubeMap;
+    }
+
+    /** @brief Returns the probe-only sky cubemap, falling back to the global environment cubemap. */
+    unsigned int getProbeCubeMap() const {
+        return probeCubeMap != 0 ? probeCubeMap : cubeMap;
     }
 
     /** @brief Returns the diffuse irradiance cubemap texture ID. */
@@ -156,6 +164,7 @@ private:
     std::shared_ptr<Camera> camera;
 
     unsigned int cubeMap = 0;
+    unsigned int probeCubeMap = 0;
     unsigned int irradianceMap = 0;
     unsigned int prefilterMap = 0;
     std::optional<ReflectionProbe> reflectionProbe;

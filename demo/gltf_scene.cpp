@@ -67,6 +67,11 @@ int main() {
         std::cerr << "[Error] Failed to configure the reflection probe\n";
         return 1;
     }
+    // 프로브 캡처 전용 HDRI이며, 호출을 생략하면 글로벌 스카이맵을 사용합니다.
+    if (!scene.loadProbeHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr")) {
+        std::cerr << "[Error] Failed to load the reflection-probe sky map\n";
+        return 1;
+    }
     if (!knot::Renderer::get().captureReflectionProbe(scene)) {
         std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
     }
