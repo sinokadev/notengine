@@ -119,10 +119,36 @@
 ## 0.1.7 - 2026-08-18
 
 ### Added
-- Added `quit` function.
+- Added the `quit` function, an event-based timer, and an option to disable VSync.
+- Added a benchmark demo and a timer test demo.
+
+### Changed
+- Changed delta time to use `double` and clarified scene camera handling.
 
 ### Fixed
-- Fixed an issue where resources were not automatically closed upon termination.
+- Fixed delta time not being converted to milliseconds.
+- Fixed `quit` not terminating the engine and resources not being automatically released on shutdown.
+
+## 0.1.6 - 2026-08-17
+
+### Added
+- Added a model structure, instanced rendering, and frustum culling.
+
+### Fixed
+- Fixed rendering objects without a model component.
+
+## Alpha 1.5
+
+### Added
+- Added SSBO support, skybox rendering, and diffuse image-based lighting (IBL).
+- Added render-loop callbacks and user-defined events.
+- Added the bread demo, build scripts, installation instructions, and Sphinx/Read the Docs documentation.
+
+### Changed
+- Refactored the renderer and embedded shaders into the build with CMake.
+- Applied gamma correction and improved skybox/environment rendering.
+- Removed the obsolete toolkit demo.
+- Added debug assertions for objects missing a material or valid shader.
 
 ## Alpha 1.4 - 2026-06-26
 
