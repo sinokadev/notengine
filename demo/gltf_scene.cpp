@@ -2,6 +2,7 @@
 // Copyright 2026 SinokaDev
 
 #include <iostream>
+#include <string>
 #include <unordered_map>
 
 #include <glad/gl.h>
@@ -9,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <knot/engine.h>
+#include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/state.h>
@@ -54,17 +56,26 @@ int main() {
     }
 
     knot::runtime_settings.ambient = 5.0f;
+    knot::runtime_settings.reflection_probe = true;
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
     camera->speed = 0.008f;
     scene.setCamera(camera);
+
+    // Sponza 중앙 회랑을 감싸는 Reflection Probe 설정 및 초기 캡처
+    if (!scene.setReflectionProbe({0.0f, 3.5f, 0.0f}, {-15.0f, 0.0f, -8.0f}, {15.0f, 14.0f, 8.0f}, 512)) {
+        std::cerr << "[Error] Failed to configure the reflection probe\n";
+        return 1;
+    }
+    if (!knot::Renderer::get().captureReflectionProbe(scene)) {
+        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
+    }
 
     std::unordered_map<knot::ScanCode, bool> keys;
     float lastX = 640.0f;
     float lastY = 360.0f;
     bool firstMouse = true;
     bool paused = false;
-    bool screenshotRequested = false;
     int frameCount = 0;
     int fps = 0;
 
@@ -103,9 +114,7 @@ int main() {
 
                 if (ev.key == knot::ScanCode::G) {
                     knot::runtime_settings.ssgi = !knot::runtime_settings.ssgi;
-
                     std::cout << "SSGI: " << knot::runtime_settings.ssgi << '\n';
-
                     ev.handled = true;
                 }
 
@@ -114,6 +123,18 @@ int main() {
                     if (knot::runtime_settings.ssgi_debug_view)
                         knot::runtime_settings.ssgi = true;
                     std::cout << "SSGI-only view: " << (knot::runtime_settings.ssgi_debug_view ? "ON (V to return)" : "OFF") << '\n';
+                    ev.handled = true;
+                }
+
+                if (ev.key == knot::ScanCode::P) {
+                    knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
+                    std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
+                    ev.handled = true;
+                }
+
+                if (ev.key == knot::ScanCode::R) {
+                    const bool captured = knot::Renderer::get().captureReflectionProbe(scene);
+                    std::cout << (captured ? "[Info] Reflection probe recaptured\n" : "[Error] Reflection probe capture failed\n");
                     ev.handled = true;
                 }
 
@@ -171,10 +192,13 @@ int main() {
     engine.setRenderLoopCallback([&](float) {
         knot::utility::drawText(12, 12, "FPS: " + std::to_string(fps));
         knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::runtime_settings.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
-        knot::utility::drawText(12, 52, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 72, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 96, "Reset bias"))
+        knot::utility::drawText(12, 52, "Reflection probe: " + std::string(knot::runtime_settings.reflection_probe ? "ON (P)" : "OFF (P)"));
+        knot::utility::drawText(12, 72, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
+        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 92, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
+        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 116, "Reset bias"))
             knot::runtime_settings.point_shadow_bias = 0.008f;
+        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 140, "Recapture probe (R)"))
+            knot::Renderer::get().captureReflectionProbe(scene);
     });
 
     engine.setScene(scene);
