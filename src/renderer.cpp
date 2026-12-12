@@ -1538,11 +1538,8 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
     glDepthMask(GL_TRUE);
 }
 
-void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, float aspectRatio) {
-    const bool runSSAO = runtime_settings.ssao && ssaoShader && ssaoShader->isValid() && ssaoBlurShader && ssaoBlurShader->isValid();
-    const bool runSSGI =
-        runtime_settings.ssgi && ssgiTargetsReady && ssgiShader && ssgiShader->isValid() && ssgiBlurShader && ssgiBlurShader->isValid();
-    if ((!runSSAO && !runSSGI) || !prePassShader || !prePassShader->isValid()) {
+void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, float aspectRatio) {
+    if (!prePassShader || !prePassShader->isValid()) {
         return;
     }
 
@@ -1550,7 +1547,6 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
     const glm::mat4 view = camera.getViewMatrix();
     const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
 
-    // Render opaque geometry into the view-space normal/depth buffer.
     glViewport(0, 0, ssaoWidth, ssaoHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, prePassFBO);
     const GLfloat emptyColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -1617,16 +1613,23 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
         }
     }
 
-    if (!runSSAO) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, framebufferWidth, framebufferHeight);
-        glEnable(GL_DEPTH_TEST);
-        glDepthMask(GL_TRUE);
-        glEnable(GL_BLEND);
+    glBindVertexArray(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_BLEND);
+}
+
+void Renderer::renderSSAO(Scene& scene, float aspectRatio) {
+    const bool runSSAO = runtime_settings.ssao && ssaoShader && ssaoShader->isValid() && ssaoBlurShader && ssaoBlurShader->isValid();
+    if (!runSSAO || !prePassShader || !prePassShader->isValid()) {
         return;
     }
 
-    // Estimate ambient occlusion from the pre-pass data.
+    const auto& camera = scene.getCamera();
+    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+
     glBindVertexArray(0);
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -1653,7 +1656,6 @@ void Renderer::renderSSAO(Scene& scene, const std::unordered_map<const Model*, s
     ssaoBlurShader->set("screenSize", glm::vec2(static_cast<float>(ssaoWidth), static_cast<float>(ssaoHeight)));
     renderQuad();
 
-    // Restore the main forward-rendering target and state.
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
     glEnable(GL_DEPTH_TEST);
@@ -1752,14 +1754,14 @@ bool Renderer::renderScene(Scene& scene, float aspectRatio) {
 
         shadowGroups[object->model.get()].push_back(VisibleInstance{object.get(), worldMatrix});
 
-        // Only camera-visible objects contribute to the forward and SSAO passes.
+        // Only camera-visible objects contribute to the forward and shared pre-passes.
         if (!object->isVisible(frustum, worldMatrix))
             continue;
 
         instanceGroups[object->model.get()].push_back(VisibleInstance{object.get(), worldMatrix});
     }
 
-    // Run shadow and SSAO pre-passes before the forward pass.
+    // Run shadow and shared normal/depth pre-passes before the forward pass.
     renderShadow(scene, shadowGroups);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(outputFramebuffer));
     glViewport(0, 0, framebufferWidth, framebufferHeight);
@@ -1767,7 +1769,14 @@ bool Renderer::renderScene(Scene& scene, float aspectRatio) {
     // Upload the layer mapping selected for this frame, including unshadowed lights.
     processPointLights(pointLights);
 
-    renderSSAO(scene, instanceGroups, aspectRatio);
+    const bool runSSAO = runtime_settings.ssao && ssaoShader && ssaoShader->isValid() && ssaoBlurShader && ssaoBlurShader->isValid();
+    const bool runSSGI =
+        runtime_settings.ssgi && ssgiTargetsReady && ssgiShader && ssgiShader->isValid() && ssgiBlurShader && ssgiBlurShader->isValid();
+    if ((runSSAO || runSSGI) && prePassShader && prePassShader->isValid()) {
+        renderPrePass(scene, instanceGroups, aspectRatio);
+    }
+
+    renderSSAO(scene, aspectRatio);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(outputFramebuffer));
     glViewport(0, 0, framebufferWidth, framebufferHeight);
 
