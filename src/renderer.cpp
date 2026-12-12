@@ -691,7 +691,6 @@ void Renderer::shutdown() {
     shadowedPointLights.clear();
     pointShadowLayerLookup.clear();
     gpuPointLights.clear();
-    culledPointShadowGroups.clear();
 
     dirShadowShader.reset();
     pointShadowShader.reset();
@@ -2671,7 +2670,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
                                    const std::shared_ptr<Shader>& shader) {
     for (const auto& [model, instances] : instanceGroups) {
-        if (!model || model->subMeshes.empty() || instances.empty())
+        if (instances.empty() || !model || model->subMeshes.empty())
             continue;
 
         const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
@@ -2796,6 +2795,9 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     pointShadowShader->use();
 
     const float pointShadowNear = std::max(getEngineConfig().camera_near_plane, 0.15f);
+
+    // Model keys belong to this shadow pass. Reuse the groups only across its lights.
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> culledPointShadowGroups;
 
     // Render all six cube faces for each shadow-casting light.
     for (int light = 0; light < count; ++light) {
