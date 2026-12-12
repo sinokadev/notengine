@@ -6,6 +6,7 @@ Untitled.obj: CC0
 utah_teapot.obj: CC0 (Version 2026 by Cem Yuksel, https://graphics.cs.utah.edu/teapot/)
 audio/*: CC0
 CommercialRefrigerator.glb: https://github.com/KhronosGroup/glTF-Sample-Assets
+LittlestTokyo.glb: Littlest Tokyo by glenatron (Glen Fox), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); source: https://sketchfab.com/models/94b24a60dc1b48248de50bf087c0f042
 font.png: https://unifoundry.com/unifont/index.html (UniFont)
 
 shaders/*: Same as the LICENSE file in the project root directory.

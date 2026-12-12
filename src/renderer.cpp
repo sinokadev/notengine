@@ -1,6 +1,7 @@
 #include <knot/renderer.h>
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <cassert>
@@ -298,12 +299,14 @@ bool Renderer::init(GLADloadfunc loadProc) {
     auto ssrDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssr_debug.frag");
     ssrDebugShader = ShaderManager::get().createInternalShader(ssrDebugSource, "internal.ssrDebug");
 
-    auto postProcessPassthroughSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/postprocess_passthrough.frag");
-    postProcessPassthroughShader = ShaderManager::get().createInternalShader(postProcessPassthroughSource, "internal.postProcessPassthrough");
+    auto heightFogSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/height_fog.frag");
+    heightFogShader = ShaderManager::get().createInternalShader(heightFogSource, "internal.heightFog");
+
+    auto toneMapSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/tonemap.frag");
+    toneMapShader = ShaderManager::get().createInternalShader(toneMapSource, "internal.toneMap");
 
     if (!dirShadowShader || !pointShadowShader || !prePassShader || !ssaoShader || !ssaoBlurShader || !ssgiShader || !ssgiBlurShader ||
-        !postProcessPassthroughShader || !ssgiDebugShader || !ssrShader || !ssrBlurShader || !ssrDebugShader) {
+        !heightFogShader || !toneMapShader || !ssgiDebugShader || !ssrShader || !ssrBlurShader || !ssrDebugShader) {
         shutdown();
         return false;
     }
@@ -495,6 +498,17 @@ bool Renderer::init(GLADloadfunc loadProc) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, sceneDepthTexture, 0);
 
+    glGenFramebuffers(1, &heightFogFBO);
+    glGenTextures(1, &heightFogTexture);
+    glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
+    glBindTexture(GL_TEXTURE_2D, heightFogTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, heightFogTexture, 0);
+
     glGenFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
     glGenTextures(static_cast<GLsizei>(postProcessTextures.size()), postProcessTextures.data());
 
@@ -559,8 +573,11 @@ bool Renderer::init(GLADloadfunc loadProc) {
     ssaoBlurShader->set("ssaoInput", 0);
     ssaoBlurShader->set("gNormalDepth", 1);
 
-    postProcessPassthroughShader->use();
-    postProcessPassthroughShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
+    heightFogShader->use();
+    heightFogShader->set("u_SceneColorTex", 0);
+    heightFogShader->set("gNormalDepth", 1);
+    toneMapShader->use();
+    toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
 
     glGenFramebuffers(1, &pointDepthFBO);
     glGenTextures(1, &pointDepthMap);
@@ -606,6 +623,7 @@ void Renderer::shutdown() {
         glDeleteFramebuffers(1, &ssrFBO);
         glDeleteFramebuffers(1, &ssrBlurFBO);
         glDeleteFramebuffers(1, &sceneColorFBO);
+        glDeleteFramebuffers(1, &heightFogFBO);
         glDeleteFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
 
         glDeleteTextures(1, &prePassTexture);
@@ -622,6 +640,7 @@ void Renderer::shutdown() {
         glDeleteTextures(1, &ssrBlurTexture);
         glDeleteTextures(1, &sceneColorTexture);
         glDeleteTextures(1, &sceneDepthTexture);
+        glDeleteTextures(1, &heightFogTexture);
         glDeleteTextures(static_cast<GLsizei>(postProcessTextures.size()), postProcessTextures.data());
     }
 
@@ -630,6 +649,7 @@ void Renderer::shutdown() {
     ssgiRadianceFBO = ssgiRadianceTexture = ssgiRadianceDepth = ssgiFBO = ssgiTexture = ssgiBlurFBO = ssgiBlurTexture = 0;
     ssrFBO = ssrTexture = ssrBlurFBO = ssrBlurTexture = 0;
     sceneColorFBO = sceneColorTexture = sceneDepthTexture = 0;
+    heightFogFBO = heightFogTexture = 0;
 
     postProcessFBOs.fill(0);
     postProcessTextures.fill(0);
@@ -640,6 +660,7 @@ void Renderer::shutdown() {
     ssrFullResolutionTargets = false;
     postProcessWidth = postProcessHeight = 0;
     postProcessTargetsReady = false;
+    heightFogTargetsReady = false;
     ssgiTargetsReady = false;
     ssrTargetsReady = false;
     sceneColorHistoryValid = false;
@@ -683,7 +704,8 @@ void Renderer::shutdown() {
     ssrShader.reset();
     ssrBlurShader.reset();
     ssrDebugShader.reset();
-    postProcessPassthroughShader.reset();
+    heightFogShader.reset();
+    toneMapShader.reset();
     postProcessPasses.clear();
 
     skyboxMesh.reset();
@@ -1075,6 +1097,9 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
 
+    glBindTexture(GL_TEXTURE_2D, heightFogTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     // Resize each intermediate color target.
     for (GLuint texture : postProcessTextures) {
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -1084,6 +1109,9 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     // Validate all framebuffers before restoring the caller's bindings.
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sceneColorFBO);
     bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, heightFogFBO);
+    heightFogTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    complete = heightFogTargetsReady && complete;
     for (GLuint framebuffer : postProcessFBOs) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
         complete = (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) && complete;
@@ -1173,7 +1201,7 @@ void Renderer::processPointLights(const std::vector<const PbrPointLight*>& point
 }
 
 void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::vector<VisibleInstance>& instances, const Camera& camera,
-                               float aspectRatio, bool captureRadiance) {
+                               float aspectRatio, bool captureRadiance, bool linearOutput) {
     if (!model || model->subMeshes.empty() || instances.empty())
         return;
 
@@ -1205,6 +1233,7 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
         // Set the per-draw mode and camera uniforms.
         shader->set("isInstanced", true);
         shader->set("reflectionProbeCapture", captureRadiance);
+        shader->set("linearOutput", linearOutput);
 
         shader->set("view", camera.getViewMatrix());
         shader->set("projection", camera.getProjectionMatrix(aspectRatio));
@@ -1223,7 +1252,7 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
 }
 
 void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4& worldMatrix, const Camera& camera, float aspectRatio,
-                            bool captureRadiance) {
+                            bool captureRadiance, bool linearOutput) {
     if (!model || model->subMeshes.empty())
         return;
 
@@ -1242,6 +1271,7 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
         // Set the object transform and camera uniforms.
         shader->set("isInstanced", false);
         shader->set("reflectionProbeCapture", captureRadiance);
+        shader->set("linearOutput", linearOutput);
 
         shader->set("model", worldMatrix);
         shader->set("view", camera.getViewMatrix());
@@ -1257,7 +1287,7 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
     }
 }
 
-bool Renderer::renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance) {
+bool Renderer::renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance, bool linearOutput) {
     if (!initialized || !instance.object)
         return false;
 
@@ -1269,15 +1299,15 @@ bool Renderer::renderObject(const VisibleInstance& instance, const Camera& camer
     if (object.model->subMeshes.empty())
         return false;
 
-    renderSingle(object.model, instance.worldMatrix, camera, aspectRatio, captureRadiance);
+    renderSingle(object.model, instance.worldMatrix, camera, aspectRatio, captureRadiance, linearOutput);
     return true;
 }
 
-bool Renderer::renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance) {
-    return renderObject(VisibleInstance{&object, object.getWorldMatrix()}, camera, aspectRatio, captureRadiance);
+bool Renderer::renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance, bool linearOutput) {
+    return renderObject(VisibleInstance{&object, object.getWorldMatrix()}, camera, aspectRatio, captureRadiance, linearOutput);
 }
 
-void Renderer::renderSkybox(unsigned int cubemapID, const Camera& camera, float aspectRatio, bool captureRadiance) {
+void Renderer::renderSkybox(unsigned int cubemapID, const Camera& camera, float aspectRatio, bool captureRadiance, bool linearOutput) {
     if (!runtime_settings.skymap)
         return;
 
@@ -1295,6 +1325,7 @@ void Renderer::renderSkybox(unsigned int cubemapID, const Camera& camera, float 
     skyboxShader->set("projection", projection);
     skyboxShader->set("exposure", captureRadiance ? 1.0f : sanitizeNonNegative(runtime_settings.ambient, 1.0f));
     skyboxShader->set("captureRadiance", captureRadiance);
+    skyboxShader->set("linearOutput", linearOutput);
 
     // Bind the cubemap and draw the skybox cube.
     glBindVertexArray(skyboxMesh->vao);
@@ -1392,7 +1423,8 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
 }
 
 void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
-                             float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass) {
+                             float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass,
+                             bool linearOutput) {
     const auto dirLights = scene.getLightManager().getDirLights();
     const auto pointLights = scene.getLightManager().getPointLights();
 
@@ -1401,6 +1433,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             return;
 
         shader->use();
+        shader->set("linearOutput", linearOutput);
 
         // Upload the scene's directional and point-light data.
         processDirLights(shader, dirLights);
@@ -1571,10 +1604,10 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         // Use instancing for larger groups; draw smaller groups individually.
         if (instances.size() >= getEngineConfig().renderer_instance_threshold) {
-            renderInstanced(model, instances, camera, aspectRatio, captureRadiance);
+            renderInstanced(model, instances, camera, aspectRatio, captureRadiance, linearOutput);
         } else {
             for (const auto& inst : instances) {
-                renderObject(inst, camera, aspectRatio, captureRadiance);
+                renderObject(inst, camera, aspectRatio, captureRadiance, linearOutput);
             }
         }
     }
@@ -1603,6 +1636,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         shader->set("alphaPass", 2);
         shader->set("reflectionProbeCapture", captureRadiance);
+        shader->set("linearOutput", linearOutput);
         shader->set("isInstanced", false);
         shader->set("model", draw.worldMatrix);
         shader->set("view", view);
@@ -1841,7 +1875,7 @@ void Renderer::renderSSR(Scene& scene, float aspectRatio, bool ssgiRadianceAvail
     ssrShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
     ssrShader->set("maxDistance", sanitizeAtLeast(runtime_settings.ssr_max_distance, 0.01f, 30.0f));
     ssrShader->set("radianceAvailable", radianceAvailable);
-    ssrShader->set("radianceDisplayEncoded", useSceneHistory);
+    ssrShader->set("radianceDisplayEncoded", false);
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, ssrBlurFBO);
@@ -1921,7 +1955,8 @@ bool Renderer::renderScene(Scene& scene, float aspectRatio) {
     const bool runSSGI =
         runtime_settings.ssgi && ssgiTargetsReady && ssgiShader && ssgiShader->isValid() && ssgiBlurShader && ssgiBlurShader->isValid();
     const bool runSSR = runtime_settings.ssr && ssrTargetsReady && ssrShader && ssrShader->isValid() && ssrBlurShader && ssrBlurShader->isValid();
-    if ((runSSAO || runSSGI || runSSR) && prePassShader && prePassShader->isValid()) {
+    const bool runHeightFog = runtime_settings.height_fog && heightFogTargetsReady && heightFogShader && heightFogShader->isValid();
+    if ((runSSAO || runSSGI || runSSR || runHeightFog) && prePassShader && prePassShader->isValid()) {
         renderPrePass(scene, instanceGroups, aspectRatio);
     }
 
@@ -1971,16 +2006,22 @@ bool Renderer::renderScene(Scene& scene, float aspectRatio) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Draw the sky and forward-lit geometry.
-    renderSkybox(scene.getCubeMap(), camera, aspectRatio);
+    renderSkybox(scene.getCubeMap(), camera, aspectRatio, false, true);
 
-    renderObjects(scene, instanceGroups, camera, aspectRatio, true, true, false);
+    renderObjects(scene, instanceGroups, camera, aspectRatio, true, true, false, false, true);
 
     // Particles go last: they are translucent, depth-test against the scene and
     // blend over both the skybox and the geometry without writing depth.
     renderParticles(scene.getParticleSystems(), camera, aspectRatio);
     sceneColorHistoryValid = true;
 
-    if (!renderPostProcessing(static_cast<GLuint>(outputFramebuffer))) {
+    GLuint postProcessInput = sceneColorTexture;
+    if (runHeightFog) {
+        renderHeightFog(scene, aspectRatio);
+        postProcessInput = heightFogTexture;
+    }
+
+    if (!renderPostProcessing(static_cast<GLuint>(outputFramebuffer), postProcessInput)) {
         return false;
     }
 
@@ -2009,8 +2050,97 @@ void Renderer::clearPostProcessShaders() {
     postProcessPasses.clear();
 }
 
-bool Renderer::renderPostProcessing(GLuint outputFramebuffer) {
-    if (!postProcessTargetsReady || !sceneColorTexture || !sceneDepthTexture) {
+void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
+    if (!heightFogTargetsReady || !heightFogShader || !heightFogShader->isValid()) {
+        return;
+    }
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousViewport[4] = {};
+    GLint previousActiveTexture = GL_TEXTURE0;
+    std::array<GLint, 2> previousTextureBindings{};
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean depthMask = GL_TRUE;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextureBindings[i]);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, prePassTexture);
+
+    const Camera& camera = scene.getCamera();
+    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+    const glm::mat4 inverseView = glm::inverse(camera.getViewMatrix());
+    glm::vec3 sunDirection(0.0f, 1.0f, 0.0f);
+    for (const DirLight* light : scene.getLightManager().getDirLights()) {
+        if (light && glm::length(light->getDirection()) > 0.0001f) {
+            sunDirection = glm::normalize(-light->getDirection());
+            break;
+        }
+    }
+
+    heightFogShader->use();
+    heightFogShader->set("u_SceneColorTex", 0);
+    heightFogShader->set("gNormalDepth", 1);
+    heightFogShader->set("inverseProjection", glm::inverse(projection));
+    heightFogShader->set("inverseView", inverseView);
+    heightFogShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+    heightFogShader->set("cameraPosition", camera.position);
+    heightFogShader->set("sunDirection", sunDirection);
+    heightFogShader->set("fogColor", runtime_settings.fog_color);
+    heightFogShader->set("fogSunColor", runtime_settings.fog_sun_color);
+    heightFogShader->set("fogDensity", sanitizeNonNegative(runtime_settings.fog_density, 0.035f));
+    heightFogShader->set("fogHeight", std::isfinite(runtime_settings.fog_height) ? runtime_settings.fog_height : 2.0f);
+    heightFogShader->set("fogHeightFalloff", sanitizeNonNegative(runtime_settings.fog_height_falloff, 0.25f));
+    heightFogShader->set("maxFogDistance", sanitizeAtLeast(runtime_settings.fog_max_distance, 0.01f, 300.0f));
+    renderQuad();
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    glDepthMask(depthMask);
+    if (depthTestEnabled) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    if (blendEnabled) {
+        glEnable(GL_BLEND);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    if (cullFaceEnabled) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
+    }
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture) {
+    if (!postProcessTargetsReady || !inputTexture || !sceneColorTexture || !sceneDepthTexture || !toneMapShader || !toneMapShader->isValid()) {
         std::cerr << "[Error] Post-processing targets are unavailable.\n";
         return false;
     }
@@ -2036,25 +2166,21 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer) {
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
 
-    GLuint inputTexture = sceneColorTexture;
+    GLuint currentInputTexture = inputTexture;
     std::size_t nextTarget = 0;
     const glm::ivec2 resolution(framebufferWidth, framebufferHeight);
-    const std::size_t passCount = std::max<std::size_t>(1, postProcessPasses.size());
 
-    // Process each pass in order, using intermediate targets until the final pass.
-    for (std::size_t i = 0; i < passCount; ++i) {
-        const bool isFinalPass = i + 1 == passCount;
-        const GLuint targetFramebuffer = isFinalPass ? outputFramebuffer : postProcessFBOs[nextTarget];
+    for (const PostProcessPass& pass : postProcessPasses) {
+        const GLuint targetFramebuffer = postProcessFBOs[nextTarget];
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
         glViewport(0, 0, framebufferWidth, framebufferHeight);
 
-        const PostProcessPass* pass = postProcessPasses.empty() ? nullptr : &postProcessPasses[i];
-        const std::shared_ptr<Shader>& shader = pass ? pass->shader : postProcessPassthroughShader;
+        const std::shared_ptr<Shader>& shader = pass.shader;
         shader->use();
 
         // Allow custom setup to populate pass-specific uniforms and textures.
-        if (pass && pass->setup) {
-            pass->setup(*shader, sceneColorTexture, sceneDepthTexture, resolution);
+        if (pass.setup) {
+            pass.setup(*shader, sceneColorTexture, sceneDepthTexture, resolution);
         }
 
         // Supply the common input, scene, and resolution uniforms.
@@ -2066,7 +2192,7 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer) {
 
         // Bind the source color, scene buffers, and draw the pass.
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
-        glBindTexture(GL_TEXTURE_2D, inputTexture);
+        glBindTexture(GL_TEXTURE_2D, currentInputTexture);
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_scene_color_texture_unit);
         glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_scene_depth_texture_unit);
@@ -2075,11 +2201,18 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer) {
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
 
-        if (!isFinalPass) {
-            inputTexture = postProcessTextures[nextTarget];
-            nextTarget = 1 - nextTarget;
-        }
+        currentInputTexture = postProcessTextures[nextTarget];
+        nextTarget = 1 - nextTarget;
     }
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    toneMapShader->use();
+    toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
+    glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
+    glBindTexture(GL_TEXTURE_2D, currentInputTexture);
+    glActiveTexture(GL_TEXTURE0);
+    renderQuad();
 
     // Restore the framebuffer, viewport, and GL state saved above.
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <glm/vec3.hpp>
 
 namespace knot {
 
@@ -129,6 +130,27 @@ struct RuntimeSettings {
      *  @details Toggle at runtime; uses the shared normal/depth pre-pass and previous frame's scene color.
      * @warning Experimental feature */
     bool ssr = false;
+
+    /** @brief Enables exponential height fog after the forward scene pass. */
+    bool height_fog = true;
+
+    /** @brief Exponential height fog density. */
+    float fog_density = 0.035f;
+
+    /** @brief World-space height where fog density is strongest. */
+    float fog_height = 2.0f;
+
+    /** @brief Exponential fog density falloff per world-space unit above fog_height. */
+    float fog_height_falloff = 0.25f;
+
+    /** @brief Maximum world-space distance used for fog on background pixels without scene depth. */
+    float fog_max_distance = 300.0f;
+
+    /** @brief Linear fog scattering color. */
+    glm::vec3 fog_color = glm::vec3(0.55f, 0.65f, 0.78f);
+
+    /** @brief Linear in-scattering color when looking toward the directional light. */
+    glm::vec3 fog_sun_color = glm::vec3(1.0f, 0.85f, 0.65f);
 
     /** @brief Screen-space reflection intensity multiplier. */
     float ssr_intensity = 1.0f;

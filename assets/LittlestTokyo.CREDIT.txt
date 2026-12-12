@@ -1,0 +1,3 @@
+Littlest Tokyo by glenatron (Glen Fox), licensed under CC BY 4.0.
+Original source: https://sketchfab.com/models/94b24a60dc1b48248de50bf087c0f042
+Downloaded from: https://github.com/mrdoob/three.js/blob/540bf9f0ec6c373477560b5d8dff2c91fae65b63/examples/models/gltf/LittlestTokyo.glb

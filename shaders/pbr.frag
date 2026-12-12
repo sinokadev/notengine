@@ -48,6 +48,7 @@ uniform vec3 cameraPos;
 uniform float maxReflectionLOD;
 uniform float ambientIntensity;
 uniform float exposure;
+uniform bool linearOutput;
 uniform sampler2D brdfLUT;
 uniform sampler2D ssaoMap;
 uniform bool ssaoEnabled;
@@ -595,6 +596,11 @@ void main() {
     }
 
     float activeExposure = exposure > 0.0 ? exposure : 1.0;
+    if (linearOutput) {
+        FragColor = vec4(finalColor * activeExposure, surfaceAlpha);
+        return;
+    }
+
     finalColor = ACESFilm(finalColor * activeExposure);
     finalColor = pow(finalColor, vec3(1.0 / 2.2));
 

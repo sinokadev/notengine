@@ -10,7 +10,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <knot/engine.h>
-#include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/state.h>
@@ -22,7 +21,7 @@ enum UserEvent : uint32_t { PRINT_FPS };
 int main() {
     knot::Engine engine;
 
-    if (!engine.init(1280, 720, "glTF Scene Demo — Sponza")) {
+    if (!engine.init(1280, 720, "glTF Outdoor Fog Demo — Littlest Tokyo")) {
         return 1;
     }
 
@@ -33,48 +32,36 @@ int main() {
 
     scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
 
-    std::cout << "[Info] Loading Sponza scene...\n";
+    std::cout << "[Info] Loading Littlest Tokyo outdoor scene...\n";
 
-    if (!scene.loadGLTF(knot::getSourceRoot() + "assets/Sponza/glTF/Sponza.gltf")) {
-        std::cerr << "[Error] Failed to load Sponza.gltf\n";
+    if (!scene.loadGLTF(knot::getSourceRoot() + "assets/LittlestTokyo.glb")) {
+        std::cerr << "[Error] Failed to load LittlestTokyo.glb\n";
         return 1;
     }
 
     const auto& objects = scene.getObjectManager().getObjects();
+    for (const auto& object : objects) {
+        object->position *= 0.02f;
+        object->position.y += 2.5f;
+        object->scale *= 0.02f;
+    }
     std::cout << "[Info] Loaded " << objects.size() << " objects\n";
 
     auto sunLight = std::make_shared<knot::DirLight>(glm::vec3(-0.4f, -1.0f, -0.3f), glm::vec3(0.05f), glm::vec3(1.0f, 0.97f, 0.9f), glm::vec3(1.0f));
-    sunLight->intensity = 2.0f;
+    sunLight->intensity = 2.5f;
     scene.getLightManager().registerLight(sunLight);
 
-    const std::vector<glm::vec3> lightPositions = {
-        {0.0f, 5.0f, 0.0f}, {8.0f, 3.0f, 0.0f}, {-8.0f, 3.0f, 0.0f}, {0.0f, 3.0f, 4.0f}, {0.0f, 3.0f, -4.0f},
-    };
-    for (const auto& pos : lightPositions) {
-        auto pl = std::make_shared<knot::PbrPointLight>(pos, glm::vec3(1.0f, 0.9f, 0.75f), 20.0f);
-        scene.getLightManager().registerLight(pl);
-    }
+    knot::runtime_settings.ambient = 1.5f;
+    knot::runtime_settings.reflection_probe = false;
+    knot::runtime_settings.height_fog = true;
+    knot::runtime_settings.fog_density = 0.025f;
+    knot::runtime_settings.fog_height = 1.5f;
+    knot::runtime_settings.fog_height_falloff = 0.12f;
 
-    knot::runtime_settings.ambient = 5.0f;
-    knot::runtime_settings.reflection_probe = true;
-
-    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
-    camera->speed = 0.008f;
+    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(-2.25f, 7.5f, 29.5f), 60.0f, 0.05f, 500.0f);
+    camera->speed = 0.003f;
+    camera->lookAtTarget(glm::vec3(-2.25f, 1.75f, 1.5f));
     scene.setCamera(camera);
-
-    // Capture a reflection probe around the Sponza central corridor.
-    if (!scene.setReflectionProbe({0.0f, 3.5f, 0.0f}, {-15.0f, 0.0f, -8.0f}, {15.0f, 14.0f, 8.0f}, 512)) {
-        std::cerr << "[Error] Failed to configure the reflection probe\n";
-        return 1;
-    }
-    // Optional HDRI used only for probe capture; omitting this call uses the global skybox.
-    if (!scene.loadProbeHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr")) {
-        std::cerr << "[Error] Failed to load the reflection-probe sky map\n";
-        return 1;
-    }
-    if (!knot::Renderer::get().captureReflectionProbe(scene)) {
-        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
-    }
 
     std::unordered_map<knot::ScanCode, bool> keys;
     float lastX = 640.0f;
@@ -137,15 +124,9 @@ int main() {
                     ev.handled = true;
                 }
 
-                if (ev.key == knot::ScanCode::P) {
-                    knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
-                    std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
-                    ev.handled = true;
-                }
-
-                if (ev.key == knot::ScanCode::R) {
-                    const bool captured = knot::Renderer::get().captureReflectionProbe(scene);
-                    std::cout << (captured ? "[Info] Reflection probe recaptured\n" : "[Error] Reflection probe capture failed\n");
+                if (ev.key == knot::ScanCode::T) {
+                    knot::runtime_settings.height_fog = !knot::runtime_settings.height_fog;
+                    std::cout << "Height fog: " << (knot::runtime_settings.height_fog ? "ON" : "OFF") << " (T)\n";
                     ev.handled = true;
                 }
 
@@ -206,13 +187,7 @@ int main() {
         knot::utility::drawText(12, 12, "FPS: " + std::to_string(fps));
         knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::runtime_settings.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
         knot::utility::drawText(12, 52, "SSR: " + std::string(knot::runtime_settings.ssr ? "ON (H)" : "OFF (H)"));
-        knot::utility::drawText(12, 72, "Reflection probe: " + std::string(knot::runtime_settings.reflection_probe ? "ON (P)" : "OFF (P)"));
-        knot::utility::drawText(12, 92, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 112, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 136, "Reset bias"))
-            knot::runtime_settings.point_shadow_bias = 0.008f;
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 160, "Recapture probe (R)"))
-            knot::Renderer::get().captureReflectionProbe(scene);
+        knot::utility::drawText(12, 72, "Height fog: " + std::string(knot::runtime_settings.height_fog ? "ON (T)" : "OFF (T)"));
     });
 
     engine.setScene(scene);
