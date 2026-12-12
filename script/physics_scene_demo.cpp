@@ -83,6 +83,7 @@ public:
         system.Init(65536, 0, 65536, 10240, layers, broad, pairs);
         system.SetGravity(JPH::Vec3(0, -20, 0));
     }
+
     void addMesh(const std::vector<Triangle>& triangles, const glm::vec3& position,
                  const glm::quat& rotation) {
         JPH::TriangleList mesh;
@@ -91,42 +92,53 @@ public:
             if (glm::dot(n, n) > 1e-12f)
                 mesh.emplace_back(toJolt(t[0]), toJolt(t[1]), toJolt(t[2]));
         }
+
         if (mesh.empty()) return;
+
         auto shape = JPH::MeshShapeSettings(mesh).Create();
         if (shape.HasError()) throw std::runtime_error(shape.GetError().c_str());
+
         JPH::BodyCreationSettings settings(shape.Get(), JPH::RVec3(toJolt(position)), toJolt(rotation),
                                            JPH::EMotionType::Static, staticLayer);
         auto id = system.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
         if (id.IsInvalid()) throw std::runtime_error("Jolt body capacity exceeded");
     }
+
     void spawn(const glm::vec3& feet) {
         JPH::CharacterVirtualSettings settings;
         settings.mShape = new JPH::CapsuleShape(0.6f, 0.3f);
         settings.mShapeOffset = JPH::Vec3(0, 0.9f, 0);
         settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -0.3f);
         settings.mMaxSlopeAngle = JPH::DegreesToRadians(45.0f);
+
         character = new JPH::CharacterVirtual(&settings, JPH::RVec3(toJolt(feet)), JPH::Quat::sIdentity(), 0, &system);
         character->RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(movingLayer),
                                    system.GetDefaultLayerFilter(movingLayer), {}, {}, allocator);
     }
+
     glm::vec3 eye() const {
         const auto p = character->GetPosition();
         return {p.GetX(), p.GetY() + eyeHeight, p.GetZ()};
     }
+
     void step(const glm::vec3& direction, bool jump) {
         character->UpdateGroundVelocity();
+
         auto velocity = JPH::Vec3(0, character->GetLinearVelocity().GetY(), 0);
         if (character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
             velocity.GetY() - character->GetGroundVelocity().GetY() < 0.1f) {
             velocity = character->GetGroundVelocity();
             if (jump) velocity += JPH::Vec3(0, 6, 0);
         }
+
         velocity += toJolt(direction * 5.0f);
         velocity += system.GetGravity() * fixedStep;
         character->SetLinearVelocity(velocity);
+
         JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         settings.mWalkStairsStepUp = JPH::Vec3(0, 0.3f, 0);
         settings.mStickToFloorStepDown = JPH::Vec3(0, 0.3f, 0);
+
         character->ExtendedUpdate(fixedStep, system.GetGravity(), settings,
                                   system.GetDefaultBroadPhaseLayerFilter(movingLayer),
                                   system.GetDefaultLayerFilter(movingLayer), {}, {}, allocator);

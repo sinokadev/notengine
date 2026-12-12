@@ -16,7 +16,7 @@ struct Event {
     /** @brief Category that determines which data fields are meaningful. */
     EventType type = EventType::None;
     /** @brief Application-managed flag indicating that the event was consumed. */
-    bool handled = false; // 이벤트 버블링 차단용 플래그
+    bool handled = false;
 
     /** @brief Keyboard scancode for EventType::KeyInput. */
     ScanCode key = ScanCode::UNKNOWN;

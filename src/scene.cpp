@@ -405,7 +405,7 @@ bool Scene::loadSeno(const std::string& path) {
                         return false;
                     }
 
-                    // Tangent가 없는 경우 계산
+                    // Compute tangents when missing.
                     bool hasTangent = false;
 
                     for (const auto& vertex : mesh->vertices) {

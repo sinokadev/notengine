@@ -46,7 +46,7 @@ int main() {
 
     auto material = std::make_shared<knot::PbrMaterial>(shader, glm::vec3(1.0f), 0.2f, 0.0f, 1.0f);
 
-    // 모든 Object가 하나의 Model을 공유한다.
+    // All instances share one model.
     auto model = std::make_shared<knot::Model>(mesh, material);
 
     auto dirLightObj = std::make_shared<knot::DirLight>(glm::vec3(-0.2f, -1.0f, -0.3f), glm::vec3(0.1f), glm::vec3(1.0f), glm::vec3(1.0f));
@@ -63,11 +63,11 @@ int main() {
 
     scene.setCamera(camera);
 
-    // 테스트할 Object 개수
+    // Object counts to benchmark.
     const std::vector<int> objectCounts = {1, 500, 1'000, 5'000, 10'000, 25'000, 50'000, 100'000, 250'000, 500'000, 1'000'000};
     std::vector<BenchmarkResult> results;
 
-    // 현재 테스트에 생성된 Object들의 ID
+    // IDs of objects created for the current test.
     std::vector<unsigned int> objectIds;
 
     constexpr int WARMUP_TIME = 2000;
@@ -97,10 +97,8 @@ int main() {
 
         constexpr float SPACING = 1.0f;
 
-        // 한 변에 배치할 Object 개수
         const int gridSize = static_cast<int>(std::ceil(std::sqrt(count)));
 
-        // Grid의 중앙을 (0, 0, 0)에 맞춘다.
         const float halfGrid = (gridSize - 1) * SPACING * 0.5f;
 
         for (int i = 0; i < count; ++i) {
@@ -200,8 +198,7 @@ int main() {
         /*
          * Warmup
          *
-         * 처음 몇 초 동안은 로딩이나 캐시 등의 영향을
-         * 측정하지 않는다.
+         * Ignore loading and cache effects during warmup.
          */
         if (!measuring) {
             if (elapsedTime >= WARMUP_TIME) {
@@ -217,17 +214,13 @@ int main() {
             return;
         }
 
-        /*
-         * Benchmark
-         */
         frameCount++;
         measuredTime += engine.getDeltaTimeMs();
 
         if (measuredTime >= TEST_TIME) {
             const double averageFPS = static_cast<double>(frameCount) / (static_cast<double>(measuredTime) / 1000.0);
 
-            // 일단 평균 FPS를 최소 FPS로도 기록한다.
-            // 이후 frame time 기반 측정으로 개선 가능.
+            // Minimum FPS is currently approximated by average FPS.
             const double minFPS = averageFPS;
 
             results.push_back({objectCounts[benchmarkIndex], averageFPS, minFPS});
@@ -235,22 +228,17 @@ int main() {
             std::cout << "Result: " << objectCounts[benchmarkIndex] << " objects | Average FPS: " << std::fixed << std::setprecision(2) << averageFPS
                       << "\n";
 
-            /*
-             * 다음 테스트는 이벤트를 통해
-             * Engine의 이벤트 시스템으로 전환한다.
-             */
             engine.pushUserEvent(BENCHMARK_NEXT);
         }
 
         /*
-         * 카메라를 천천히 움직여서
-         * 매 프레임 동일한 장면만 렌더링하지 않도록 한다.
+         * Orbit the camera to vary the rendered view during each test.
          */
         auto& camera = currentScene.getCamera();
 
         const float t = static_cast<float>(measuredTime);
 
-        // TEST_TIME 동안 2 * M_PI 라디안을 도는 각속도 계산
+        // Complete one orbit over TEST_TIME.
         constexpr float TWO_PI = 6.28318530717958647692f;
         const float angularVelocity = TWO_PI / static_cast<float>(TEST_TIME);
         const float angle = t * angularVelocity;

@@ -81,7 +81,7 @@ static bool intersectRayAABB(const glm::vec3& rayOrigin, const glm::vec3& rayDir
 knot::Object* pickObjectByCameraRay(knot::Scene& scene,
                                      const glm::vec3& rayOrigin,
                                      const glm::vec3& rayDir,
-                                     float maxDistance = 6.0f) { // 기본 상호작용 거리
+                                     float maxDistance = 6.0f) { // Default interaction distance.
     knot::Object* closestObj = nullptr;
     float closestT = maxDistance;
 

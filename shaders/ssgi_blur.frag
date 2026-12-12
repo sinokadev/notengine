@@ -36,10 +36,10 @@ void main() {
     vec3 centerNormal = centerData.rgb / centerNormalLength;
     vec3 centerPos = reconstructViewPosition(TexCoords, centerDepth);
 
-    // uniform으로 전달받는 screenSize 대신 실제 ssgiInput(절반 해상도) 텍스처 크기를 직접 참조
+    // Use the input texture's actual half-resolution dimensions.
     vec2 texel = 1.0 / vec2(textureSize(ssgiInput, 0));
 
-    // 거리에 비례해 허용 오차를 완만하게 조절 (원거리 16F 깊이 양자화 노이즈 방지)
+    // Scale plane-distance tolerance with depth to reduce far-field quantization noise.
     float planeThreshold = max(0.03, centerDepth * 0.015);
     float invTwoSigmaSq = 1.0 / (2.0 * planeThreshold * planeThreshold);
 
@@ -64,7 +64,7 @@ void main() {
             vec3 sampleNormal = sampleData.rgb / sampleNormalLength;
             vec3 samplePos = reconstructViewPosition(sampleUV, sampleDepth);
 
-            // 단순 깊이 차이가 아니라 중심 픽셀의 접평면으로부터 떨어진 수직 거리를 계산
+            // Measure distance from the center pixel's tangent plane.
             float planeDist = abs(dot(samplePos - centerPos, centerNormal));
             float planeWeight = exp(-(planeDist * planeDist) * invTwoSigmaSq);
 

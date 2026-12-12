@@ -62,12 +62,12 @@ int main() {
     camera->speed = 0.008f;
     scene.setCamera(camera);
 
-    // Sponza 중앙 회랑을 감싸는 Reflection Probe 설정 및 초기 캡처
+    // Capture a reflection probe around the Sponza central corridor.
     if (!scene.setReflectionProbe({0.0f, 3.5f, 0.0f}, {-15.0f, 0.0f, -8.0f}, {15.0f, 14.0f, 8.0f}, 512)) {
         std::cerr << "[Error] Failed to configure the reflection probe\n";
         return 1;
     }
-    // 프로브 캡처 전용 HDRI이며, 호출을 생략하면 글로벌 스카이맵을 사용합니다.
+    // Optional HDRI used only for probe capture; omitting this call uses the global skybox.
     if (!scene.loadProbeHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr")) {
         std::cerr << "[Error] Failed to load the reflection-probe sky map\n";
         return 1;
@@ -155,6 +155,7 @@ int main() {
                 lastY = static_cast<float>(ev.y);
                 firstMouse = false;
             }
+
             camera->rotate(static_cast<float>(ev.x) - lastX, lastY - static_cast<float>(ev.y));
             lastX = static_cast<float>(ev.x);
             lastY = static_cast<float>(ev.y);
@@ -177,6 +178,7 @@ int main() {
         const float speedMul = keys[knot::ScanCode::LSHIFT] ? 4.0f : 1.0f;
 
         glm::vec3 moveDir(0.0f);
+
         if (keys[knot::ScanCode::W])
             moveDir += camera->getFront();
         if (keys[knot::ScanCode::S])

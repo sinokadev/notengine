@@ -288,7 +288,7 @@ inline const std::array<ScanCode, 351>& getGlfwToScanCodeTable() {
         std::array<ScanCode, 351> t{};
         t.fill(ScanCode::UNKNOWN);
 
-        // --- 알파벳 (물리적 QWERTY 위치 기준) ---
+        // Letters in physical QWERTY positions.
         t[GLFW_KEY_A] = ScanCode::A;
         t[GLFW_KEY_B] = ScanCode::B;
         t[GLFW_KEY_C] = ScanCode::C;
@@ -316,7 +316,7 @@ inline const std::array<ScanCode, 351>& getGlfwToScanCodeTable() {
         t[GLFW_KEY_Y] = ScanCode::Y;
         t[GLFW_KEY_Z] = ScanCode::Z;
 
-        // --- 숫자 행 ---
+        // Number row.
         t[GLFW_KEY_0] = ScanCode::NUM_0;
         t[GLFW_KEY_1] = ScanCode::NUM_1;
         t[GLFW_KEY_2] = ScanCode::NUM_2;
@@ -328,7 +328,7 @@ inline const std::array<ScanCode, 351>& getGlfwToScanCodeTable() {
         t[GLFW_KEY_8] = ScanCode::NUM_8;
         t[GLFW_KEY_9] = ScanCode::NUM_9;
 
-        // --- 제어 및 특수 문자 키 ---
+        // Control and punctuation keys.
         t[GLFW_KEY_ENTER] = ScanCode::RETURN;
         t[GLFW_KEY_ESCAPE] = ScanCode::ESCAPE;
         t[GLFW_KEY_BACKSPACE] = ScanCode::BACKSPACE;
@@ -373,7 +373,7 @@ inline const std::array<ScanCode, 351>& getGlfwToScanCodeTable() {
         t[GLFW_KEY_F23] = ScanCode::F23;
         t[GLFW_KEY_F24] = ScanCode::F24;
 
-        // --- 시스템 / 이동 키 ---
+        // System and navigation keys.
         t[GLFW_KEY_PRINT_SCREEN] = ScanCode::PRINTSCREEN;
         t[GLFW_KEY_SCROLL_LOCK] = ScanCode::SCROLLLOCK;
         t[GLFW_KEY_PAUSE] = ScanCode::PAUSE;
@@ -389,7 +389,7 @@ inline const std::array<ScanCode, 351>& getGlfwToScanCodeTable() {
         t[GLFW_KEY_UP] = ScanCode::UP;
         t[GLFW_KEY_NUM_LOCK] = ScanCode::NUMLOCKCLEAR;
 
-        // --- Numpad (키패드) ---
+        // Numeric keypad.
         t[GLFW_KEY_KP_DIVIDE] = ScanCode::KP_DIVIDE;
         t[GLFW_KEY_KP_MULTIPLY] = ScanCode::KP_MULTIPLY;
         t[GLFW_KEY_KP_SUBTRACT] = ScanCode::KP_MINUS;

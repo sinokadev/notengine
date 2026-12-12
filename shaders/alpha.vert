@@ -19,7 +19,6 @@ out vec3 Normal;
 out mat3 TBN;
 
 void main() {
-    // isInstanced 플래그에 따라 적용할 modelMatrix 결정
     mat4 modelMatrix = isInstanced ? instanceModel : model;
 
     mat3 normalMatrix = mat3(transpose(inverse(modelMatrix)));

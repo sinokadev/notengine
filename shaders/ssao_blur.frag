@@ -25,20 +25,25 @@ void main() {
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             vec2 uv = TexCoords + vec2(x, y) * texel;
+
             if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
                 continue;
             }
+
             vec4 sampleData = texture(gNormalDepth, uv);
             float sampleNormalLength = length(sampleData.rgb);
             if (sampleData.a <= 0.0 || sampleNormalLength < 0.5) {
                 continue;
             }
+
             float depthDelta = sampleData.a - centerDepth;
             float depthWeight = exp(-(depthDelta * depthDelta) / (2.0 * depthThreshold * depthThreshold));
             vec3 sampleNormal = sampleData.rgb / sampleNormalLength;
             float normalWeight = pow(max(dot(sampleNormal, centerNormal), 0.0), 16.0);
+
             float spatialWeight = exp(-0.25 * float(x * x + y * y));
             float weight = depthWeight * normalWeight * spatialWeight;
+
             weightedAO += texture(ssaoInput, uv).r * weight;
             totalWeight += weight;
         }

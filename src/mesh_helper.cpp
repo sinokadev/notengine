@@ -156,6 +156,7 @@ std::shared_ptr<Mesh> createCube() {
     mesh->setup();
     return mesh;
 }
+
 std::shared_ptr<Mesh> createSphere(int sectors, int stacks) {
     auto mesh = std::make_shared<Mesh>();
     const float PI = 3.14159265359f;
@@ -213,6 +214,7 @@ std::shared_ptr<Mesh> createPlane(float width, float height) {
                       {{hw, -hh, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}},
                       {{hw, hh, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}},
                       {{-hw, hh, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}}};
+
     mesh->indices = {0, 1, 2, 2, 3, 0};
     mesh->setup();
     return mesh;
