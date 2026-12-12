@@ -168,8 +168,7 @@ void Engine::shutdown() {
 
     eventCallback = nullptr;
     renderLoopCallback = nullptr;
-    afterTimerTasks.clear();
-    repeatTimerTasks.clear();
+    timers.clear();
 
     deltaTime = 0.0f;
     millisecondRemainder = 0.0f;
@@ -217,25 +216,7 @@ void Engine::render() {
 }
 
 void Engine::processTimer() {
-    // after
-    for (int i = 0; i < afterTimerTasks.size();) {
-        afterTimerTasks[i].time -= deltaTimeMs;
-        if (afterTimerTasks[i].time <= 0) {
-            pushUserEvent(afterTimerTasks[i].eventCode, afterTimerTasks[i].eventData);
-            afterTimerTasks.erase(afterTimerTasks.begin() + i);
-        } else {
-            i++;
-        }
-    }
-
-    // repeat
-    for (int i = 0; i < repeatTimerTasks.size(); i++) {
-        repeatTimerTasks[i].time -= deltaTimeMs;
-        if (repeatTimerTasks[i].time <= 0) {
-            pushUserEvent(repeatTimerTasks[i].eventCode, repeatTimerTasks[i].eventData);
-            repeatTimerTasks[i].time += repeatTimerTasks[i].interval;
-        }
-    }
+    timers.advance(deltaTimeMs, [this](uint32_t code, std::any data) { pushUserEvent(code, std::move(data)); });
 }
 
 float Engine::getAspectRatio() const {
@@ -258,45 +239,15 @@ bool Engine::setScene(Scene& s) {
 }
 
 int Engine::after(int interval, uint32_t eventCode, std::any eventData) {
-    TimerTask afterTimerTask;
-    afterTimerTask.time = interval;
-    afterTimerTask.interval = 0;
-    afterTimerTask.eventCode = eventCode;
-    afterTimerTask.eventData = eventData;
-    afterTimerTask.id = nextTimerTaskId++;
-    afterTimerTasks.push_back(afterTimerTask);
-
-    return afterTimerTask.id;
+    return timers.after(interval, eventCode, std::move(eventData));
 }
 
 int Engine::repeat(int interval, uint32_t eventCode, std::any eventData) {
-    TimerTask repeatTimerTask;
-    repeatTimerTask.time = interval;
-    repeatTimerTask.interval = interval;
-    repeatTimerTask.eventCode = eventCode;
-    repeatTimerTask.eventData = eventData;
-    repeatTimerTask.id = nextTimerTaskId++;
-    repeatTimerTasks.push_back(repeatTimerTask);
-
-    return repeatTimerTask.id;
+    return timers.repeat(interval, eventCode, std::move(eventData));
 }
 
 bool Engine::cancelTimer(int id) {
-    for (auto it = afterTimerTasks.begin(); it != afterTimerTasks.end(); ++it) {
-        if (it->id == id) {
-            afterTimerTasks.erase(it);
-            return true;
-        }
-    }
-
-    for (auto it = repeatTimerTasks.begin(); it != repeatTimerTasks.end(); ++it) {
-        if (it->id == id) {
-            repeatTimerTasks.erase(it);
-            return true;
-        }
-    }
-
-    return false;
+    return timers.cancel(id);
 }
 
 } // namespace knot
