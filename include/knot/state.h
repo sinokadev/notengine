@@ -132,7 +132,7 @@ struct RuntimeSettings {
     bool ssr = false;
 
     /** @brief Enables exponential height fog after the forward scene pass. */
-    bool height_fog = true;
+    bool height_fog = false;
 
     /** @brief Exponential height fog density. */
     float fog_density = 0.035f;
