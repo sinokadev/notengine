@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <cassert>
 #include <glad/gl.h>
@@ -5,6 +10,54 @@
 #include <knot/resources.h>
 #include <knot/manager.h>
 #include <knot/utility/mesh_helper.h>
+
+namespace {
+bool testObjIndices(const std::shared_ptr<knot::Shader>& shader) {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto directory = fs::temp_directory_path() / ("knot-obj-indices-" + std::to_string(stamp));
+    if (!fs::create_directory(directory)) {
+        std::cerr << "[FAIL] Could not create OBJ test directory\n";
+        return false;
+    }
+
+    const auto path = directory / "triangle.obj";
+    struct TestCase {
+        const char* face;
+        bool valid;
+    };
+    const TestCase cases[] = {
+        {"1 2 3", true},             // UV and normal omitted
+        {"-3//1 -2//1 -1//1", true}, // relative positions, UV omitted
+        {"1/1/1 2/1/1 3/1/1", true}, // last available element of each attribute
+        {"1 2 4", false},            // position out of range
+        {"1/1 2/1 3/2", false},      // UV out of range
+        {"1//1 2//1 3//2", false},   // normal out of range
+    };
+
+    bool passed = true;
+    for (const auto& test : cases) {
+        std::ofstream out(path);
+        out << "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf " << test.face << '\n';
+        out.close();
+        if (!out) {
+            std::cerr << "[FAIL] Could not write OBJ test fixture\n";
+            passed = false;
+            break;
+        }
+
+        const auto mesh = knot::loadModelOBJ(path.string());
+        const auto model = knot::loadModelOBJWithMTL(path.string(), shader);
+        if ((mesh != nullptr) != test.valid || (model != nullptr) != test.valid) {
+            std::cerr << "[FAIL] Unexpected OBJ loader result for face " << test.face << '\n';
+            passed = false;
+        }
+    }
+    fs::remove(path);
+    fs::remove(directory);
+    return passed;
+}
+} // namespace
 
 int main() {
     if (!glfwInit()) {
@@ -35,6 +88,9 @@ int main() {
 
     auto shaderSource = std::make_shared<knot::ShaderSource>(knot::AlphaShader::GetSource());
     auto shader = knot::ShaderManager::get().createShader(shaderSource, "demo.test_submesh");
+
+    if (!shader || !testObjIndices(shader))
+        return 1;
 
     // 1. multi-submesh test
     std::string objPath = knot::getSourceRoot() + "assets/test_submesh.obj";

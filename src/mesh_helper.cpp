@@ -18,26 +18,34 @@ std::string getObjDirectory(const std::string& filePath) {
     return std::filesystem::path(filePath).parent_path().string();
 }
 
-Vertex makeVertexFromObjIndex(const tinyobj::attrib_t& attrib, const tinyobj::index_t& index) {
-    Vertex vertex{};
+bool readObjVertex(const tinyobj::attrib_t& attrib, const tinyobj::index_t& index, Vertex& vertex) {
+    // TinyObjLoader can return success with an out-of-range index warning.
+    const auto inRange = [](int i, std::size_t count) { return i >= 0 && static_cast<std::size_t>(i) < count; };
+    if (!inRange(index.vertex_index, attrib.vertices.size() / 3) ||
+        (index.texcoord_index != -1 && !inRange(index.texcoord_index, attrib.texcoords.size() / 2)) ||
+        (index.normal_index != -1 && !inRange(index.normal_index, attrib.normals.size() / 3))) {
+        std::cerr << "[Error] OBJ vertex attribute index out of range\n";
+        return false;
+    }
 
-    vertex.Position = glm::vec3(attrib.vertices[3 * index.vertex_index + 0], attrib.vertices[3 * index.vertex_index + 1],
-                                attrib.vertices[3 * index.vertex_index + 2]);
+    const std::size_t position = static_cast<std::size_t>(index.vertex_index) * 3;
+    vertex.Position = glm::vec3(attrib.vertices[position], attrib.vertices[position + 1], attrib.vertices[position + 2]);
 
     if (index.texcoord_index >= 0) {
-        vertex.TexCoords = glm::vec2(attrib.texcoords[2 * index.texcoord_index + 0], 1.0f - attrib.texcoords[2 * index.texcoord_index + 1]);
+        const std::size_t uv = static_cast<std::size_t>(index.texcoord_index) * 2;
+        vertex.TexCoords = glm::vec2(attrib.texcoords[uv], 1.0f - attrib.texcoords[uv + 1]);
     } else {
         vertex.TexCoords = glm::vec2(0.0f);
     }
 
     if (index.normal_index >= 0) {
-        vertex.Normal = glm::vec3(attrib.normals[3 * index.normal_index + 0], attrib.normals[3 * index.normal_index + 1],
-                                  attrib.normals[3 * index.normal_index + 2]);
+        const std::size_t normal = static_cast<std::size_t>(index.normal_index) * 3;
+        vertex.Normal = glm::vec3(attrib.normals[normal], attrib.normals[normal + 1], attrib.normals[normal + 2]);
     } else {
         vertex.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
     }
 
-    return vertex;
+    return true;
 }
 
 } // namespace
@@ -317,7 +325,9 @@ std::shared_ptr<Mesh> loadModelOBJ(const std::string& filePath) {
             IndexTuple idxTuple = {index.vertex_index, index.texcoord_index, index.normal_index};
 
             if (uniqueVertices.count(idxTuple) == 0) {
-                Vertex vertex = makeVertexFromObjIndex(attrib, index);
+                Vertex vertex{};
+                if (!readObjVertex(attrib, index, vertex))
+                    return nullptr;
 
                 uniqueVertices[idxTuple] = static_cast<unsigned int>(mesh->vertices.size());
                 mesh->vertices.push_back(vertex);
@@ -395,8 +405,12 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
 
                 auto it = group.uniqueVertices.find(idxTuple);
                 if (it == group.uniqueVertices.end()) {
+                    Vertex vertex{};
+                    if (!readObjVertex(attrib, idx, vertex))
+                        return nullptr;
+
                     it = group.uniqueVertices.emplace(idxTuple, static_cast<unsigned int>(group.vertices.size())).first;
-                    group.vertices.push_back(makeVertexFromObjIndex(attrib, idx));
+                    group.vertices.push_back(vertex);
                 }
 
                 group.indices.push_back(it->second);
