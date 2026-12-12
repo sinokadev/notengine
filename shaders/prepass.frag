@@ -1,6 +1,7 @@
 #version 430 core
 
 layout(location = 0) out vec4 NormalDepth;
+layout(location = 1) out float Roughness;
 
 in vec2 TexCoords;
 in vec3 ViewNormal;
@@ -8,10 +9,13 @@ in float ViewDepth;
 
 struct Material {
     sampler2D albedoMap;
+    sampler2D roughnessMap;
 };
 uniform Material material;
 uniform int alphaPass;
 uniform float materialOpacity;
+uniform float materialRoughness;
+uniform bool hasRoughnessMap;
 
 void main() {
     float alpha = texture(material.albedoMap, TexCoords).a * materialOpacity;
@@ -20,4 +24,6 @@ void main() {
     }
 
     NormalDepth = vec4(normalize(ViewNormal), ViewDepth);
+    float roughness = hasRoughnessMap ? texture(material.roughnessMap, TexCoords).r * materialRoughness : materialRoughness;
+    Roughness = clamp(roughness, 0.0, 1.0);
 }

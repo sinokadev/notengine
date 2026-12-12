@@ -56,6 +56,9 @@ uniform sampler2D ssgiNormalDepth;
 uniform bool ssgiEnabled;
 uniform bool ssgiRadiancePass;
 uniform float ssgiIntensity;
+uniform sampler2D ssrMap;
+uniform bool ssrEnabled;
+uniform float ssrIntensity;
 
 vec3 sampleEdgeAwareSSGI(vec2 uv) {
     vec4 center = texture(ssgiNormalDepth, uv);
@@ -569,9 +572,15 @@ void main() {
     vec2 screenUV = gl_FragCoord.xy / vec2(textureSize(ssaoMap, 0));
     float ssao = ssaoEnabled ? texture(ssaoMap, screenUV).r : 1.0;
     vec3 diffuseSSGI = ssgiEnabled ? sampleEdgeAwareSSGI(screenUV) * albedo : vec3(0.0);
+    vec4 ssr = ssrEnabled ? texture(ssrMap, screenUV) : vec4(0.0);
+    float roughnessFade = 1.0 - smoothstep(0.4, 0.6, roughness);
+    float ssrWeight = clamp(max(ssrIntensity, 0.0) * roughnessFade, 0.0, 1.0);
+    float ssrMask = smoothstep(0.0, 1.0, ssr.a) * ssrWeight;
+    vec3 brdfSpecular = F_ibl * brdf.x + brdf.y;
+    vec3 finalSpecular = mix(specularIBL, ssr.rgb * brdfSpecular, ssrMask);
     float diffuseOcclusion = ao * ssao;
     float specularOcclusion = mix(1.0, diffuseOcclusion, 0.5);
-    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) * diffuseOcclusion + specularIBL * specularOcclusion) * ambientIntensity;
+    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) * diffuseOcclusion + finalSpecular * specularOcclusion) * ambientIntensity;
 
     vec3 finalColor = ambient + directLighting;
 

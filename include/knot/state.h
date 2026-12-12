@@ -125,6 +125,23 @@ struct RuntimeSettings {
      *  @warning Experimental feature. */
     bool ssgi = false;
 
+    /** @brief Enables screen-space reflections (SSR).
+     *  @details Toggle at runtime; uses the shared normal/depth pre-pass and previous frame's scene color.
+     * @warning Experimental feature */
+    bool ssr = false;
+
+    /** @brief Screen-space reflection intensity multiplier. */
+    float ssr_intensity = 1.0f;
+
+    /** @brief Maximum view-space ray length for screen-space reflections. */
+    float ssr_max_distance = 30.0f;
+
+    /** @brief Renders SSR targets at full framebuffer resolution instead of half resolution. */
+    bool ssr_full_resolution = false;
+
+    /** @brief Displays only the blurred SSR result when SSR is enabled. */
+    bool ssr_debug_view = false;
+
     /** @brief Displays only the computed SSGI buffer for debugging when SSGI is enabled.
      *  @details Applied next frame in Renderer::renderScene(); zero reallocation cost. */
     bool ssgi_debug_view = false;
@@ -138,8 +155,7 @@ struct RuntimeSettings {
     float ssgi_radius = 2.0f;
 
     /** @brief Enables local reflection-probe contributions to image-based lighting.
-     *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps).
-     *  @warning Experimental feature. */
+     *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps). */
     bool reflection_probe = false;
 
     /** @brief Ambient IBL intensity and skybox exposure scale.

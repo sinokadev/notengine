@@ -388,6 +388,11 @@ public:
         return opacity;
     }
 
+    /** @brief Returns whether a roughness texture was supplied instead of the scalar fallback. */
+    bool hasRoughnessMap() const {
+        return roughnessMap != 0 && !isRoughnessAllocated;
+    }
+
     /** @brief Binds PBR maps to texture units 0 through 4. */
     void bind() override {
         if (!shader)

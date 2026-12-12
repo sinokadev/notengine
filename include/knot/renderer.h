@@ -203,6 +203,7 @@ private:
     void renderPrePass(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, float aspectRatio);
     void renderSSAO(Scene& scene, float aspectRatio);
     void renderSSGI(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, float aspectRatio);
+    void renderSSR(Scene& scene, float aspectRatio, bool ssgiRadianceAvailable);
     void resizeSSAOTargets(int width, int height);
     bool resizePostProcessTargets(int width, int height);
     bool renderPostProcessing(GLuint outputFramebuffer);
@@ -221,6 +222,7 @@ private:
 
     GLuint prePassFBO = 0;
     GLuint prePassTexture = 0;
+    GLuint prePassRoughnessTexture = 0;
     GLuint prePassDepth = 0;
     GLuint ssaoFBO = 0;
     GLuint ssaoTexture = 0;
@@ -234,6 +236,10 @@ private:
     GLuint ssgiTexture = 0;
     GLuint ssgiBlurFBO = 0;
     GLuint ssgiBlurTexture = 0;
+    GLuint ssrFBO = 0;
+    GLuint ssrTexture = 0;
+    GLuint ssrBlurFBO = 0;
+    GLuint ssrBlurTexture = 0;
     GLuint sceneColorFBO = 0;
     GLuint sceneColorTexture = 0;
     GLuint sceneDepthTexture = 0;
@@ -243,6 +249,8 @@ private:
     int ssaoHeight = 0;
     int ssgiWidth = 0;
     int ssgiHeight = 0;
+    int ssrWidth = 0;
+    int ssrHeight = 0;
     int postProcessWidth = 0;
     int postProcessHeight = 0;
     bool postProcessTargetsReady = false;
@@ -253,9 +261,15 @@ private:
     std::shared_ptr<Shader> ssgiShader;
     std::shared_ptr<Shader> ssgiBlurShader;
     std::shared_ptr<Shader> ssgiDebugShader;
+    std::shared_ptr<Shader> ssrShader;
+    std::shared_ptr<Shader> ssrBlurShader;
+    std::shared_ptr<Shader> ssrDebugShader;
     std::shared_ptr<Shader> postProcessPassthroughShader;
     std::vector<PostProcessPass> postProcessPasses;
     bool ssgiTargetsReady = false;
+    bool ssrTargetsReady = false;
+    bool ssrFullResolutionTargets = false;
+    bool sceneColorHistoryValid = false;
 
     bool generateBRDFLUT();
 
