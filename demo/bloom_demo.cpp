@@ -66,51 +66,19 @@ int main() {
     knot::runtime_settings.ssao = false;
     knot::runtime_settings.ssgi = false;
     knot::runtime_settings.ambient = 0.12f;
+    knot::runtime_settings.bloom = true;
+    knot::runtime_settings.bloom_threshold = 1.0f;
+    knot::runtime_settings.bloom_soft_knee = 0.5f;
+    knot::runtime_settings.bloom_intensity = 0.05f;
+    knot::runtime_settings.bloom_filter_radius = 0.005f;
 
     knot::Scene scene;
     scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
 
-    auto pbrShader = knot::ShaderManager::get().getShader("pbrShader");
+    auto& shaderManager = knot::ShaderManager::get();
+    auto pbrShader = shaderManager.getShader("pbrShader");
     if (!pbrShader) {
         std::cerr << "[Error] Failed to load the PBR shader.\n";
-        return 1;
-    }
-
-    auto bloomVertex = knot::getEngineRoot() + "shaders/postprocess.vert";
-    auto& shaderManager = knot::ShaderManager::get();
-    auto extractShader = shaderManager.createShader(
-        std::make_shared<knot::ShaderSource>(bloomVertex, knot::getEngineRoot() + "shaders/bloom_extract.frag"), "demo.bloom.extract");
-    auto blurShader = shaderManager.createShader(std::make_shared<knot::ShaderSource>(bloomVertex, knot::getEngineRoot() + "shaders/bloom_blur.frag"),
-                                                 "demo.bloom.blur");
-    auto compositeShader = shaderManager.createShader(
-        std::make_shared<knot::ShaderSource>(bloomVertex, knot::getEngineRoot() + "shaders/bloom_composite.frag"), "demo.bloom.composite");
-    if (!extractShader || !blurShader || !compositeShader) {
-        std::cerr << "[Error] Failed to compile the bloom post-processing shaders.\n";
-        return 1;
-    }
-
-    auto& renderer = knot::Renderer::get();
-    if (!renderer.addPostProcessShader(extractShader,
-                                       [](const knot::Shader& shader, GLuint, GLuint, const glm::ivec2&) { shader.set("u_Threshold", 0.78f); })) {
-        std::cerr << "[Error] Failed to register the bloom extraction pass.\n";
-        return 1;
-    }
-
-    constexpr int blurPairs = 6;
-    for (int i = 0; i < blurPairs; ++i) {
-        const bool horizontal = true;
-        if (!renderer.addPostProcessShader(blurShader, [horizontal](const knot::Shader& shader, GLuint, GLuint,
-                                                                    const glm::ivec2&) { shader.set("u_Horizontal", horizontal); }) ||
-            !renderer.addPostProcessShader(
-                blurShader, [](const knot::Shader& shader, GLuint, GLuint, const glm::ivec2&) { shader.set("u_Horizontal", false); })) {
-            std::cerr << "[Error] Failed to register a bloom blur pass.\n";
-            return 1;
-        }
-    }
-
-    if (!renderer.addPostProcessShader(
-            compositeShader, [](const knot::Shader& shader, GLuint, GLuint, const glm::ivec2&) { shader.set("u_BloomIntensity", 1.35f); })) {
-        std::cerr << "[Error] Failed to register the bloom composite pass.\n";
         return 1;
     }
 
@@ -163,7 +131,7 @@ int main() {
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
 
     std::cout << "Bloom scene: warm, cyan, and magenta emitters in a dark room.\n"
-                 "WASD: move | Q/E: down/up | mouse: look | ESC: toggle cursor\n";
+                 "WASD: move | Q/E: down/up | B: toggle bloom | mouse: look | ESC: toggle cursor\n";
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -171,6 +139,10 @@ int main() {
                 if (event.key == knot::ScanCode::ESCAPE) {
                     cursorCaptured = !cursorCaptured;
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+                    event.handled = true;
+                } else if (event.key == knot::ScanCode::B) {
+                    knot::runtime_settings.bloom = !knot::runtime_settings.bloom;
+                    std::cout << "Bloom: " << (knot::runtime_settings.bloom ? "ON" : "OFF") << '\n';
                     event.handled = true;
                 }
                 keys[event.key] = true;

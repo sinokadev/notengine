@@ -1,11 +1,11 @@
 #version 330 core
 
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aTexCoords;
+
 out vec2 v_TexCoord;
 
 void main() {
-    const vec2 positions[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
-
-    vec2 position = positions[gl_VertexID];
-    v_TexCoord = position * 0.5 + 0.5;
-    gl_Position = vec4(position, 0.0, 1.0);
+    v_TexCoord = aTexCoords;
+    gl_Position = vec4(aPos, 1.0);
 }

@@ -10,5 +10,6 @@ uniform float u_BloomIntensity;
 void main() {
     vec4 scene = texture(u_SceneColorTex, v_TexCoord);
     vec3 bloomColor = texture(u_InputTex, v_TexCoord).rgb;
-    FragColor = vec4(scene.rgb + bloomColor * u_BloomIntensity, scene.a);
+    vec3 result = mix(scene.rgb, bloomColor, clamp(u_BloomIntensity, 0.0, 1.0));
+    FragColor = vec4(result, scene.a);
 }

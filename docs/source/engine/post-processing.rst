@@ -48,13 +48,13 @@ The engine provides these ready-made effects:
   post-processing shader. ``Engine::init`` creates and registers this pass
   automatically; applications do not need to load or register it themselves.
   It uses the current pass input and ``u_TexelSize``.
-* **Bloom** is provided as shader files and assembled using the regular
-  post-processing API. Create shaders from ``bloom_extract.frag``,
-  ``bloom_blur.frag``, and ``bloom_composite.frag`` with
-  :cpp:class:`knot::ShaderManager`, then register the extraction, alternating
-  horizontal/vertical blur, and composite passes in that order using
-  :cpp:func:`knot::Renderer::addPostProcessShader`. The ``bloom_demo`` target
-  contains a complete setup, including the per-pass uniforms.
+* **Bloom** is built into the renderer's linear-HDR post-processing stage using
+  a physically based mip-chain pipeline (``bloom_extract.frag``,
+  ``bloom_downsample.frag``, ``bloom_upsample.frag``, and
+  ``bloom_composite.frag``). Configure it at runtime through
+  :cpp:var:`knot::runtime_settings` (``bloom``, ``bloom_threshold``,
+  ``bloom_soft_knee``, ``bloom_intensity``, and ``bloom_filter_radius``).
+  The ``bloom_demo`` target demonstrates the scene setup and runtime toggle.
 
 The window and renderer disable multisampling; the FXAA pass is registered by
 ``Engine::init`` and runs in the same order as other registered passes.

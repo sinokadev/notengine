@@ -187,6 +187,21 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float ambient = 1.0f;
 
+    /** @brief Enables physically based mip-chain bloom before tone mapping. */
+    bool bloom = true;
+
+    /** @brief Luminance threshold above which highlights begin contributing to bloom. */
+    float bloom_threshold = 1.0f;
+
+    /** @brief Quadratic soft-knee transition width around bloom_threshold in [0, 1]. */
+    float bloom_soft_knee = 0.5f;
+
+    /** @brief Blend factor for mixing the upsampled bloom texture into linear HDR scene color. */
+    float bloom_intensity = 0.05f;
+
+    /** @brief Tent filter sample radius in UV space used during bloom upsampling. */
+    float bloom_filter_radius = 0.005f;
+
     /** @brief Exposure multiplier applied once during final tone mapping. */
     float exposure = 1.0f;
 

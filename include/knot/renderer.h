@@ -201,6 +201,14 @@ private:
         PostProcessSetup setup;
     };
 
+    struct BloomMip {
+        GLuint fbo = 0;
+        GLuint texture = 0;
+        glm::ivec2 size{0, 0};
+    };
+
+    static constexpr std::size_t maxBloomMipLevels = 6;
+
     void renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
                        float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false);
     void renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
@@ -214,6 +222,7 @@ private:
     void resizeSSAOTargets(int width, int height);
     bool resizePostProcessTargets(int width, int height);
     void renderHeightFog(Scene& scene, float aspectRatio);
+    bool renderBloom(GLuint sourceTexture, GLuint targetFramebuffer);
     bool renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
 
     bool initialized = false;
@@ -255,6 +264,8 @@ private:
     GLuint heightFogTexture = 0;
     std::array<GLuint, 2> postProcessFBOs{};
     std::array<GLuint, 2> postProcessTextures{};
+    std::array<BloomMip, maxBloomMipLevels> bloomMips{};
+    std::size_t bloomMipCount = 0;
     int ssaoWidth = 0;
     int ssaoHeight = 0;
     int ssgiWidth = 0;
@@ -264,6 +275,7 @@ private:
     int postProcessWidth = 0;
     int postProcessHeight = 0;
     bool postProcessTargetsReady = false;
+    bool bloomTargetsReady = false;
     bool heightFogTargetsReady = false;
     std::array<glm::vec3, 32> ssaoKernel{};
     std::shared_ptr<Shader> prePassShader;
@@ -276,6 +288,10 @@ private:
     std::shared_ptr<Shader> ssrBlurShader;
     std::shared_ptr<Shader> ssrDebugShader;
     std::shared_ptr<Shader> heightFogShader;
+    std::shared_ptr<Shader> bloomExtractShader;
+    std::shared_ptr<Shader> bloomDownsampleShader;
+    std::shared_ptr<Shader> bloomUpsampleShader;
+    std::shared_ptr<Shader> bloomCompositeShader;
     std::shared_ptr<Shader> toneMapShader;
     std::vector<PostProcessPass> postProcessPasses;
     std::vector<PostProcessPass> postTonemapPasses;
