@@ -12,6 +12,8 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
         return 0;
     }
 
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+
     std::shared_ptr<Mesh> boxMesh = createCube();
 
     unsigned int cubemapID;
@@ -21,7 +23,7 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
         glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, size, size, 0, GL_RGB, GL_FLOAT, nullptr);
     }
 
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -64,6 +66,9 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
 
         glDrawElements(GL_TRIANGLES, boxMesh->indexCount, GL_UNSIGNED_INT, nullptr);
     }
+
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapID);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -159,6 +164,8 @@ unsigned int bakeCubemapToPrefilterMap(unsigned int envCubemapID, int size) {
     if (!prefilterShader) {
         return 0;
     }
+
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 
     std::shared_ptr<Mesh> boxMesh = createCube();
 
