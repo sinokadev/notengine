@@ -47,13 +47,6 @@ The engine provides these ready-made effects:
   ``Engine::init`` creates and registers this pass automatically; applications
   do not need to load or register it themselves.
   It uses the current pass input and ``u_TexelSize``.
-* **Bloom** is built into the renderer's linear-HDR post-processing stage using
-  a physically based mip-chain pipeline (``shaders/bloom_extract.frag``,
-  ``shaders/bloom_downsample.frag``, ``shaders/bloom_upsample.frag``,
-  and ``shaders/bloom_composite.frag``). Configure it at runtime through
-  :cpp:var:`knot::runtime_settings` (``bloom``, ``bloom_threshold``,
-  ``bloom_soft_knee``, ``bloom_intensity``, and ``bloom_filter_radius``).
-  The ``bloom_demo`` target demonstrates the scene setup and runtime toggle.
 
 Bloom and height fog are implemented by the renderer itself rather than as
 standalone passes registered through :cpp:func:`knot::Renderer::addPostProcessShader`,
