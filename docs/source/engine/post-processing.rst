@@ -62,10 +62,3 @@ The window and renderer disable multisampling; the FXAA pass is registered by
    This feature is still under development. The built-in effects work, but the
    public post-processing API is still being refined. The API will be improved
    in a future update to make adding custom post-processing effects easier.
-
-.. dropdown:: View full code for bloom_demo.cpp
-   :icon: code
-
-   .. literalinclude:: ../../../demo/bloom_demo.cpp
-      :language: cpp
-      :caption: demo/bloom_demo.cpp
