@@ -1584,6 +1584,8 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             shader->set("reflectionProbeBoundsMax", probe->boundsMax);
         }
 
+        shader->set("skyIblIntensity", sanitizeNonNegative(runtime_settings.sky_ibl_intensity, 1.0f));
+
         // Set the remaining global lighting uniforms.
         shader->set("maxReflectionLOD", 4.0f);
 

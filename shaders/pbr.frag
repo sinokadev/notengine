@@ -136,6 +136,9 @@ uniform vec3 reflectionProbeBoundsMin;
 uniform vec3 reflectionProbeBoundsMax;
 uniform bool reflectionProbeCapture;
 
+uniform float reflectionProbeIntensity;
+uniform float skyIblIntensity;
+
 #define PI 3.14159265359
 
 float computeMicrofacetDistribution(vec3 surfaceNormal, vec3 halfVector, float roughness) {
@@ -549,18 +552,20 @@ void main() {
         probeWeight = clamp(min(min(edgeDistance.x, edgeDistance.y), edgeDistance.z) / fadeDistance, 0.0, 1.0);
     }
 
-    vec3 irradiance = texture(irradianceMap, N).rgb;
+    vec3 irradiance = texture(irradianceMap, N).rgb * skyIblIntensity;
     if (probeWeight > 0.0) {
-        irradiance = mix(irradiance, texture(reflectionProbeIrradianceMap, N).rgb, probeWeight);
+        vec3 probeIrradiance = texture(reflectionProbeIrradianceMap, N).rgb * reflectionProbeIntensity;
+        irradiance = mix(irradiance, probeIrradiance, probeWeight);
     }
     vec3 diffuseIBL = irradiance * albedo;
 
     vec3 R = reflect(-V, N);
-    vec3 prefilteredColor = textureLod(prefilterMap, R, roughness * maxReflectionLOD).rgb;
+    vec3 prefilteredColor = textureLod(prefilterMap, R, roughness * maxReflectionLOD).rgb * skyIblIntensity;
     if (probeWeight > 0.0) {
         vec3 localReflectionDirection = boxProjectedDirection(FragPos, R);
-        prefilteredColor =
-            mix(prefilteredColor, textureLod(reflectionProbePrefilterMap, localReflectionDirection, roughness * maxReflectionLOD).rgb, probeWeight);
+        vec3 probePrefiltered =
+            textureLod(reflectionProbePrefilterMap, localReflectionDirection, roughness * maxReflectionLOD).rgb * reflectionProbeIntensity;
+        prefilteredColor = mix(prefilteredColor, probePrefiltered, probeWeight);
     }
     vec2 brdf = texture(brdfLUT, vec2(NoV, roughness)).rg;
 

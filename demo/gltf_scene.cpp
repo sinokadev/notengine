@@ -58,9 +58,11 @@ int main() {
         scene.getLightManager().registerLight(pl);
     }
 
-    knot::runtime_settings.ambient = 7.0f;
+    knot::runtime_settings.ambient = 10.0f; // pls dont change this just trust me...
     knot::runtime_settings.reflection_probe = true;
-    knot::runtime_settings.reflection_probe_intensity = 8.0f;
+    knot::runtime_settings.reflection_probe_intensity = 0.75f;
+    knot::runtime_settings.sky_ibl_intensity = 0.04f;
+    knot::runtime_settings.exposure = 2.0f;
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
     camera->speed = 0.008f;
@@ -72,10 +74,7 @@ int main() {
         return 1;
     }
     // Optional HDRI used only for probe capture; omitting this call uses the global skybox.
-    if (!scene.loadProbeHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr")) {
-        std::cerr << "[Error] Failed to load the reflection-probe sky map\n";
-        return 1;
-    }
+    scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f));
     if (!knot::Renderer::get().captureReflectionProbe(scene)) {
         std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
     }
