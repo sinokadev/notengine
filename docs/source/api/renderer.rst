@@ -13,3 +13,11 @@ Renderer API
 .. doxygenstruct:: knot::GPUMovingPointLight
    :members:
 
+.. doxygenenum:: knot::PostProcessStage
+
+.. doxygenstruct:: knot::PostProcessContext
+   :members:
+
+.. doxygenclass:: knot::IPostProcessPass
+   :members:
+

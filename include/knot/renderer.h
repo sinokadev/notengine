@@ -3,12 +3,65 @@
 #include <vector>
 #include <array>
 #include <functional>
+#include <memory>
 #include <string>
 #include <knot/camera.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 
 namespace knot {
+/** @brief Stage of the post-processing pipeline in which a custom pass runs.
+ *
+ * PreTonemap passes operate on linear HDR color before tone mapping, while
+ * PostTonemap passes operate on gamma-encoded LDR color after tone mapping.
+ */
+enum class PostProcessStage {
+    /** @brief Runs before tone mapping on linear HDR color. */
+    PreTonemap,
+    /** @brief Runs after tone mapping on gamma-encoded LDR color. */
+    PostTonemap,
+};
+
+/** @brief Render targets and frame metadata supplied to a custom post-processing pass. */
+struct PostProcessContext {
+    /** @brief Output texture of the previous pass, or the original linear HDR scene color for the first pass. */
+    GLuint inputColorTex = 0;
+    /** @brief Original linear HDR scene color, unaffected by earlier post-processing passes. */
+    GLuint sceneColorTex = 0;
+    /** @brief Original scene depth texture. */
+    GLuint sceneDepthTex = 0;
+    /** @brief View-space normal and depth G-Buffer texture, or 0 when unavailable. */
+    GLuint gNormalDepthTex = 0;
+    /** @brief Albedo G-Buffer texture, or 0 when unavailable. */
+    GLuint gAlbedoTex = 0;
+    /** @brief Current output framebuffer resolution in pixels. */
+    glm::ivec2 resolution{1, 1};
+    /** @brief Reciprocal of @ref resolution, for texture sampling offsets. */
+    glm::vec2 texelSize{1.0f, 1.0f};
+    /** @brief Framebuffer the pass must render its final result into. */
+    GLuint targetFBO = 0;
+    /** @brief Engine-owned full-screen quad VAO, or 0 if unavailable. */
+    GLuint quadVAO = 0;
+    /** @brief Draws the engine-owned full-screen quad with the currently bound shader. */
+    std::function<void()> drawFullscreenQuad;
+};
+
+/** @brief Interface for a custom post-processing pass that may own FBOs and issue multiple draws. */
+class IPostProcessPass {
+public:
+    virtual ~IPostProcessPass() = default;
+    /** @brief Rebuilds pass-owned render targets after a framebuffer resize. */
+    virtual void onResize(int width, int height) {
+        (void)width;
+        (void)height;
+    }
+    /** @brief Releases pass-owned GPU resources. */
+    virtual void onShutdown() {
+    }
+    /** @brief Renders the pass result into @ref PostProcessContext::targetFBO. */
+    virtual void execute(const PostProcessContext& ctx) = 0;
+};
+
 /** @brief Per-instance data uploaded for instanced mesh rendering. */
 struct InstanceData {
     /** @brief Model-to-world matrix for one instance. */
@@ -129,11 +182,30 @@ public:
      *  @see clearPostProcessShaders()
      *  @return false when the shader is null or invalid. */
     bool addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
+    /** @brief Adds a custom post-processing pass that may own FBOs and issue multiple draws.
+     *
+     * Custom passes run interleaved with the single-shader passes in registration
+     * order within the selected stage. The renderer binds
+     * @ref PostProcessContext::targetFBO, restores a full-resolution viewport, and
+     * disables blending, depth testing, and framebuffer sRGB before every pass so a
+     * pass cannot leak GL state into the next one. When the framebuffer is resized
+     * or the pass is registered after the current size is known, onResize() is
+     * invoked; shutdown() invokes onShutdown() before the pass is released.
+     * @param pass Pass instance to take ownership of.
+     * @param stage Pipeline stage at which the pass runs.
+     * @see removePostProcessPass()
+     * @see addPostProcessShader()
+     * @return false when the pass is null. */
+    bool addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage = PostProcessStage::PreTonemap);
+    /** @brief Removes and shuts down a previously registered custom post-processing pass.
+     *  @param pass Pass instance previously registered through addPostProcessPass().
+     *  @see addPostProcessPass() */
+    bool removePostProcessPass(const IPostProcessPass* pass);
     /** @brief Removes the first matching registered post-processing shader.
      *  @see addPostProcessShader()
      *  @see clearPostProcessShaders() */
     bool removePostProcessShader(const std::shared_ptr<Shader>& shader);
-    /** @brief Removes all registered post-processing shaders.
+    /** @brief Removes all registered post-processing shaders, keeping custom passes.
      *  @see addPostProcessShader()
      *  @see removePostProcessShader() */
     void clearPostProcessShaders();
@@ -197,8 +269,12 @@ private:
     Renderer() = default;
 
     struct PostProcessPass {
+        /** @brief Shader used by a built-in single-pass entry; null for custom passes. */
         std::shared_ptr<Shader> shader;
+        /** @brief Optional setup callback for a single-pass shader entry. */
         PostProcessSetup setup;
+        /** @brief Custom pass instance; null for single-pass shader entries. */
+        std::unique_ptr<IPostProcessPass> customPass;
     };
 
     struct BloomMip {
@@ -302,7 +378,10 @@ private:
 
     bool generateBRDFLUT();
 
+    void ensureQuad();
     void renderQuad();
+    void notifyPostProcessResize(int width, int height);
+    void shutdownPostProcessPasses();
 
     GLuint quadVAO = 0;
 

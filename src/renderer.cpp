@@ -617,6 +617,10 @@ bool Renderer::init(GLADloadfunc loadProc) {
 }
 
 void Renderer::shutdown() {
+    // Custom passes may own GL resources, so release them even when the renderer
+    // never finished initializing. onShutdown() is safe to call repeatedly.
+    shutdownPostProcessPasses();
+
     if (!initialized) {
         ShaderManager::get().shutdown();
         return;
@@ -751,8 +755,7 @@ void Renderer::shutdown() {
     bloomUpsampleShader.reset();
     bloomCompositeShader.reset();
     toneMapShader.reset();
-    postProcessPasses.clear();
-    postTonemapPasses.clear();
+    // Custom passes were already shut down at the start of shutdown().
 
     skyboxMesh.reset();
     skyboxShader.reset();
@@ -822,25 +825,63 @@ bool Renderer::initParticlePass() {
     return true;
 }
 
-void Renderer::renderQuad() {
-    if (quadVAO == 0) {
-        float quadVertices[] = {
-            -1.0f, 1.0f, 0.0f, 0.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
-        };
-        glGenVertexArrays(1, &quadVAO);
-        glGenBuffers(1, &quadVBO);
-        glBindVertexArray(quadVAO);
-        glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), &quadVertices, GL_STATIC_DRAW);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+void Renderer::ensureQuad() {
+    if (quadVAO != 0) {
+        return;
     }
 
+    float quadVertices[] = {
+        -1.0f, 1.0f, 0.0f, 0.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
+    };
+    glGenVertexArrays(1, &quadVAO);
+    glGenBuffers(1, &quadVBO);
+    glBindVertexArray(quadVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), &quadVertices, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void Renderer::renderQuad() {
+    ensureQuad();
     glBindVertexArray(quadVAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
+}
+
+void Renderer::notifyPostProcessResize(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    for (PostProcessPass& pass : postProcessPasses) {
+        if (pass.customPass) {
+            pass.customPass->onResize(width, height);
+        }
+    }
+    for (PostProcessPass& pass : postTonemapPasses) {
+        if (pass.customPass) {
+            pass.customPass->onResize(width, height);
+        }
+    }
+}
+
+void Renderer::shutdownPostProcessPasses() {
+    for (PostProcessPass& pass : postProcessPasses) {
+        if (pass.customPass) {
+            pass.customPass->onShutdown();
+        }
+    }
+    for (PostProcessPass& pass : postTonemapPasses) {
+        if (pass.customPass) {
+            pass.customPass->onShutdown();
+        }
+    }
+    postProcessPasses.clear();
+    postTonemapPasses.clear();
 }
 
 bool Renderer::generateBRDFLUT() {
@@ -1196,6 +1237,10 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     postProcessWidth = width;
     postProcessHeight = height;
     postProcessTargetsReady = complete;
+
+    // Rebuild any registered custom pass targets for the new resolution.
+    notifyPostProcessResize(width, height);
+
     if (!complete) {
         std::cerr << "[Error] Post-processing framebuffer targets are incomplete at " << width << "x" << height << ".\n";
     }
@@ -2096,7 +2141,7 @@ bool Renderer::addPostProcessShader(std::shared_ptr<Shader> shader, PostProcessS
     if (!shader || !shader->isValid()) {
         return false;
     }
-    postProcessPasses.push_back(PostProcessPass{std::move(shader), std::move(setup)});
+    postProcessPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr});
     return true;
 }
 
@@ -2104,14 +2149,61 @@ bool Renderer::addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessS
     if (!shader || !shader->isValid()) {
         return false;
     }
-    postTonemapPasses.push_back(PostProcessPass{std::move(shader), std::move(setup)});
+    postTonemapPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr});
     return true;
+}
+
+bool Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage) {
+    if (!pass) {
+        return false;
+    }
+
+    // Initialise the pass immediately when the current frame size is known so
+    // passes registered after the first frame allocate their targets correctly.
+    const int resizeWidth = postProcessTargetsReady ? postProcessWidth : framebufferWidth;
+    const int resizeHeight = postProcessTargetsReady ? postProcessHeight : framebufferHeight;
+    if (initialized && resizeWidth > 0 && resizeHeight > 0) {
+        pass->onResize(resizeWidth, resizeHeight);
+    }
+
+    PostProcessPass entry;
+    entry.customPass = std::move(pass);
+
+    if (stage == PostProcessStage::PostTonemap) {
+        postTonemapPasses.push_back(std::move(entry));
+    } else {
+        postProcessPasses.push_back(std::move(entry));
+    }
+    return true;
+}
+
+bool Renderer::removePostProcessPass(const IPostProcessPass* pass) {
+    if (!pass) {
+        return false;
+    }
+
+    const auto removePass = [pass](std::vector<PostProcessPass>& passes) {
+        const auto entry =
+            std::find_if(passes.begin(), passes.end(), [pass](const PostProcessPass& registered) { return registered.customPass.get() == pass; });
+        if (entry == passes.end()) {
+            return false;
+        }
+        entry->customPass->onShutdown();
+        passes.erase(entry);
+        return true;
+    };
+
+    if (removePass(postProcessPasses)) {
+        return true;
+    }
+    return removePass(postTonemapPasses);
 }
 
 bool Renderer::removePostProcessShader(const std::shared_ptr<Shader>& shader) {
     const auto removePass = [&shader](std::vector<PostProcessPass>& passes) {
-        const auto pass =
-            std::find_if(passes.begin(), passes.end(), [&shader](const PostProcessPass& registered) { return registered.shader == shader; });
+        const auto pass = std::find_if(passes.begin(), passes.end(), [&shader](const PostProcessPass& registered) {
+            return !registered.customPass && registered.shader == shader;
+        });
         if (pass == passes.end()) {
             return false;
         }
@@ -2126,8 +2218,12 @@ bool Renderer::removePostProcessShader(const std::shared_ptr<Shader>& shader) {
 }
 
 void Renderer::clearPostProcessShaders() {
-    postProcessPasses.clear();
-    postTonemapPasses.clear();
+    const auto removeShaders = [](std::vector<PostProcessPass>& passes) {
+        passes.erase(std::remove_if(passes.begin(), passes.end(), [](const PostProcessPass& registered) { return !registered.customPass; }),
+                     passes.end());
+    };
+    removeShaders(postProcessPasses);
+    removeShaders(postTonemapPasses);
 }
 
 void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
@@ -2361,20 +2457,30 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextureBindings[i]);
     }
 
-    // Disable depth, blending, and face culling for full-screen draws.
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_FRAMEBUFFER_SRGB);
+    GLint previousReadFramebuffer = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
 
     GLuint currentInputTexture = inputTexture;
     std::size_t nextTarget = 0;
     const glm::ivec2 resolution(framebufferWidth, framebufferHeight);
+    const glm::vec2 texelSize(1.0f / static_cast<float>(std::max(1, framebufferWidth)), 1.0f / static_cast<float>(std::max(1, framebufferHeight)));
 
-    const auto drawPostProcessPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
+    // Every full-screen pass starts and ends from this known baseline so passes
+    // cannot leak their viewport, blend, depth, cull, or sRGB state.
+    const auto prepareFullscreenPass = [&](GLuint targetFramebuffer) {
+        glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
         glViewport(0, 0, framebufferWidth, framebufferHeight);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glBindVertexArray(0);
+        glActiveTexture(GL_TEXTURE0);
+    };
+
+    const auto drawShaderPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
+        prepareFullscreenPass(targetFramebuffer);
 
         const std::shared_ptr<Shader>& shader = pass.shader;
         shader->use();
@@ -2389,7 +2495,7 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         shader->set("u_SceneColorTex", EngineConfig::post_process_scene_color_texture_unit);
         shader->set("u_SceneDepthTex", EngineConfig::post_process_scene_depth_texture_unit);
         shader->set("u_Resolution", glm::vec2(static_cast<float>(framebufferWidth), static_cast<float>(framebufferHeight)));
-        shader->set("u_TexelSize", glm::vec2(1.0f / static_cast<float>(framebufferWidth), 1.0f / static_cast<float>(framebufferHeight)));
+        shader->set("u_TexelSize", texelSize);
 
         // Bind the source color, scene buffers, and draw the pass.
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
@@ -2401,22 +2507,57 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
 
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
+
+        prepareFullscreenPass(targetFramebuffer);
+    };
+
+    const auto executeCustomPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
+        prepareFullscreenPass(targetFramebuffer);
+        ensureQuad();
+
+        PostProcessContext ctx;
+        ctx.inputColorTex = sourceTexture;
+        ctx.sceneColorTex = sceneColorTexture;
+        ctx.sceneDepthTex = sceneDepthTexture;
+        ctx.gNormalDepthTex = prePassTexture;
+        ctx.gAlbedoTex = 0;
+        ctx.resolution = resolution;
+        ctx.texelSize = texelSize;
+        ctx.targetFBO = targetFramebuffer;
+        ctx.quadVAO = quadVAO;
+        ctx.drawFullscreenQuad = [this]() { renderQuad(); };
+
+        pass.customPass->execute(ctx);
+
+        // Isolate the next pass from whatever state the custom pass left behind.
+        prepareFullscreenPass(targetFramebuffer);
+    };
+
+    const auto runPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
+        if (pass.customPass) {
+            executeCustomPass(pass, targetFramebuffer, sourceTexture);
+        } else {
+            drawShaderPass(pass, targetFramebuffer, sourceTexture);
+        }
     };
 
     for (const PostProcessPass& pass : postProcessPasses) {
-        drawPostProcessPass(pass, postProcessFBOs[nextTarget], currentInputTexture);
+        const GLuint targetFramebuffer = postProcessFBOs[nextTarget];
+        runPass(pass, targetFramebuffer, currentInputTexture);
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
     }
 
-    if (runtime_settings.bloom && renderBloom(currentInputTexture, postProcessFBOs[nextTarget])) {
-        currentInputTexture = postProcessTextures[nextTarget];
-        nextTarget = 1 - nextTarget;
+    if (runtime_settings.bloom) {
+        prepareFullscreenPass(postProcessFBOs[nextTarget]);
+        if (renderBloom(currentInputTexture, postProcessFBOs[nextTarget])) {
+            currentInputTexture = postProcessTextures[nextTarget];
+            nextTarget = 1 - nextTarget;
+        }
     }
 
     const auto drawToneMap = [&](GLuint targetFramebuffer) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
-        glViewport(0, 0, framebufferWidth, framebufferHeight);
+        prepareFullscreenPass(targetFramebuffer);
         toneMapShader->use();
         toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
         toneMapShader->set("u_Exposure", sanitizeNonNegative(runtime_settings.exposure, 1.0f));
@@ -2424,6 +2565,7 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         glBindTexture(GL_TEXTURE_2D, currentInputTexture);
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
+        prepareFullscreenPass(targetFramebuffer);
     };
 
     if (postTonemapPasses.empty()) {
@@ -2436,7 +2578,7 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         for (std::size_t i = 0; i < postTonemapPasses.size(); ++i) {
             const bool isLastPass = i + 1 == postTonemapPasses.size();
             const GLuint targetFramebuffer = isLastPass ? outputFramebuffer : postProcessFBOs[nextTarget];
-            drawPostProcessPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture);
+            runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture);
             if (!isLastPass) {
                 currentInputTexture = postProcessTextures[nextTarget];
                 nextTarget = 1 - nextTarget;
@@ -2446,6 +2588,7 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
 
     // Restore the framebuffer, viewport, and GL state saved above.
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
     glViewport(0, 0, framebufferWidth, framebufferHeight);
 
     glDepthMask(depthMask);
