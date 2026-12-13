@@ -377,7 +377,7 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     float currentDepth = projCoords.z;
     float normalLightAlignment = clamp(dot(normal, lightDir), 0.0, 1.0);
 
-    float texelSize = csmEnabled ? 1.0 / vec2(textureSize(csmShadowMap, 0).xy) : 1.0 / vec2(textureSize(legacyShadowMap, 0));
+    vec2 texelSize = csmEnabled ? 1.0 / vec2(textureSize(csmShadowMap, 0).xy) : 1.0 / vec2(textureSize(legacyShadowMap, 0));
     float receiverTexelStep = dot(abs(dz_duv), texelSize) * 0.75;
     float bias = max(dirShadowSlopeBias * (1.0 - normalLightAlignment), dirShadowBias) + receiverTexelStep;
 
