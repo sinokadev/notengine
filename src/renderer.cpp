@@ -299,24 +299,23 @@ bool Renderer::init(GLADloadfunc loadProc) {
     auto ssrDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssr_debug.frag");
     ssrDebugShader = ShaderManager::get().createInternalShader(ssrDebugSource, "internal.ssrDebug");
 
-    auto heightFogSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/post/height_fog.frag");
+    auto heightFogSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/height_fog.frag");
     heightFogShader = ShaderManager::get().createInternalShader(heightFogSource, "internal.heightFog");
 
     auto bloomExtractSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/post/bloom_extract.frag");
+        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_extract.frag");
     bloomExtractShader = ShaderManager::get().createInternalShader(bloomExtractSource, "internal.bloomExtract");
 
     auto bloomDownsampleSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/post/bloom_downsample.frag");
+        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_downsample.frag");
     bloomDownsampleShader = ShaderManager::get().createInternalShader(bloomDownsampleSource, "internal.bloomDownsample");
 
     auto bloomUpsampleSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/post/bloom_upsample.frag");
+        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_upsample.frag");
     bloomUpsampleShader = ShaderManager::get().createInternalShader(bloomUpsampleSource, "internal.bloomUpsample");
 
     auto bloomCompositeSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/post/bloom_composite.frag");
+        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_composite.frag");
     bloomCompositeShader = ShaderManager::get().createInternalShader(bloomCompositeSource, "internal.bloomComposite");
 
     auto toneMapSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/tonemap.frag");

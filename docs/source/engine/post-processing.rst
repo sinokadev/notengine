@@ -48,22 +48,27 @@ The engine provides these ready-made effects:
   do not need to load or register it themselves.
   It uses the current pass input and ``u_TexelSize``.
 * **Bloom** is built into the renderer's linear-HDR post-processing stage using
-  a physically based mip-chain pipeline (``shaders/post/bloom_extract.frag``,
-  ``shaders/post/bloom_downsample.frag``, ``shaders/post/bloom_upsample.frag``,
-  and ``shaders/post/bloom_composite.frag``). Configure it at runtime through
+  a physically based mip-chain pipeline (``shaders/bloom_extract.frag``,
+  ``shaders/bloom_downsample.frag``, ``shaders/bloom_upsample.frag``,
+  and ``shaders/bloom_composite.frag``). Configure it at runtime through
   :cpp:var:`knot::runtime_settings` (``bloom``, ``bloom_threshold``,
   ``bloom_soft_knee``, ``bloom_intensity``, and ``bloom_filter_radius``).
   The ``bloom_demo`` target demonstrates the scene setup and runtime toggle.
+
+Bloom and height fog are implemented by the renderer itself rather than as
+standalone passes registered through :cpp:func:`knot::Renderer::addPostProcessShader`,
+so they do not live in ``shaders/post/``. That directory is reserved for effects
+that are currently implemented as a single post-processing pass through the public
+post-process API.
 
 The window and renderer disable multisampling; the FXAA pass is registered by
 ``Engine::init`` and runs in the same order as other registered passes.
 
 .. note::
 
-   This feature is still under development. The current effects work, but
-   configuring effects such as Bloom requires registering several passes
-   manually. The API will be improved in a future update to make ready-made
-   post-processing effects easier to use.
+   This feature is still under development. The built-in effects work, but the
+   public post-processing API is still being refined. The API will be improved
+   in a future update to make adding custom post-processing effects easier.
 
 .. dropdown:: View full code for bloom_demo.cpp
    :icon: code
