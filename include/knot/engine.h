@@ -8,41 +8,9 @@
 #include <knot/window.h>
 #include <knot/scene.h>
 #include <knot/event.h>
+#include <knot/detail/timer_queue.h>
 
 namespace knot {
-/**
- * @brief Represents a scheduled user event.
- *
- * Timer tasks are internally used by Engine::after() and Engine::repeat()
- * to schedule user events.
- */
-struct TimerTask {
-    /**
-     * @brief The application-defined event code.
-     */
-    uint32_t eventCode;
-
-    /**
-     * @brief Data passed to the event callback when the timer fires.
-     */
-    std::any eventData;
-
-    /**
-     * @brief Time remaining until the next event trigger, in milliseconds.
-     */
-    int time;
-
-    /**
-     * @brief The interval between repeated triggers, in milliseconds.
-     */
-    int interval;
-
-    /**
-     * @brief The unique identifier of the timer task.
-     */
-    int id;
-};
-
 /**
  * @brief This is the master class for the not engine.
  *
@@ -277,7 +245,8 @@ public:
      * @brief Schedules a one-time user event.
      *
      * The event is triggered once after the specified interval.
-     * The interval is measured in milliseconds.
+     * The interval is measured in milliseconds. Timers scheduled from a timer
+     * callback start counting down on the next frame.
      *
      * @param interval The delay before the event is triggered, in milliseconds.
      * @param eventCode The application-defined event code.
@@ -291,7 +260,8 @@ public:
      * @brief Schedules a repeating user event.
      *
      * The event is triggered repeatedly using the specified interval.
-     * The interval is measured in milliseconds.
+     * The interval is measured in milliseconds. Timers scheduled from a timer
+     * callback start counting down on the next frame.
      *
      * @param interval The time between event triggers, in milliseconds.
      * @param eventCode The application-defined event code.
@@ -303,6 +273,10 @@ public:
 
     /**
      * @brief Cancels a scheduled timer task by its ID.
+     *
+     * A callback can cancel a timer due later in the same frame. One-time
+     * timers have already been removed when their callbacks run. Repeating
+     * timers can cancel themselves.
      *
      * @param id The unique ID returned by after() or repeat().
      * @return true if the timer task was found and removed, false otherwise.
@@ -359,8 +333,6 @@ private:
 
     RenderLoopCallback renderLoopCallback;
 
-    std::vector<TimerTask> afterTimerTasks;
-    std::vector<TimerTask> repeatTimerTasks;
-    int nextTimerTaskId = 1;
+    detail::TimerQueue timers;
 };
 } // namespace knot
