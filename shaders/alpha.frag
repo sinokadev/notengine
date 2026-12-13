@@ -15,7 +15,8 @@ struct Material {
 uniform Material material;
 
 void main() {
-    FragColor = texture(material.diffuse, TexCoords);
+    vec4 diffuse = texture(material.diffuse, TexCoords);
+    FragColor = vec4(pow(max(diffuse.rgb, vec3(0.0)), vec3(2.2)), diffuse.a);
     if (FragColor.a <= 0.0 || (alphaPass == 1 && FragColor.a < 1.0) || (alphaPass == 2 && FragColor.a >= 1.0)) {
         discard;
     }

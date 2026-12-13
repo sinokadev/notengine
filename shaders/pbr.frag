@@ -47,8 +47,6 @@ uniform bool albedoMapIsLinear;
 uniform vec3 cameraPos;
 uniform float maxReflectionLOD;
 uniform float ambientIntensity;
-uniform float exposure;
-uniform bool linearOutput;
 uniform sampler2D brdfLUT;
 uniform sampler2D ssaoMap;
 uniform bool ssaoEnabled;
@@ -139,16 +137,6 @@ uniform vec3 reflectionProbeBoundsMax;
 uniform bool reflectionProbeCapture;
 
 #define PI 3.14159265359
-
-// ACES Tone Mapping
-vec3 ACESFilm(vec3 x) {
-    float a = 2.51;
-    float b = 0.03;
-    float c = 2.43;
-    float d = 0.59;
-    float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
 
 float computeMicrofacetDistribution(vec3 surfaceNormal, vec3 halfVector, float roughness) {
     float a = roughness * roughness;
@@ -594,15 +582,6 @@ void main() {
         FragColor = vec4(finalColor, surfaceAlpha);
         return;
     }
-
-    float activeExposure = exposure > 0.0 ? exposure : 1.0;
-    if (linearOutput) {
-        FragColor = vec4(finalColor * activeExposure, surfaceAlpha);
-        return;
-    }
-
-    finalColor = ACESFilm(finalColor * activeExposure);
-    finalColor = pow(finalColor, vec3(1.0 / 2.2));
 
     FragColor = vec4(finalColor, surfaceAlpha);
 }

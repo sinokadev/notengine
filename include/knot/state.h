@@ -183,9 +183,12 @@ struct RuntimeSettings {
     /** @brief Scales local reflection-probe IBL contribution independently of global ambient lighting. */
     float reflection_probe_intensity = 1.0f;
 
-    /** @brief Ambient IBL intensity and skybox exposure scale.
+    /** @brief Ambient IBL intensity and skybox radiance scale.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float ambient = 1.0f;
+
+    /** @brief Exposure multiplier applied once during final tone mapping. */
+    float exposure = 1.0f;
 
     /** @brief Minimum directional-shadow depth bias in normalized depth units.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f.

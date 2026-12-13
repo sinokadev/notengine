@@ -64,7 +64,7 @@
 - [ ] Light Probe Blending
 - [ ] Local Volumetric Lighting
 - [ ] HDR Rendering Pipeline 개선
-- [ ] Linear HDR를 투명도 합성과 후처리까지 유지한 뒤 최종 출력에서 톤매핑·감마 인코딩 (Bloom 포함)
+- [x] Linear HDR를 투명도 합성과 후처리까지 유지한 뒤 최종 출력에서 톤매핑·감마 인코딩 (Bloom 포함)
 
 ### Shadow 기술
 - [ ] Variance Shadow Mapping (VSM)

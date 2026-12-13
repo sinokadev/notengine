@@ -95,16 +95,15 @@ public:
     bool saveScreenshot(const std::string& path, int width, int height);
     /** @brief Renders one model using an explicit world transform. */
     void renderSingle(const std::shared_ptr<Model>& model, const glm::mat4& worldMatrix, const Camera& camera, float aspectRatio,
-                      bool captureRadiance = false, bool linearOutput = false);
+                      bool captureRadiance = false);
     /** @brief Renders an object using its current transform.
      *  @return false if the renderer or object model is invalid. */
-    bool renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance = false, bool linearOutput = false);
+    bool renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance = false);
     /** @brief Renders an object using a precomputed world transform.
      *  @return false if the renderer or object model is invalid. */
-    bool renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance = false,
-                      bool linearOutput = false);
+    bool renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance = false);
     /** @brief Draws a cubemap skybox centered on the camera. */
-    void renderSkybox(unsigned int cubemapID, const Camera& camera, float aspectRatio, bool captureRadiance = false, bool linearOutput = false);
+    void renderSkybox(unsigned int cubemapID, const Camera& camera, float aspectRatio, bool captureRadiance = false);
     /** @brief Performs frustum culling, batching, and rendering for a scene.
      *  Built-in shaders draw opaque fragments first, then translucent fragments
      *  sorted by sub-mesh center with depth writes disabled. Intersecting surfaces
@@ -114,17 +113,22 @@ public:
      *  implementing alphaPass (0 = all, 1 = opaque, 2 = translucent).
      *  @return false when the renderer has not been initialized. */
     bool renderScene(Scene& scene, float aspectRatio);
-    /** @brief Adds a full-screen post-processing shader to the ordered render chain.
+    /** @brief Adds a full-screen linear-HDR shader before tone mapping.
      *
      * Every shader receives linear-HDR u_InputTex, original linear-HDR u_SceneColorTex,
      * u_SceneDepthTex, u_Resolution, and u_TexelSize uniforms. The input textures are
-     * bound to texture units 0, 1, and 2. ACES tone mapping and display encoding are
-     * applied after the registered passes.
+     * bound to texture units 0, 1, and 2. ACES tone mapping and display encoding follow
+     * these passes.
      * The optional setup callback can set custom uniforms and bind extra textures on units 3+.
      * @see removePostProcessShader()
      * @see clearPostProcessShaders()
      * @return false when the shader is null or invalid. */
     bool addPostProcessShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
+    /** @brief Adds a full-screen pass after tone mapping, operating on gamma-encoded LDR color.
+     *  @see removePostProcessShader()
+     *  @see clearPostProcessShaders()
+     *  @return false when the shader is null or invalid. */
+    bool addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
     /** @brief Removes the first matching registered post-processing shader.
      *  @see addPostProcessShader()
      *  @see clearPostProcessShaders() */
@@ -151,7 +155,7 @@ public:
     unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size);
     /** @brief Renders several instances of one model in a single draw call. */
     void renderInstanced(const std::shared_ptr<Model>& model, const std::vector<VisibleInstance>& instances, const Camera& camera, float aspectRatio,
-                         bool captureRadiance = false, bool linearOutput = false);
+                         bool captureRadiance = false);
 
     /**
      * @brief Draws every live particle of the given systems as instanced billboards.
@@ -198,8 +202,7 @@ private:
     };
 
     void renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
-                       float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false,
-                       bool linearOutput = false);
+                       float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false);
     void renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
                              const std::shared_ptr<Shader>& shader);
     void renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
@@ -275,6 +278,7 @@ private:
     std::shared_ptr<Shader> heightFogShader;
     std::shared_ptr<Shader> toneMapShader;
     std::vector<PostProcessPass> postProcessPasses;
+    std::vector<PostProcessPass> postTonemapPasses;
     bool ssgiTargetsReady = false;
     bool ssrTargetsReady = false;
     bool ssrFullResolutionTargets = false;

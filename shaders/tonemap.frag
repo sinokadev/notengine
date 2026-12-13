@@ -4,6 +4,7 @@ in vec2 v_TexCoord;
 out vec4 FragColor;
 
 uniform sampler2D u_InputTex;
+uniform float u_Exposure;
 
 vec3 ACESFilm(vec3 color) {
     const float a = 2.51;
@@ -16,6 +17,6 @@ vec3 ACESFilm(vec3 color) {
 
 void main() {
     vec4 hdr = texture(u_InputTex, v_TexCoord);
-    vec3 mapped = ACESFilm(max(hdr.rgb, vec3(0.0)));
+    vec3 mapped = ACESFilm(max(hdr.rgb * u_Exposure, vec3(0.0)));
     FragColor = vec4(pow(mapped, vec3(1.0 / 2.2)), hdr.a);
 }

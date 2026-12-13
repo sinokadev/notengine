@@ -60,7 +60,7 @@ bool Engine::init(int width, int height, const std::string& title, const EngineC
 
     auto fxaaSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/fxaa.frag");
     auto fxaaShader = ShaderManager::get().createShader(fxaaSource, "engine.postprocess.fxaa");
-    if (!fxaaShader || !Renderer::get().addPostProcessShader(fxaaShader)) {
+    if (!fxaaShader || !Renderer::get().addPostTonemapShader(fxaaShader)) {
         std::cerr << "[Error] Failed to initialize the FXAA post-processing pass." << std::endl;
         shutdown();
         return false;

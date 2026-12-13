@@ -11,7 +11,6 @@ uniform float maxDistance;
 uniform float nearPlane;
 uniform bool orthographicProjection;
 uniform bool radianceAvailable;
-uniform bool radianceDisplayEncoded;
 
 const int BINARY_SEARCH_STEPS = 8;
 
@@ -147,8 +146,5 @@ void main() {
     float distanceFade = 1.0 - smoothstep(maxRayDistance * 0.65, maxRayDistance, hitDistance);
     float hitMask = clamp(edgeFade * directionFade * distanceFade * grazingFade, 0.0, 1.0);
     vec3 reflectedRadiance = texture(radianceMap, hitUV).rgb;
-    if (radianceDisplayEncoded) {
-        reflectedRadiance = pow(max(reflectedRadiance, vec3(0.0)), vec3(2.2));
-    }
     Reflection = vec4(reflectedRadiance, hitMask);
 }
