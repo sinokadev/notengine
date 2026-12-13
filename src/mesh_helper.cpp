@@ -8,7 +8,9 @@
 
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <map>
+#include <memory>
 #include <unordered_map>
 
 namespace knot {
@@ -518,37 +520,66 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
 
 namespace {
 
-/** @brief Reads a typed accessor into a flat float vector. */
-std::vector<float> cgltfReadFloats(const cgltf_accessor* accessor) {
-    if (!accessor)
-        return {};
-
-    const size_t count = accessor->count;
-    const size_t components = cgltf_num_components(accessor->type);
-    std::vector<float> out(count * components);
-
-    for (size_t i = 0; i < count; ++i) {
-        cgltf_accessor_read_float(accessor, i, out.data() + i * components, components);
-    }
-
-    return out;
+// cgltf_validate also reads index data. Check the backing storage first, using
+// subtraction and division so even large counts cannot wrap an end offset.
+bool fitsView(const cgltf_buffer_view& view, size_t offset, size_t count, size_t stride, size_t width, size_t alignment) {
+    if (!count || !alignment || stride < width || !width || offset > view.size || width > view.size - offset)
+        return false;
+    return offset % alignment == 0 && view.offset % alignment == 0 && stride % alignment == 0 && count - 1 <= (view.size - offset - width) / stride;
 }
 
-/** @brief Reads an index accessor into a flat uint32 vector. */
-std::vector<unsigned int> cgltfReadIndices(const cgltf_accessor* accessor) {
-    if (!accessor)
-        return {};
-
-    const size_t count = accessor->count;
-    std::vector<unsigned int> out(count);
-
-    for (size_t i = 0; i < count; ++i) {
-        cgltf_uint value = 0;
-        cgltf_accessor_read_uint(accessor, i, &value, 1);
-        out[i] = static_cast<unsigned int>(value);
+bool validGLTFStorage(const cgltf_data& data) {
+    for (size_t i = 0; i < data.buffer_views_count; ++i) {
+        const auto& view = data.buffer_views[i];
+        if (!view.buffer || !view.buffer->data || !view.size || view.offset > view.buffer->size || view.size > view.buffer->size - view.offset)
+            return false;
     }
 
-    return out;
+    for (size_t i = 0; i < data.accessors_count; ++i) {
+        const auto& a = data.accessors[i];
+        const size_t component = cgltf_component_size(a.component_type);
+        const size_t width = cgltf_calc_size(a.type, a.component_type);
+        if (!a.count || !component || a.type == cgltf_type_invalid)
+            return false;
+        if (a.buffer_view && !fitsView(*a.buffer_view, a.offset, a.count, a.stride, width, component))
+            return false;
+
+        if (a.is_sparse) {
+            const auto& s = a.sparse;
+            const size_t indexSize = cgltf_component_size(s.indices_component_type);
+            // The bundled reader steps through sparse values using the base accessor's stride.
+            if (s.count > a.count || (s.count > 1 && a.stride != width) ||
+                !fitsView(*s.indices_buffer_view, s.indices_byte_offset, s.count, indexSize, indexSize, indexSize) ||
+                !fitsView(*s.values_buffer_view, s.values_byte_offset, s.count, width, width, component))
+                return false;
+        }
+    }
+
+    for (size_t i = 0; i < data.images_count; ++i) {
+        const auto* view = data.images[i].buffer_view;
+        if (view && view->size > static_cast<size_t>(std::numeric_limits<int>::max()))
+            return false; // stbi_load_from_memory takes a signed int length.
+    }
+    return true;
+}
+
+using GLTFData = std::unique_ptr<cgltf_data, decltype(&cgltf_free)>;
+
+GLTFData readGLTF(const std::string& filePath) {
+    cgltf_options options{};
+    cgltf_data* raw = nullptr;
+    if (cgltf_parse_file(&options, filePath.c_str(), &raw) != cgltf_result_success) {
+        std::cerr << "[Error] GLTF: Failed to parse file: " << filePath << '\n';
+        return {nullptr, cgltf_free};
+    }
+
+    GLTFData data(raw, cgltf_free);
+    if (cgltf_load_buffers(&options, data.get(), filePath.c_str()) != cgltf_result_success || !validGLTFStorage(*data) ||
+        cgltf_validate(data.get()) != cgltf_result_success) {
+        std::cerr << "[Error] GLTF: Invalid document or buffer data: " << filePath << '\n';
+        return {nullptr, cgltf_free};
+    }
+    return data;
 }
 
 /** @brief Loads a glTF texture, optionally extracting a packed channel and applying its factor. */
@@ -570,7 +601,7 @@ unsigned int cgltfLoadTexture(const cgltf_texture_view& view, const std::string&
     unsigned char* pixels = nullptr;
     if (image->buffer_view) {
         const cgltf_buffer_view* bv = image->buffer_view;
-        const unsigned char* data = static_cast<const unsigned char*>(bv->buffer->data) + bv->offset;
+        const unsigned char* data = cgltf_buffer_view_data(bv);
         pixels = stbi_load_from_memory(data, static_cast<int>(bv->size), &w, &h, &channels, 4);
     } else if (image->uri) {
         std::filesystem::path texPath(image->uri);
@@ -610,9 +641,6 @@ unsigned int cgltfLoadTexture(const cgltf_texture_view& view, const std::string&
 
 /** @brief Converts a single cgltf_primitive into a knot::Mesh. */
 std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim) {
-    if (prim.type != cgltf_primitive_type_triangles)
-        return nullptr;
-
     const cgltf_accessor* posAcc = nullptr;
     const cgltf_accessor* normAcc = nullptr;
     const cgltf_accessor* uvAcc = nullptr;
@@ -639,54 +667,54 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim) {
         }
     }
 
-    if (!posAcc)
+    // Check the shape before asking cgltf to write into fixed-size component arrays.
+    // cgltf_validate already checked that all attributes have the same count.
+    if (!posAcc || posAcc->type != cgltf_type_vec3 || (normAcc && normAcc->type != cgltf_type_vec3) || (uvAcc && uvAcc->type != cgltf_type_vec2) ||
+        (tanAcc && tanAcc->type != cgltf_type_vec4)) {
+        std::cerr << "[Error] GLTF: Unexpected vertex attribute layout\n";
         return nullptr;
+    }
 
     const size_t vertexCount = posAcc->count;
-
-    std::vector<float> positions = cgltfReadFloats(posAcc);
-    std::vector<float> normals = cgltfReadFloats(normAcc);
-    std::vector<float> uvs = cgltfReadFloats(uvAcc);
-    std::vector<float> tangents = cgltfReadFloats(tanAcc);
-
+    const size_t indexCount = prim.indices ? prim.indices->count : vertexCount;
     auto mesh = std::make_shared<knot::Mesh>();
-    mesh->vertices.resize(vertexCount);
-
-    for (size_t i = 0; i < vertexCount; ++i) {
-        knot::Vertex& v = mesh->vertices[i];
-
-        v.Position = glm::vec3(positions[i * 3 + 0], positions[i * 3 + 1], positions[i * 3 + 2]);
-
-        if (normals.size() >= (i + 1) * 3) {
-            v.Normal = glm::vec3(normals[i * 3 + 0], normals[i * 3 + 1], normals[i * 3 + 2]);
-        } else {
-            v.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
-        }
-
-        if (uvs.size() >= (i + 1) * 2) {
-            v.TexCoords = glm::vec2(uvs[i * 2 + 0], uvs[i * 2 + 1]);
-        } else {
-            v.TexCoords = glm::vec2(0.0f);
-        }
-
-        // glTF tangents are vec4 (xyz = tangent, w = handedness)
-        if (tangents.size() >= (i + 1) * 4) {
-            v.Tangent = glm::vec3(tangents[i * 4 + 0], tangents[i * 4 + 1], tangents[i * 4 + 2]);
-        } else {
-            v.Tangent = glm::vec3(0.0f);
-        }
-    }
-
-    mesh->indices = cgltfReadIndices(prim.indices);
-
-    if (!knot::isValidTriangleList(mesh->indices, vertexCount)) {
-        std::cerr << "[Error] GLTF: Skipping primitive with out-of-range or incomplete triangle indices\n";
+    if (vertexCount > mesh->vertices.max_size() || vertexCount > std::numeric_limits<unsigned int>::max() || indexCount > mesh->indices.max_size() ||
+        indexCount > static_cast<size_t>(std::numeric_limits<GLsizei>::max()) || indexCount % 3 != 0) {
+        std::cerr << "[Error] GLTF: Invalid vertex or triangle count\n";
         return nullptr;
     }
 
-    if (tangents.empty() && !mesh->indices.empty()) {
-        knot::calculateMeshTangents(mesh->vertices, mesh->indices);
+    mesh->vertices.resize(vertexCount);
+    for (size_t i = 0; i < vertexCount; ++i) {
+        float position[3] = {};
+        float normal[3] = {0, 1, 0};
+        float uv[2] = {};
+        float tangent[4] = {};
+        if (!cgltf_accessor_read_float(posAcc, i, position, 3) || (normAcc && !cgltf_accessor_read_float(normAcc, i, normal, 3)) ||
+            (uvAcc && !cgltf_accessor_read_float(uvAcc, i, uv, 2)) || (tanAcc && !cgltf_accessor_read_float(tanAcc, i, tangent, 4))) {
+            std::cerr << "[Error] GLTF: Failed to read vertex attributes\n";
+            return nullptr;
+        }
+        mesh->vertices[i] = {
+            {position[0], position[1], position[2]}, {uv[0], uv[1]}, {normal[0], normal[1], normal[2]}, {tangent[0], tangent[1], tangent[2]}};
     }
+
+    // Non-indexed primitives use the vertex order as their implicit index stream.
+    mesh->indices.resize(indexCount);
+    for (size_t i = 0; i < indexCount; ++i) {
+        cgltf_uint index = static_cast<cgltf_uint>(i);
+        if (prim.indices && !cgltf_accessor_read_uint(prim.indices, i, &index, 1))
+            return nullptr;
+        mesh->indices[i] = index;
+    }
+
+    if (!knot::isValidTriangleList(mesh->indices, vertexCount)) {
+        std::cerr << "[Error] GLTF: Out-of-range or incomplete triangle indices\n";
+        return nullptr;
+    }
+
+    if (!tanAcc)
+        knot::calculateMeshTangents(mesh->vertices, mesh->indices);
 
     mesh->indexCount = static_cast<unsigned int>(mesh->indices.size());
     mesh->setup();
@@ -743,19 +771,9 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
         return nullptr;
     }
 
-    cgltf_options options{};
-    cgltf_data* data = nullptr;
-
-    if (cgltf_parse_file(&options, filePath.c_str(), &data) != cgltf_result_success) {
-        std::cerr << "[Error] GLTF: Failed to parse file: " << filePath << "\n";
+    const auto data = readGLTF(filePath);
+    if (!data)
         return nullptr;
-    }
-
-    if (cgltf_load_buffers(&options, data, filePath.c_str()) != cgltf_result_success) {
-        std::cerr << "[Error] GLTF: Failed to load buffers: " << filePath << "\n";
-        cgltf_free(data);
-        return nullptr;
-    }
 
     const std::string gltfDir = std::filesystem::path(filePath).parent_path().string();
     std::unordered_map<std::string, unsigned int> texCache;
@@ -766,16 +784,16 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
         const cgltf_mesh& gltfMesh = data->meshes[mi];
 
         for (cgltf_size pi = 0; pi < gltfMesh.primitives_count; ++pi) {
+            if (gltfMesh.primitives[pi].type != cgltf_primitive_type_triangles)
+                continue;
             auto mesh = cgltfPrimitiveToMesh(gltfMesh.primitives[pi]);
             if (!mesh)
-                continue;
+                return nullptr;
 
             auto material = cgltfMakeMaterial(gltfMesh.primitives[pi].material, gltfDir, texCache, pbrShader);
             model->subMeshes.emplace_back(std::move(mesh), std::move(material));
         }
     }
-
-    cgltf_free(data);
 
     if (model->subMeshes.empty()) {
         std::cerr << "[Error] GLTF: No triangle primitives found in: " << filePath << "\n";
@@ -794,19 +812,9 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
         return {};
     }
 
-    cgltf_options options{};
-    cgltf_data* data = nullptr;
-
-    if (cgltf_parse_file(&options, filePath.c_str(), &data) != cgltf_result_success) {
-        std::cerr << "[Error] GLTF: Failed to parse file: " << filePath << "\n";
+    const auto data = readGLTF(filePath);
+    if (!data)
         return {};
-    }
-
-    if (cgltf_load_buffers(&options, data, filePath.c_str()) != cgltf_result_success) {
-        std::cerr << "[Error] GLTF: Failed to load buffers: " << filePath << "\n";
-        cgltf_free(data);
-        return {};
-    }
 
     const std::string gltfDir = std::filesystem::path(filePath).parent_path().string();
     std::unordered_map<std::string, unsigned int> texCache;
@@ -817,7 +825,6 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
 
     if (!scene) {
         std::cerr << "[Warning] GLTF: No scenes found in: " << filePath << "\n";
-        cgltf_free(data);
         return {};
     }
 
@@ -913,9 +920,11 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
             auto model = std::make_shared<Model>();
 
             for (cgltf_size pi = 0; pi < gltfMesh.primitives_count; ++pi) {
+                if (gltfMesh.primitives[pi].type != cgltf_primitive_type_triangles)
+                    continue;
                 auto mesh = cgltfPrimitiveToMesh(gltfMesh.primitives[pi]);
                 if (!mesh)
-                    continue;
+                    return {};
 
                 auto material = cgltfMakeMaterial(gltfMesh.primitives[pi].material, gltfDir, texCache, pbrShader);
                 model->subMeshes.emplace_back(std::move(mesh), std::move(material));
@@ -936,8 +945,6 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
             }
         }
     }
-
-    cgltf_free(data);
 
     if (result.objects.empty() && result.lights.empty())
         std::cerr << "[Warning] GLTF: No mesh nodes or lights found in scene: " << filePath << "\n";

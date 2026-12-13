@@ -1,7 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
+#include <knot/utility/mesh_helper.h>
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include <filesystem>
@@ -55,8 +58,9 @@ void runTests() {
     // Build a binary glTF fixture with the same geometry and materials.
     std::ifstream input(cubeDir / bufferName, std::ios::binary);
     std::string binary((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    cube["buffers"][0].erase("uri");
-    std::string json = cube.dump();
+    auto glbDocument = cube;
+    glbDocument["buffers"][0].erase("uri");
+    std::string json = glbDocument.dump();
     while (json.size() % 4)
         json.push_back(' ');
     while (binary.size() % 4)
@@ -74,6 +78,58 @@ void runTests() {
         glb.write(binary.data(), binary.size());
     }
 
+    const auto shader = knot::ShaderManager::get().getShader("pbrShader");
+    const auto loadedScene = knot::loadSceneGLTF((fixtures.directory / "cube.GLTF").string(), shader);
+    require(loadedScene.objects.size() == 1 && loadedScene.objects.front()->getName() == "Cube", "glTF node name was not imported");
+
+    // Both import paths must reject bad storage before returning any model or scene content.
+    const auto reject = [&](const Json& asset, const char* message) {
+        const auto path = fixtures.write("invalid.gltf", asset).string();
+        require(!knot::loadModelGLTF(path, shader), message);
+        const auto result = knot::loadSceneGLTF(path, shader);
+        require(result.objects.empty() && result.lights.empty(), message);
+    };
+    auto invalid = cube;
+    invalid["bufferViews"][1]["byteLength"] = 4;
+    reject(invalid, "short position view accepted");
+    invalid = cube;
+    invalid["accessors"][1]["type"] = "VEC2";
+    reject(invalid, "wrong position layout accepted");
+    invalid = cube;
+    invalid["accessors"][2]["count"] = 35;
+    reject(invalid, "mismatched attribute counts accepted");
+    invalid = cube;
+    invalid["accessors"][0]["byteOffset"] = 1;
+    invalid["bufferViews"][0]["byteLength"] = 73;
+    reject(invalid, "misaligned index data accepted");
+    invalid = cube;
+    invalid["buffers"][0].erase("uri");
+    reject(invalid, "missing buffer data accepted");
+    invalid = cube;
+    invalid["images"][0] = {{"bufferView", 5}, {"mimeType", "image/png"}};
+    invalid["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", binary.size()}, {"byteLength", 1}});
+    reject(invalid, "image outside the buffer accepted");
+
+    // Exercise the packed sparse position override and both of its storage ranges.
+    auto sparse = cube;
+    sparse["buffers"].push_back({{"uri", "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAA=="}, {"byteLength", 16}});
+    sparse["bufferViews"].push_back({{"buffer", 1}, {"byteLength", 1}});
+    sparse["bufferViews"].push_back({{"buffer", 1}, {"byteOffset", 4}, {"byteLength", 12}});
+    sparse["accessors"][1]["sparse"] = {{"count", 1}, {"indices", {{"bufferView", 5}, {"componentType", 5121}}}, {"values", {{"bufferView", 6}}}};
+    const auto sparseModel = knot::loadModelGLTF(fixtures.write("sparse.gltf", sparse).string(), shader);
+    require(sparseModel && sparseModel->subMeshes.front().mesh->vertices.front().Position == glm::vec3(0), "sparse position was not applied");
+    invalid = sparse;
+    invalid["accessors"][1]["sparse"]["indices"]["byteOffset"] = 1;
+    reject(invalid, "short sparse index view accepted");
+    invalid = sparse;
+    invalid["bufferViews"][6]["byteLength"] = 8;
+    reject(invalid, "short sparse value view accepted");
+
+    auto nonIndexed = cube;
+    nonIndexed["meshes"][0]["primitives"][0].erase("indices");
+    const auto model = knot::loadModelGLTF(fixtures.write("non-indexed.gltf", nonIndexed).string(), shader);
+    require(model && !model->subMeshes.empty() && model->subMeshes.front().mesh->isReady(), "non-indexed triangles were not uploaded");
+
     knot::Scene scene;
     auto document = [](const std::string& path) {
         return Json{{"version", 10},
@@ -86,13 +142,17 @@ void runTests() {
         require(objects.size() == 2, "object instances missing");
         require(objects.front()->model == objects.back()->model, "model sharing lost");
         require(objects.back()->position.x == 3, "Seno transform lost");
-        require(objects.front()->getName() == "Cube", "glTF node name was not loaded as the object name");
         const auto& model = objects.front()->model;
         require(!model->subMeshes.empty() && model->boundsRadius > 0, "geometry missing");
         auto material = std::dynamic_pointer_cast<knot::PbrMaterial>(model->subMeshes.front().material);
         require(material && glIsTexture(material->albedoMap) && glIsTexture(material->metallicMap) && glIsTexture(material->roughnessMap),
                 "glTF materials missing");
     }
+
+    const auto previous = scene.getObjectManager().getObjects().front();
+    require(!scene.loadSeno(fixtures.write("invalid.seno", document("invalid.gltf")).string()), "invalid glTF accepted by Seno");
+    const auto& preserved = scene.getObjectManager().getObjects();
+    require(preserved.size() == 2 && preserved.front() == previous, "failed glTF import replaced the active scene");
 
     for (const auto* field : {"mesh", "material", "submeshes"}) {
         auto invalid = document("cube.GLTF");
@@ -134,12 +194,14 @@ int main() {
     int result = 0;
     try {
         require(gladLoadGL(glfwGetProcAddress), "GLAD initialization failed");
+        require(knot::ShaderManager::get().init(), "Default shader initialization failed");
         runTests();
         std::cout << "[PASS] Seno glTF/GLB paths, materials, validation and legacy formats\n";
     } catch (const std::exception& error) {
         std::cerr << "[FAIL] " << error.what() << '\n';
         result = 1;
     }
+    knot::ShaderManager::get().shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
     return result;
