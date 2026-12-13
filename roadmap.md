@@ -28,13 +28,13 @@
 - [x] Point Shadow Map
 - [x] Cascaded Shadow Maps - 12월
 - [x] PCSS
-- [ ] Cascaded PCSS
+- [x] Cascaded PCSS
 - [x] SSAO
 - [ ] 다이나믹 큐브맵
 - [x] SSGI
 - [x] Reflection Probe
 - [ ] Ray Tracing
-- [ ] Fog - 12월
+- [x] Fog - 12월
 - [ ] 대기 산란
 - [ ] Subsurface Scattering
 - [ ] Volumetric 렌더링/레이마칭
@@ -44,7 +44,7 @@
 
 ### Anti-Aliasing 및 Temporal Rendering
 - [ ] MSAA
-- [ ] FXAA
+- [x] FXAA
 - [ ] TAA (Temporal Anti-Aliasing)
 - [ ] SMAA
 - [ ] Motion Vector Buffer
@@ -53,7 +53,7 @@
 - [ ] FSR Upscaling
 
 ### Reflection 및 Lighting
-- [ ] Screen Space Reflections (SSR)
+- [x] Screen Space Reflections (SSR)
 - [ ] Planar Reflections
 - [ ] Area Lights
 - [ ] Spot Lights
