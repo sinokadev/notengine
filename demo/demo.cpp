@@ -6,6 +6,7 @@
 #include <iostream>
 #include <knot/audio.h>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/scene.h>
 #include <knot/resources.h>
 #include <knot/utility.h>
@@ -20,6 +21,7 @@ int main() {
     if (!engine.init(1280, 720, "Knot Demo")) {
         return 1;
     }
+    knot::post::enableFxaa();
 
     knot::Audio& audio = knot::Audio::get();
     bool testWavLoaded = false;

@@ -302,28 +302,11 @@ bool Renderer::init(GLADloadfunc loadProc) {
     auto heightFogSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/height_fog.frag");
     heightFogShader = ShaderManager::get().createInternalShader(heightFogSource, "internal.heightFog");
 
-    auto bloomExtractSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_extract.frag");
-    bloomExtractShader = ShaderManager::get().createInternalShader(bloomExtractSource, "internal.bloomExtract");
-
-    auto bloomDownsampleSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_downsample.frag");
-    bloomDownsampleShader = ShaderManager::get().createInternalShader(bloomDownsampleSource, "internal.bloomDownsample");
-
-    auto bloomUpsampleSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_upsample.frag");
-    bloomUpsampleShader = ShaderManager::get().createInternalShader(bloomUpsampleSource, "internal.bloomUpsample");
-
-    auto bloomCompositeSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/bloom_composite.frag");
-    bloomCompositeShader = ShaderManager::get().createInternalShader(bloomCompositeSource, "internal.bloomComposite");
-
     auto toneMapSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/tonemap.frag");
     toneMapShader = ShaderManager::get().createInternalShader(toneMapSource, "internal.toneMap");
 
     if (!dirShadowShader || !pointShadowShader || !prePassShader || !ssaoShader || !ssaoBlurShader || !ssgiShader || !ssgiBlurShader ||
-        !heightFogShader || !bloomExtractShader || !bloomDownsampleShader || !bloomUpsampleShader || !bloomCompositeShader || !toneMapShader ||
-        !ssgiDebugShader || !ssrShader || !ssrBlurShader || !ssrDebugShader) {
+        !heightFogShader || !toneMapShader || !ssgiDebugShader || !ssrShader || !ssrBlurShader || !ssrDebugShader) {
         shutdown();
         return false;
     }
@@ -541,20 +524,6 @@ bool Renderer::init(GLADloadfunc loadProc) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, postProcessTextures[i], 0);
     }
 
-    // Create the HDR mip-chain render targets for physically based bloom.
-    for (BloomMip& mip : bloomMips) {
-        glGenFramebuffers(1, &mip.fbo);
-        glGenTextures(1, &mip.texture);
-        glBindFramebuffer(GL_FRAMEBUFFER, mip.fbo);
-        glBindTexture(GL_TEXTURE_2D, mip.texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R11F_G11F_B10F, 1, 1, 0, GL_RGB, GL_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mip.texture, 0);
-    }
-
     // Build a deterministic hemisphere kernel and 4x4 rotation-noise tile.
     std::mt19937 randomGenerator(0x5A17u);
     std::uniform_real_distribution<float> randomUnit(0.0f, 1.0f);
@@ -660,14 +629,6 @@ void Renderer::shutdown() {
         glDeleteFramebuffers(1, &sceneColorFBO);
         glDeleteFramebuffers(1, &heightFogFBO);
         glDeleteFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
-        for (const BloomMip& mip : bloomMips) {
-            if (mip.fbo != 0) {
-                glDeleteFramebuffers(1, &mip.fbo);
-            }
-            if (mip.texture != 0) {
-                glDeleteTextures(1, &mip.texture);
-            }
-        }
 
         glDeleteTextures(1, &prePassTexture);
         glDeleteTextures(1, &prePassRoughnessTexture);
@@ -696,8 +657,6 @@ void Renderer::shutdown() {
 
     postProcessFBOs.fill(0);
     postProcessTextures.fill(0);
-    bloomMips.fill(BloomMip{});
-    bloomMipCount = 0;
 
     ssaoWidth = ssaoHeight = 0;
     ssgiWidth = ssgiHeight = 0;
@@ -705,7 +664,6 @@ void Renderer::shutdown() {
     ssrFullResolutionTargets = false;
     postProcessWidth = postProcessHeight = 0;
     postProcessTargetsReady = false;
-    bloomTargetsReady = false;
     heightFogTargetsReady = false;
     ssgiTargetsReady = false;
     ssrTargetsReady = false;
@@ -750,10 +708,6 @@ void Renderer::shutdown() {
     ssrBlurShader.reset();
     ssrDebugShader.reset();
     heightFogShader.reset();
-    bloomExtractShader.reset();
-    bloomDownsampleShader.reset();
-    bloomUpsampleShader.reset();
-    bloomCompositeShader.reset();
     toneMapShader.reset();
     // Custom passes were already shut down at the start of shutdown().
 
@@ -1193,20 +1147,6 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
     }
 
-    // Rebuild the bloom mip chain from 1/2 resolution down to >= 8x8 pixels.
-    bloomMipCount = 0;
-    int mipWidth = width / 2;
-    int mipHeight = height / 2;
-    while (bloomMipCount < bloomMips.size() && mipWidth >= 8 && mipHeight >= 8) {
-        BloomMip& mip = bloomMips[bloomMipCount];
-        mip.size = glm::ivec2(mipWidth, mipHeight);
-        glBindTexture(GL_TEXTURE_2D, mip.texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R11F_G11F_B10F, mipWidth, mipHeight, 0, GL_RGB, GL_FLOAT, nullptr);
-        ++bloomMipCount;
-        mipWidth /= 2;
-        mipHeight /= 2;
-    }
-
     // Validate all framebuffers before restoring the caller's bindings.
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sceneColorFBO);
     bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
@@ -1217,18 +1157,6 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
         complete = (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) && complete;
     }
-    bool bloomComplete = true;
-    for (std::size_t i = 0; i < bloomMipCount; ++i) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, bloomMips[i].fbo);
-        if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            bloomComplete = false;
-        }
-    }
-    bloomTargetsReady = (bloomMipCount > 0) && bloomComplete;
-    if (bloomMipCount > 0 && !bloomComplete) {
-        std::cerr << "[Error] Bloom mip-chain framebuffer targets are incomplete at " << width << "x" << height << ".\n";
-    }
-
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
@@ -2141,7 +2069,7 @@ bool Renderer::addPostProcessShader(std::shared_ptr<Shader> shader, PostProcessS
     if (!shader || !shader->isValid()) {
         return false;
     }
-    postProcessPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr});
+    postProcessPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr, {}});
     return true;
 }
 
@@ -2149,11 +2077,11 @@ bool Renderer::addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessS
     if (!shader || !shader->isValid()) {
         return false;
     }
-    postTonemapPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr});
+    postTonemapPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr, {}});
     return true;
 }
 
-bool Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage) {
+bool Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage, const std::string& key) {
     if (!pass) {
         return false;
     }
@@ -2168,6 +2096,7 @@ bool Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostPr
 
     PostProcessPass entry;
     entry.customPass = std::move(pass);
+    entry.key = key;
 
     if (stage == PostProcessStage::PostTonemap) {
         postTonemapPasses.push_back(std::move(entry));
@@ -2175,6 +2104,26 @@ bool Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostPr
         postProcessPasses.push_back(std::move(entry));
     }
     return true;
+}
+
+IPostProcessPass* Renderer::findPostProcessPass(const std::string& key) {
+    if (key.empty()) {
+        return nullptr;
+    }
+
+    const auto findKeyedPass = [&key](std::vector<PostProcessPass>& passes) -> IPostProcessPass* {
+        for (PostProcessPass& pass : passes) {
+            if (pass.customPass && pass.key == key) {
+                return pass.customPass.get();
+            }
+        }
+        return nullptr;
+    };
+
+    if (IPostProcessPass* pass = findKeyedPass(postProcessPasses)) {
+        return pass;
+    }
+    return findKeyedPass(postTonemapPasses);
 }
 
 bool Renderer::removePostProcessPass(const IPostProcessPass* pass) {
@@ -2315,126 +2264,6 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 }
 
-bool Renderer::renderBloom(GLuint sourceTexture, GLuint targetFramebuffer) {
-    if (!bloomTargetsReady || bloomMipCount == 0 || !sourceTexture || !targetFramebuffer || !bloomExtractShader || !bloomExtractShader->isValid() ||
-        !bloomDownsampleShader || !bloomDownsampleShader->isValid() || !bloomUpsampleShader || !bloomUpsampleShader->isValid() ||
-        !bloomCompositeShader || !bloomCompositeShader->isValid()) {
-        return false;
-    }
-
-    GLint previousDrawFramebuffer = 0;
-    GLint previousReadFramebuffer = 0;
-    GLint previousViewport[4] = {};
-    GLint previousActiveTexture = GL_TEXTURE0;
-    std::array<GLint, 2> previousTextureBindings{};
-    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
-    GLint previousBlendSrcRgb = GL_ONE;
-    GLint previousBlendDstRgb = GL_ZERO;
-    GLint previousBlendSrcAlpha = GL_ONE;
-    GLint previousBlendDstAlpha = GL_ZERO;
-    GLint previousBlendEqRgb = GL_FUNC_ADD;
-    GLint previousBlendEqAlpha = GL_FUNC_ADD;
-
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
-    glGetIntegerv(GL_VIEWPORT, previousViewport);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
-    glGetIntegerv(GL_BLEND_SRC_RGB, &previousBlendSrcRgb);
-    glGetIntegerv(GL_BLEND_DST_RGB, &previousBlendDstRgb);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, &previousBlendSrcAlpha);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, &previousBlendDstAlpha);
-    glGetIntegerv(GL_BLEND_EQUATION_RGB, &previousBlendEqRgb);
-    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &previousBlendEqAlpha);
-    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
-        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextureBindings[i]);
-    }
-
-    // 1. Prefilter / Extract highlights into Mip 0 (1/2 resolution) with Soft-Knee + Karis Average.
-    glDisable(GL_BLEND);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, bloomMips[0].fbo);
-    glViewport(0, 0, bloomMips[0].size.x, bloomMips[0].size.y);
-    bloomExtractShader->use();
-    bloomExtractShader->set("u_InputTex", 0);
-    bloomExtractShader->set("u_TexelSize", glm::vec2(1.0f / static_cast<float>(std::max(1, framebufferWidth)),
-                                                     1.0f / static_cast<float>(std::max(1, framebufferHeight))));
-    bloomExtractShader->set("u_Threshold", sanitizeNonNegative(runtime_settings.bloom_threshold, 1.0f));
-    const float softKnee = std::isfinite(runtime_settings.bloom_soft_knee) ? std::clamp(runtime_settings.bloom_soft_knee, 0.0f, 1.0f) : 0.5f;
-    bloomExtractShader->set("u_SoftKnee", softKnee);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, sourceTexture);
-    renderQuad();
-
-    // 2. 13-tap Jimenez Downsample chain from Mip 0 down to the smallest Mip.
-    bloomDownsampleShader->use();
-    bloomDownsampleShader->set("u_InputTex", 0);
-    for (std::size_t i = 1; i < bloomMipCount; ++i) {
-        const BloomMip& src = bloomMips[i - 1];
-        const BloomMip& dst = bloomMips[i];
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst.fbo);
-        glViewport(0, 0, dst.size.x, dst.size.y);
-        bloomDownsampleShader->set("u_SrcResolution", glm::vec2(static_cast<float>(src.size.x), static_cast<float>(src.size.y)));
-        bloomDownsampleShader->set("u_UseKarisAverage", i == 1);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, src.texture);
-        renderQuad();
-    }
-
-    // 3. 3x3 Tent Upsample chain from smallest Mip back up to Mip 0 with additive accumulation.
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE);
-    glBlendEquation(GL_FUNC_ADD);
-    bloomUpsampleShader->use();
-    bloomUpsampleShader->set("u_InputTex", 0);
-    bloomUpsampleShader->set("u_FilterRadius", sanitizeNonNegative(runtime_settings.bloom_filter_radius, 0.005f));
-    const float aspectRatio = framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
-    bloomUpsampleShader->set("u_AspectRatio", aspectRatio);
-    for (std::size_t i = bloomMipCount - 1; i > 0; --i) {
-        const BloomMip& src = bloomMips[i];
-        const BloomMip& dst = bloomMips[i - 1];
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst.fbo);
-        glViewport(0, 0, dst.size.x, dst.size.y);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, src.texture);
-        renderQuad();
-    }
-
-    // 4. Composite accumulated Mip 0 bloom onto the linear HDR scene buffer.
-    glDisable(GL_BLEND);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
-    bloomCompositeShader->use();
-    bloomCompositeShader->set("u_InputTex", 0);
-    bloomCompositeShader->set("u_SceneColorTex", 1);
-    const float bloomIntensity = std::isfinite(runtime_settings.bloom_intensity) ? std::clamp(runtime_settings.bloom_intensity, 0.0f, 1.0f) : 0.05f;
-    bloomCompositeShader->set("u_BloomIntensity", bloomIntensity);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, bloomMips[0].texture);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, sourceTexture);
-    renderQuad();
-
-    // Restore saved blend, texture, viewport, and framebuffer state.
-    if (blendEnabled) {
-        glEnable(GL_BLEND);
-    } else {
-        glDisable(GL_BLEND);
-    }
-    glBlendFuncSeparate(static_cast<GLenum>(previousBlendSrcRgb), static_cast<GLenum>(previousBlendDstRgb),
-                        static_cast<GLenum>(previousBlendSrcAlpha), static_cast<GLenum>(previousBlendDstAlpha));
-    glBlendEquationSeparate(static_cast<GLenum>(previousBlendEqRgb), static_cast<GLenum>(previousBlendEqAlpha));
-
-    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
-        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
-    }
-    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
-    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
-    return true;
-}
-
 bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture) {
     if (!postProcessTargetsReady || !inputTexture || !sceneColorTexture || !sceneDepthTexture || !toneMapShader || !toneMapShader->isValid()) {
         std::cerr << "[Error] Post-processing targets are unavailable.\n";
@@ -2464,6 +2293,35 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
     std::size_t nextTarget = 0;
     const glm::ivec2 resolution(framebufferWidth, framebufferHeight);
     const glm::vec2 texelSize(1.0f / static_cast<float>(std::max(1, framebufferWidth)), 1.0f / static_cast<float>(std::max(1, framebufferHeight)));
+
+    // Snapshot active camera and primary directional-light data for passes that
+    // need scene-space information, such as screen-space god rays.
+    glm::mat4 passViewMatrix(1.0f);
+    glm::mat4 passProjectionMatrix(1.0f);
+    glm::vec3 passCameraPosition(0.0f);
+    glm::vec3 passSunDirection(0.0f, 1.0f, 0.0f);
+    glm::vec3 passSunColor(1.0f, 0.9f, 0.7f);
+    float passFarPlane = 100.0f;
+    if (activeScene) {
+        const Camera& camera = activeScene->getCamera();
+        const float aspectRatio = framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
+        passViewMatrix = camera.getViewMatrix();
+        passProjectionMatrix = camera.getProjectionMatrix(aspectRatio);
+        passCameraPosition = camera.position;
+        passFarPlane = camera.farPlane;
+        for (const DirLight* light : activeScene->getLightManager().getDirLights()) {
+            if (!light || light->intensity <= 0.0f) {
+                continue;
+            }
+            const glm::vec3 direction = light->getDirection();
+            if (glm::length(direction) <= 0.0001f) {
+                continue;
+            }
+            passSunDirection = glm::normalize(-direction);
+            passSunColor = glm::clamp(light->diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
+            break;
+        }
+    }
 
     // Every full-screen pass starts and ends from this known baseline so passes
     // cannot leak their viewport, blend, depth, cull, or sRGB state.
@@ -2523,6 +2381,12 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         ctx.gAlbedoTex = 0;
         ctx.resolution = resolution;
         ctx.texelSize = texelSize;
+        ctx.viewMatrix = passViewMatrix;
+        ctx.projectionMatrix = passProjectionMatrix;
+        ctx.cameraPosition = passCameraPosition;
+        ctx.sunDirection = passSunDirection;
+        ctx.sunColor = passSunColor;
+        ctx.farPlane = passFarPlane;
         ctx.targetFBO = targetFramebuffer;
         ctx.quadVAO = quadVAO;
         ctx.drawFullscreenQuad = [this]() { renderQuad(); };
@@ -2546,14 +2410,6 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         runPass(pass, targetFramebuffer, currentInputTexture);
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
-    }
-
-    if (runtime_settings.bloom) {
-        prepareFullscreenPass(postProcessFBOs[nextTarget]);
-        if (renderBloom(currentInputTexture, postProcessFBOs[nextTarget])) {
-            currentInputTexture = postProcessTextures[nextTarget];
-            nextTarget = 1 - nextTarget;
-        }
     }
 
     const auto drawToneMap = [&](GLuint targetFramebuffer) {

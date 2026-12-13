@@ -1,0 +1,610 @@
+#include <knot/post.h>
+
+#include <glad/gl.h>
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <knot/manager.h>
+#include <knot/resources.h>
+
+namespace knot {
+namespace post {
+namespace {
+
+constexpr const char* bloomPassKey = "knot.post.bloom";
+constexpr const char* fxaaPassKey = "knot.post.fxaa";
+constexpr const char* godRaysPassKey = "knot.post.godrays";
+constexpr const char* vignettePassKey = "knot.post.vignette";
+
+constexpr int maxBloomMipLevels = 6;
+
+float sanitizeNonNegative(float value, float fallback) {
+    return std::isfinite(value) ? std::max(value, 0.0f) : fallback;
+}
+
+float sanitizeUnitRange(float value, float fallback) {
+    return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : fallback;
+}
+
+BloomOptions sanitizeBloomOptions(const BloomOptions& options) {
+    BloomOptions sanitized = options;
+    sanitized.threshold = sanitizeNonNegative(options.threshold, 1.0f);
+    sanitized.knee = sanitizeUnitRange(options.knee, 0.5f);
+    sanitized.intensity = sanitizeUnitRange(options.intensity, 0.05f);
+    sanitized.filterRadius = sanitizeNonNegative(options.filterRadius, 0.005f);
+    sanitized.mipCount = std::clamp(options.mipCount, 1, maxBloomMipLevels);
+    return sanitized;
+}
+
+FxaaOptions sanitizeFxaaOptions(const FxaaOptions& options) {
+    FxaaOptions sanitized = options;
+    sanitized.lumaThreshold = sanitizeNonNegative(options.lumaThreshold, 0.03125f);
+    sanitized.relativeThreshold = sanitizeNonNegative(options.relativeThreshold, 0.0078125f);
+    sanitized.edgeThreshold = sanitizeNonNegative(options.edgeThreshold, 8.0f);
+    return sanitized;
+}
+
+GodRaysOptions sanitizeGodRaysOptions(const GodRaysOptions& options) {
+    GodRaysOptions sanitized = options;
+    sanitized.density = sanitizeNonNegative(options.density, 0.9f);
+    sanitized.decay = sanitizeUnitRange(options.decay, 0.96f);
+    sanitized.weight = sanitizeNonNegative(options.weight, 0.35f);
+    sanitized.exposure = sanitizeNonNegative(options.exposure, 0.6f);
+    sanitized.threshold = sanitizeNonNegative(options.threshold, 0.8f);
+    return sanitized;
+}
+
+VignetteOptions sanitizeVignetteOptions(const VignetteOptions& options) {
+    VignetteOptions sanitized = options;
+    sanitized.intensity = sanitizeUnitRange(options.intensity, 1.0f);
+    sanitized.radius = sanitizeNonNegative(options.radius, 0.75f);
+    sanitized.softness = sanitizeNonNegative(options.softness, 0.45f);
+    sanitized.color = glm::clamp(options.color, glm::vec3(0.0f), glm::vec3(1.0f));
+    return sanitized;
+}
+
+std::shared_ptr<Shader> loadInternalShader(const char* fragmentPath, const char* name) {
+    auto source = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + fragmentPath);
+    return ShaderManager::get().createInternalShader(source, name);
+}
+
+template <typename PassType, typename OptionsType> bool enablePass(const char* key, const OptionsType& options, PostProcessStage stage) {
+    Renderer& renderer = Renderer::get();
+    if (IPostProcessPass* existing = renderer.findPostProcessPass(key)) {
+        if (auto* typedPass = dynamic_cast<PassType*>(existing)) {
+            typedPass->setOptions(options);
+            return true;
+        }
+        renderer.removePostProcessPass(existing);
+    }
+
+    return renderer.addPostProcessPass(std::make_unique<PassType>(options), stage, key);
+}
+
+template <typename PassType> bool disablePass(const char* key) {
+    Renderer& renderer = Renderer::get();
+    IPostProcessPass* existing = renderer.findPostProcessPass(key);
+    if (!existing || !dynamic_cast<PassType*>(existing)) {
+        return false;
+    }
+    return renderer.removePostProcessPass(existing);
+}
+
+class FxaaPass final : public IPostProcessPass {
+public:
+    explicit FxaaPass(const FxaaOptions& options = {}) : options(sanitizeFxaaOptions(options)) {
+    }
+
+    void setOptions(const FxaaOptions& newOptions) {
+        options = sanitizeFxaaOptions(newOptions);
+    }
+
+    void onShutdown() override {
+        shader.reset();
+        loadFailed = false;
+    }
+
+    void execute(const PostProcessContext& ctx) override {
+        ensureShader();
+        if (!shader || !shader->isValid() || !ctx.inputColorTex || !ctx.drawFullscreenQuad) {
+            return;
+        }
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_TexelSize", ctx.texelSize);
+        shader->set("u_LumaThreshold", options.lumaThreshold);
+        shader->set("u_RelativeThreshold", options.relativeThreshold);
+        shader->set("u_EdgeThreshold", options.edgeThreshold);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        ctx.drawFullscreenQuad();
+    }
+
+private:
+    void ensureShader() {
+        if (shader || loadFailed) {
+            return;
+        }
+        shader = loadInternalShader("shaders/post/fxaa.frag", "internal.post.fxaa");
+        if (!shader || !shader->isValid()) {
+            loadFailed = true;
+            std::cerr << "[Error] Failed to initialize the FXAA post-processing pass.\n";
+        }
+    }
+
+    FxaaOptions options;
+    std::shared_ptr<Shader> shader;
+    bool loadFailed = false;
+};
+
+class GodRaysPass final : public IPostProcessPass {
+public:
+    explicit GodRaysPass(const GodRaysOptions& options = {}) : options(sanitizeGodRaysOptions(options)) {
+    }
+
+    void setOptions(const GodRaysOptions& newOptions) {
+        options = sanitizeGodRaysOptions(newOptions);
+    }
+
+    void onShutdown() override {
+        shader.reset();
+        loadFailed = false;
+    }
+
+    void execute(const PostProcessContext& ctx) override {
+        ensureShader();
+        if (!shader || !shader->isValid() || !ctx.inputColorTex || !ctx.sceneDepthTex || !ctx.drawFullscreenQuad) {
+            return;
+        }
+
+        glm::vec3 sunDirection = ctx.sunDirection;
+        if (glm::length(sunDirection) <= 0.0001f) {
+            sunDirection = glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+        sunDirection = glm::normalize(sunDirection);
+
+        glm::vec3 cameraForward = -glm::vec3(ctx.viewMatrix[0][2], ctx.viewMatrix[1][2], ctx.viewMatrix[2][2]);
+        if (glm::length(cameraForward) <= 0.0001f) {
+            cameraForward = glm::vec3(0.0f, 0.0f, -1.0f);
+        }
+        cameraForward = glm::normalize(cameraForward);
+
+        const float facing = glm::dot(cameraForward, sunDirection);
+        const glm::vec4 clip =
+            ctx.projectionMatrix * ctx.viewMatrix * glm::vec4(ctx.cameraPosition + sunDirection * std::max(ctx.farPlane, 1.0f), 1.0f);
+
+        glm::vec2 sunScreenPos(0.5f, 0.5f);
+        float visibility = 0.0f;
+        if (clip.w > 0.0001f) {
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            sunScreenPos = glm::vec2(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f);
+            const float edge = std::max(std::abs(ndc.x), std::abs(ndc.y));
+            const float edgeFade = 1.0f - glm::smoothstep(1.0f, 1.35f, edge);
+            const float facingFade = glm::smoothstep(0.0f, 0.25f, facing);
+            visibility = edgeFade * facingFade;
+        }
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_DepthTex", 1);
+        shader->set("u_SunScreenPos", sunScreenPos);
+        shader->set("u_SunColor", ctx.sunColor);
+        shader->set("u_SunVisibility", visibility);
+        shader->set("u_Density", options.density);
+        shader->set("u_Decay", options.decay);
+        shader->set("u_Weight", options.weight);
+        shader->set("u_Exposure", options.exposure);
+        shader->set("u_Threshold", options.threshold);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, ctx.sceneDepthTex);
+        glActiveTexture(GL_TEXTURE0);
+        ctx.drawFullscreenQuad();
+    }
+
+private:
+    void ensureShader() {
+        if (shader || loadFailed) {
+            return;
+        }
+        shader = loadInternalShader("shaders/post/godrays.frag", "internal.post.godrays");
+        if (!shader || !shader->isValid()) {
+            loadFailed = true;
+            std::cerr << "[Error] Failed to initialize the god rays post-processing pass.\n";
+        }
+    }
+
+    GodRaysOptions options;
+    std::shared_ptr<Shader> shader;
+    bool loadFailed = false;
+};
+
+class VignettePass final : public IPostProcessPass {
+public:
+    explicit VignettePass(const VignetteOptions& options = {}) : options(sanitizeVignetteOptions(options)) {
+    }
+
+    void setOptions(const VignetteOptions& newOptions) {
+        options = sanitizeVignetteOptions(newOptions);
+    }
+
+    void onShutdown() override {
+        shader.reset();
+        loadFailed = false;
+    }
+
+    void execute(const PostProcessContext& ctx) override {
+        ensureShader();
+        if (!shader || !shader->isValid() || !ctx.inputColorTex || !ctx.drawFullscreenQuad) {
+            return;
+        }
+
+        const float aspectRatio = ctx.resolution.y > 0 ? static_cast<float>(ctx.resolution.x) / static_cast<float>(ctx.resolution.y) : 1.0f;
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_Intensity", options.intensity);
+        shader->set("u_Radius", options.radius);
+        shader->set("u_Softness", options.softness);
+        shader->set("u_Color", options.color);
+        shader->set("u_AspectRatio", aspectRatio);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        ctx.drawFullscreenQuad();
+    }
+
+private:
+    void ensureShader() {
+        if (shader || loadFailed) {
+            return;
+        }
+        shader = loadInternalShader("shaders/post/vignette.frag", "internal.post.vignette");
+        if (!shader || !shader->isValid()) {
+            loadFailed = true;
+            std::cerr << "[Error] Failed to initialize the vignette post-processing pass.\n";
+        }
+    }
+
+    VignetteOptions options;
+    std::shared_ptr<Shader> shader;
+    bool loadFailed = false;
+};
+
+} // namespace
+
+struct BloomPass::Impl {
+    struct Mip {
+        GLuint fbo = 0;
+        GLuint texture = 0;
+        glm::ivec2 size{0, 0};
+    };
+
+    BloomOptions options;
+    std::vector<Mip> mips;
+    std::shared_ptr<Shader> extractShader;
+    std::shared_ptr<Shader> downsampleShader;
+    std::shared_ptr<Shader> upsampleShader;
+    std::shared_ptr<Shader> compositeShader;
+    std::shared_ptr<Shader> copyShader;
+    int width = 0;
+    int height = 0;
+    bool shadersReady = false;
+    bool shaderLoadFailed = false;
+    bool targetsDirty = true;
+
+    void destroyTargets() {
+        for (const Mip& mip : mips) {
+            if (mip.fbo != 0) {
+                glDeleteFramebuffers(1, &mip.fbo);
+            }
+            if (mip.texture != 0) {
+                glDeleteTextures(1, &mip.texture);
+            }
+        }
+        mips.clear();
+        targetsDirty = true;
+    }
+
+    void ensureShaders() {
+        if (shadersReady || shaderLoadFailed) {
+            return;
+        }
+
+        extractShader = loadInternalShader("shaders/bloom_extract.frag", "internal.post.bloomExtract");
+        downsampleShader = loadInternalShader("shaders/bloom_downsample.frag", "internal.post.bloomDownsample");
+        upsampleShader = loadInternalShader("shaders/bloom_upsample.frag", "internal.post.bloomUpsample");
+        compositeShader = loadInternalShader("shaders/bloom_composite.frag", "internal.post.bloomComposite");
+        copyShader = loadInternalShader("shaders/postprocess_passthrough.frag", "internal.post.copy");
+
+        const bool valid = extractShader && extractShader->isValid() && downsampleShader && downsampleShader->isValid() && upsampleShader &&
+                           upsampleShader->isValid() && compositeShader && compositeShader->isValid() && copyShader && copyShader->isValid();
+        if (!valid) {
+            shaderLoadFailed = true;
+            std::cerr << "[Error] Failed to initialize the bloom post-processing pass.\n";
+            return;
+        }
+        shadersReady = true;
+    }
+
+    void rebuildTargets(int targetWidth, int targetHeight) {
+        destroyTargets();
+        width = targetWidth;
+        height = targetHeight;
+
+        if (targetWidth <= 0 || targetHeight <= 0) {
+            return;
+        }
+
+        GLint previousDrawFramebuffer = 0;
+        GLint previousReadFramebuffer = 0;
+        GLint previousActiveTexture = GL_TEXTURE0;
+        GLint previousTexture = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+
+        mips.reserve(static_cast<std::size_t>(options.mipCount));
+        int mipWidth = targetWidth / 2;
+        int mipHeight = targetHeight / 2;
+        for (int level = 0; level < options.mipCount && mipWidth >= 8 && mipHeight >= 8; ++level) {
+            Mip mip;
+            glGenFramebuffers(1, &mip.fbo);
+            glGenTextures(1, &mip.texture);
+
+            glBindTexture(GL_TEXTURE_2D, mip.texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_R11F_G11F_B10F, mipWidth, mipHeight, 0, GL_RGB, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+            glBindFramebuffer(GL_FRAMEBUFFER, mip.fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mip.texture, 0);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                std::cerr << "[Error] Bloom mip-chain framebuffer is incomplete at " << targetWidth << "x" << targetHeight << ".\n";
+                glDeleteFramebuffers(1, &mip.fbo);
+                glDeleteTextures(1, &mip.texture);
+                break;
+            }
+
+            mip.size = glm::ivec2(mipWidth, mipHeight);
+            mips.push_back(mip);
+
+            mipWidth /= 2;
+            mipHeight /= 2;
+        }
+
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+        glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+
+        targetsDirty = false;
+    }
+
+    void copyInputToTarget(const PostProcessContext& ctx) {
+        if (!copyShader || !copyShader->isValid() || !ctx.drawFullscreenQuad) {
+            return;
+        }
+        glDisable(GL_BLEND);
+        copyShader->use();
+        copyShader->set("u_InputTex", 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        ctx.drawFullscreenQuad();
+    }
+};
+
+BloomPass::BloomPass(const BloomOptions& options) : impl(std::make_unique<Impl>()) {
+    impl->options = sanitizeBloomOptions(options);
+}
+
+BloomPass::~BloomPass() = default;
+
+void BloomPass::onResize(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    impl->ensureShaders();
+    impl->rebuildTargets(width, height);
+}
+
+void BloomPass::onShutdown() {
+    if (!impl) {
+        return;
+    }
+    impl->destroyTargets();
+    impl->extractShader.reset();
+    impl->downsampleShader.reset();
+    impl->upsampleShader.reset();
+    impl->compositeShader.reset();
+    impl->copyShader.reset();
+    impl->shadersReady = false;
+    impl->shaderLoadFailed = false;
+    impl->width = 0;
+    impl->height = 0;
+}
+
+void BloomPass::execute(const PostProcessContext& ctx) {
+    if (!impl || !ctx.inputColorTex || !ctx.drawFullscreenQuad || ctx.resolution.x <= 0 || ctx.resolution.y <= 0) {
+        return;
+    }
+
+    impl->ensureShaders();
+    if (impl->width != ctx.resolution.x || impl->height != ctx.resolution.y) {
+        impl->width = ctx.resolution.x;
+        impl->height = ctx.resolution.y;
+        impl->targetsDirty = true;
+    }
+    if (impl->targetsDirty || impl->mips.empty()) {
+        impl->rebuildTargets(impl->width, impl->height);
+    }
+
+    if (!impl->shadersReady || impl->mips.empty()) {
+        impl->copyInputToTarget(ctx);
+        return;
+    }
+
+    GLint previousActiveTexture = GL_TEXTURE0;
+    GLint previousTexture0 = 0;
+    GLint previousTexture1 = 0;
+    GLint previousBlendSrcRgb = GL_ONE;
+    GLint previousBlendDstRgb = GL_ZERO;
+    GLint previousBlendSrcAlpha = GL_ONE;
+    GLint previousBlendDstAlpha = GL_ZERO;
+    GLint previousBlendEqRgb = GL_FUNC_ADD;
+    GLint previousBlendEqAlpha = GL_FUNC_ADD;
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture0);
+    glActiveTexture(GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture1);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &previousBlendSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &previousBlendDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &previousBlendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &previousBlendDstAlpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &previousBlendEqRgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &previousBlendEqAlpha);
+
+    const float aspectRatio = ctx.resolution.y > 0 ? static_cast<float>(ctx.resolution.x) / static_cast<float>(ctx.resolution.y) : 1.0f;
+
+    // 1. Prefilter / extract highlights into mip 0 with soft-knee and Karis averaging.
+    glDisable(GL_BLEND);
+    glBindFramebuffer(GL_FRAMEBUFFER, impl->mips[0].fbo);
+    glViewport(0, 0, impl->mips[0].size.x, impl->mips[0].size.y);
+    impl->extractShader->use();
+    impl->extractShader->set("u_InputTex", 0);
+    impl->extractShader->set("u_TexelSize", ctx.texelSize);
+    impl->extractShader->set("u_Threshold", impl->options.threshold);
+    impl->extractShader->set("u_SoftKnee", impl->options.knee);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+    ctx.drawFullscreenQuad();
+
+    // 2. 13-tap downsampling chain.
+    impl->downsampleShader->use();
+    impl->downsampleShader->set("u_InputTex", 0);
+    for (std::size_t i = 1; i < impl->mips.size(); ++i) {
+        const Impl::Mip& source = impl->mips[i - 1];
+        const Impl::Mip& target = impl->mips[i];
+        glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+        glViewport(0, 0, target.size.x, target.size.y);
+        impl->downsampleShader->set("u_SrcResolution", glm::vec2(static_cast<float>(source.size.x), static_cast<float>(source.size.y)));
+        impl->downsampleShader->set("u_UseKarisAverage", i == 1);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, source.texture);
+        ctx.drawFullscreenQuad();
+    }
+
+    // 3. 3x3 tent upsampling chain with additive accumulation.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glBlendEquation(GL_FUNC_ADD);
+    impl->upsampleShader->use();
+    impl->upsampleShader->set("u_InputTex", 0);
+    impl->upsampleShader->set("u_FilterRadius", impl->options.filterRadius);
+    impl->upsampleShader->set("u_AspectRatio", aspectRatio);
+    for (std::size_t i = impl->mips.size() - 1; i > 0; --i) {
+        const Impl::Mip& source = impl->mips[i];
+        const Impl::Mip& target = impl->mips[i - 1];
+        glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+        glViewport(0, 0, target.size.x, target.size.y);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, source.texture);
+        ctx.drawFullscreenQuad();
+    }
+
+    // 4. Composite the accumulated mip 0 bloom onto the linear HDR scene color.
+    glDisable(GL_BLEND);
+    glBindFramebuffer(GL_FRAMEBUFFER, ctx.targetFBO);
+    glViewport(0, 0, ctx.resolution.x, ctx.resolution.y);
+    impl->compositeShader->use();
+    impl->compositeShader->set("u_InputTex", 0);
+    impl->compositeShader->set("u_SceneColorTex", 1);
+    impl->compositeShader->set("u_BloomIntensity", impl->options.intensity);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, impl->mips[0].texture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+    ctx.drawFullscreenQuad();
+
+    if (blendEnabled) {
+        glEnable(GL_BLEND);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    glBlendFuncSeparate(static_cast<GLenum>(previousBlendSrcRgb), static_cast<GLenum>(previousBlendDstRgb),
+                        static_cast<GLenum>(previousBlendSrcAlpha), static_cast<GLenum>(previousBlendDstAlpha));
+    glBlendEquationSeparate(static_cast<GLenum>(previousBlendEqRgb), static_cast<GLenum>(previousBlendEqAlpha));
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture0));
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture1));
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+void BloomPass::setOptions(const BloomOptions& options) {
+    if (!impl) {
+        return;
+    }
+    BloomOptions sanitized = sanitizeBloomOptions(options);
+    if (sanitized.mipCount != impl->options.mipCount) {
+        impl->targetsDirty = true;
+    }
+    impl->options = sanitized;
+}
+
+const BloomOptions& BloomPass::getOptions() const {
+    return impl->options;
+}
+
+bool enableBloom(const BloomOptions& options) {
+    return enablePass<BloomPass>(bloomPassKey, options, PostProcessStage::PreTonemap);
+}
+
+bool disableBloom() {
+    return disablePass<BloomPass>(bloomPassKey);
+}
+
+bool enableFxaa(const FxaaOptions& options) {
+    return enablePass<FxaaPass>(fxaaPassKey, options, PostProcessStage::PostTonemap);
+}
+
+bool disableFxaa() {
+    return disablePass<FxaaPass>(fxaaPassKey);
+}
+
+bool enableGodRays(const GodRaysOptions& options) {
+    return enablePass<GodRaysPass>(godRaysPassKey, options, PostProcessStage::PreTonemap);
+}
+
+bool disableGodRays() {
+    return disablePass<GodRaysPass>(godRaysPassKey);
+}
+
+bool enableVignette(const VignetteOptions& options) {
+    return enablePass<VignettePass>(vignettePassKey, options, PostProcessStage::PostTonemap);
+}
+
+bool disableVignette() {
+    return disablePass<VignettePass>(vignettePassKey);
+}
+
+} // namespace post
+} // namespace knot

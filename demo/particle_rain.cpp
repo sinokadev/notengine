@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/particle.h>
 #include <knot/renderer.h>
 #include <knot/resources.h>
@@ -258,6 +259,7 @@ int main(int argc, char** argv) {
     if (!engine.init(opt.width, opt.height, "Knot Rain Demo")) {
         return 1;
     }
+    knot::post::enableFxaa();
 
     if (opt.frames > 0) {
         // A fixed timestep makes the particle simulation and the camera path a

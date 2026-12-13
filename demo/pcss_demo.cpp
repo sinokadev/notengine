@@ -4,6 +4,7 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
@@ -44,6 +45,7 @@ int main() {
     knot::Engine engine;
     if (!engine.init(1280, 720, "Not Engine | PCSS (Percentage-Closer Soft Shadows) Demo"))
         return 1;
+    knot::post::enableFxaa();
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.1f, 0.12f, 0.16f, 1.0f);

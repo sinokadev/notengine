@@ -187,19 +187,19 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float ambient = 1.0f;
 
-    /** @brief Enables physically based mip-chain bloom before tone mapping. */
+    /** @brief Legacy bloom toggle. The renderer no longer reads this; use knot::post::enableBloom(). */
     bool bloom = true;
 
-    /** @brief Luminance threshold above which highlights begin contributing to bloom. */
+    /** @brief Legacy bloom threshold. Use knot::post::BloomOptions::threshold instead. */
     float bloom_threshold = 1.0f;
 
-    /** @brief Quadratic soft-knee transition width around bloom_threshold in [0, 1]. */
+    /** @brief Legacy bloom soft-knee value. Use knot::post::BloomOptions::knee instead. */
     float bloom_soft_knee = 0.5f;
 
-    /** @brief Blend factor for mixing the upsampled bloom texture into linear HDR scene color. */
+    /** @brief Legacy bloom intensity. Use knot::post::BloomOptions::intensity instead. */
     float bloom_intensity = 0.05f;
 
-    /** @brief Tent filter sample radius in UV space used during bloom upsampling. */
+    /** @brief Legacy bloom filter radius. Use knot::post::BloomOptions::filterRadius instead. */
     float bloom_filter_radius = 0.005f;
 
     /** @brief Exposure multiplier applied once during final tone mapping. */

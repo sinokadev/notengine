@@ -4,6 +4,7 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
@@ -39,6 +40,7 @@ int main() {
     knot::Engine engine;
     if (!engine.init(1280, 720, "Not Engine | Reflection Probe Test"))
         return 1;
+    knot::post::enableFxaa();
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.035f, 0.045f, 0.065f, 1.0f);

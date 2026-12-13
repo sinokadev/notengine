@@ -5,6 +5,7 @@
 #include <iostream>
 #include <filesystem>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/scene.h>
 #include <knot/resources.h>
 #include <knot/renderer.h>
@@ -21,6 +22,7 @@ int main(int argc, char** argv) {
     if (!engine.init(1280, 720, "Knot Demo")) {
         return 1;
     }
+    knot::post::enableFxaa();
 
     glfwSetWindowTitle(engine.getWindow().getHandle(), "Knot Demo | SSAO ON (O) | SSGI OFF (G)");
 

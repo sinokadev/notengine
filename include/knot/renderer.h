@@ -38,6 +38,18 @@ struct PostProcessContext {
     glm::ivec2 resolution{1, 1};
     /** @brief Reciprocal of @ref resolution, for texture sampling offsets. */
     glm::vec2 texelSize{1.0f, 1.0f};
+    /** @brief World-space view matrix of the active camera. */
+    glm::mat4 viewMatrix{1.0f};
+    /** @brief Projection matrix of the active camera for the current framebuffer aspect ratio. */
+    glm::mat4 projectionMatrix{1.0f};
+    /** @brief World-space position of the active camera. */
+    glm::vec3 cameraPosition{0.0f};
+    /** @brief Normalized world-space direction pointing toward the primary directional light. */
+    glm::vec3 sunDirection{0.0f, 1.0f, 0.0f};
+    /** @brief Diffuse color of the primary directional light. */
+    glm::vec3 sunColor{1.0f, 0.9f, 0.7f};
+    /** @brief Far clipping plane distance of the active camera. */
+    float farPlane = 100.0f;
     /** @brief Framebuffer the pass must render its final result into. */
     GLuint targetFBO = 0;
     /** @brief Engine-owned full-screen quad VAO, or 0 if unavailable. */
@@ -193,14 +205,21 @@ public:
      * invoked; shutdown() invokes onShutdown() before the pass is released.
      * @param pass Pass instance to take ownership of.
      * @param stage Pipeline stage at which the pass runs.
+     * @param key Optional identifier used by findPostProcessPass() to look the pass up or avoid duplicates.
      * @see removePostProcessPass()
+     * @see findPostProcessPass()
      * @see addPostProcessShader()
      * @return false when the pass is null. */
-    bool addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage = PostProcessStage::PreTonemap);
+    bool addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage = PostProcessStage::PreTonemap,
+                            const std::string& key = {});
     /** @brief Removes and shuts down a previously registered custom post-processing pass.
      *  @param pass Pass instance previously registered through addPostProcessPass().
      *  @see addPostProcessPass() */
     bool removePostProcessPass(const IPostProcessPass* pass);
+    /** @brief Finds a registered custom pass by its optional key.
+     *  @param key Identifier supplied to addPostProcessPass().
+     *  @return The pass instance, or nullptr when no keyed pass matches. */
+    IPostProcessPass* findPostProcessPass(const std::string& key);
     /** @brief Removes the first matching registered post-processing shader.
      *  @see addPostProcessShader()
      *  @see clearPostProcessShaders() */
@@ -275,15 +294,9 @@ private:
         PostProcessSetup setup;
         /** @brief Custom pass instance; null for single-pass shader entries. */
         std::unique_ptr<IPostProcessPass> customPass;
+        /** @brief Optional identifier used to find or de-duplicate custom passes. */
+        std::string key;
     };
-
-    struct BloomMip {
-        GLuint fbo = 0;
-        GLuint texture = 0;
-        glm::ivec2 size{0, 0};
-    };
-
-    static constexpr std::size_t maxBloomMipLevels = 6;
 
     void renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
                        float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false);
@@ -298,7 +311,6 @@ private:
     void resizeSSAOTargets(int width, int height);
     bool resizePostProcessTargets(int width, int height);
     void renderHeightFog(Scene& scene, float aspectRatio);
-    bool renderBloom(GLuint sourceTexture, GLuint targetFramebuffer);
     bool renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
 
     bool initialized = false;
@@ -340,8 +352,6 @@ private:
     GLuint heightFogTexture = 0;
     std::array<GLuint, 2> postProcessFBOs{};
     std::array<GLuint, 2> postProcessTextures{};
-    std::array<BloomMip, maxBloomMipLevels> bloomMips{};
-    std::size_t bloomMipCount = 0;
     int ssaoWidth = 0;
     int ssaoHeight = 0;
     int ssgiWidth = 0;
@@ -351,7 +361,6 @@ private:
     int postProcessWidth = 0;
     int postProcessHeight = 0;
     bool postProcessTargetsReady = false;
-    bool bloomTargetsReady = false;
     bool heightFogTargetsReady = false;
     std::array<glm::vec3, 32> ssaoKernel{};
     std::shared_ptr<Shader> prePassShader;
@@ -364,10 +373,6 @@ private:
     std::shared_ptr<Shader> ssrBlurShader;
     std::shared_ptr<Shader> ssrDebugShader;
     std::shared_ptr<Shader> heightFogShader;
-    std::shared_ptr<Shader> bloomExtractShader;
-    std::shared_ptr<Shader> bloomDownsampleShader;
-    std::shared_ptr<Shader> bloomUpsampleShader;
-    std::shared_ptr<Shader> bloomCompositeShader;
     std::shared_ptr<Shader> toneMapShader;
     std::vector<PostProcessPass> postProcessPasses;
     std::vector<PostProcessPass> postTonemapPasses;

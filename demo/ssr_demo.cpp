@@ -4,6 +4,7 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/state.h>
@@ -50,6 +51,7 @@ int main() {
     knot::Engine engine;
     if (!engine.init(1280, 720, "Not Engine | SSR Showcase"))
         return 1;
+    knot::post::enableFxaa();
 
     engine.setClearColor(0.025f, 0.035f, 0.055f, 1.0f);
     knot::runtime_settings.ssr = true;

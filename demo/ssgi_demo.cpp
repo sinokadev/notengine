@@ -4,6 +4,7 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
@@ -42,6 +43,7 @@ int main() {
     knot::Engine engine;
     if (!engine.init(1280, 720, "Not Engine | SSGI Color Bleed Demo"))
         return 1;
+    knot::post::enableFxaa();
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     engine.setClearColor(0.025f, 0.03f, 0.04f, 1.0f);

@@ -5,6 +5,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <knot/audio.h>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
@@ -32,6 +33,7 @@ int main() {
     if (!engine.init(1280, 720, "Not Engine | Spatial Audio Test")) {
         return 1;
     }
+    knot::post::enableFxaa();
 
     knot::Audio& audio = knot::Audio::get();
     const bool audioReady = audio.init();

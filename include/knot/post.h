@@ -1,0 +1,144 @@
+#pragma once
+
+#include <memory>
+
+#include <glm/glm.hpp>
+#include <knot/renderer.h>
+
+namespace knot {
+namespace post {
+
+/** @brief Parameters for the built-in mip-chain bloom pass. */
+struct BloomOptions {
+    /** @brief Luminance threshold above which highlights begin contributing to bloom. */
+    float threshold = 1.0f;
+    /** @brief Soft-knee transition width around @ref threshold in [0, 1]. */
+    float knee = 0.5f;
+    /** @brief Blend factor used when mixing the bloom result into linear HDR scene color. */
+    float intensity = 0.05f;
+    /** @brief Tent-filter sample radius in UV space used during upsampling. */
+    float filterRadius = 0.005f;
+    /** @brief Number of mip levels to allocate, clamped to [1, 6]. */
+    int mipCount = 6;
+};
+
+/** @brief Parameters for the built-in FXAA pass. */
+struct FxaaOptions {
+    /** @brief Scale applied to the neighbourhood luma sum when deriving the edge direction. */
+    float lumaThreshold = 0.03125f;
+    /** @brief Minimum direction-reduction term that prevents division by zero. */
+    float relativeThreshold = 0.0078125f;
+    /** @brief Maximum edge-search distance in texels. */
+    float edgeThreshold = 8.0f;
+};
+
+/** @brief Parameters for the built-in screen-space god rays pass. */
+struct GodRaysOptions {
+    /** @brief Length of the radial sampling ray in screen space. */
+    float density = 0.9f;
+    /** @brief Per-sample attenuation factor. */
+    float decay = 0.96f;
+    /** @brief Contribution of each accumulated sample. */
+    float weight = 0.35f;
+    /** @brief Final multiplier applied to the accumulated rays. */
+    float exposure = 0.6f;
+    /** @brief Minimum luminance a sample must exceed to contribute. */
+    float threshold = 0.8f;
+};
+
+/** @brief Parameters for the built-in vignette pass. */
+struct VignetteOptions {
+    /** @brief Mix factor between the source color and @ref color at the vignette edge. */
+    float intensity = 1.0f;
+    /** @brief Normalized distance from the screen center where the vignette begins. */
+    float radius = 0.75f;
+    /** @brief Width of the smooth transition after @ref radius. */
+    float softness = 0.45f;
+    /** @brief Color blended in toward the screen edges. */
+    glm::vec3 color{0.0f, 0.0f, 0.0f};
+};
+
+/** @brief Mip-chain bloom implemented as an owning multi-pass IPostProcessPass.
+ *
+ * The pass extracts bright highlights, builds and upsamples a mip chain, then
+ * composites the result into the linear HDR scene color. Register it with
+ * Renderer::addPostProcessPass() at PostProcessStage::PreTonemap, or use
+ * enableBloom() for the same behaviour through the high-level API.
+ */
+class BloomPass final : public IPostProcessPass {
+public:
+    /** @brief Creates a bloom pass with @p options. */
+    explicit BloomPass(const BloomOptions& options = {});
+    /** @brief Releases the pass wrapper; call onShutdown() with an active context for GPU cleanup. */
+    ~BloomPass() override;
+
+    BloomPass(const BloomPass&) = delete;
+    BloomPass& operator=(const BloomPass&) = delete;
+    BloomPass(BloomPass&&) = delete;
+    BloomPass& operator=(BloomPass&&) = delete;
+
+    /** @brief Rebuilds the pass-owned mip-chain render targets for @p width by @p height. */
+    void onResize(int width, int height) override;
+    /** @brief Releases the pass-owned render targets. Safe to call repeatedly. */
+    void onShutdown() override;
+    /** @brief Runs extract, downsample, upsample, and composite into @ref PostProcessContext::targetFBO. */
+    void execute(const PostProcessContext& ctx) override;
+
+    /** @brief Updates the bloom parameters. A changed mip count rebuilds the targets on the next execute(). */
+    void setOptions(const BloomOptions& options);
+    /** @brief Returns the current bloom parameters. */
+    const BloomOptions& getOptions() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+/** @brief Enables the built-in mip-chain bloom pass at the PreTonemap stage.
+ *
+ * Repeated calls update the existing pass instead of adding another one.
+ * @return true when the pass is registered.
+ */
+bool enableBloom(const BloomOptions& options = {});
+/** @brief Removes the built-in bloom pass if present.
+ *  @return true when a pass was removed.
+ */
+bool disableBloom();
+
+/** @brief Enables the built-in FXAA pass at the PostTonemap stage.
+ *
+ * Repeated calls update the existing pass instead of adding another one.
+ * @return true when the pass is registered.
+ */
+bool enableFxaa(const FxaaOptions& options = {});
+/** @brief Removes the built-in FXAA pass if present.
+ *  @return true when a pass was removed.
+ */
+bool disableFxaa();
+
+/** @brief Enables the built-in screen-space god rays pass at the PreTonemap stage.
+ *
+ * The pass automatically derives its sun position, color, and visibility from
+ * the active scene camera and its primary directional light.
+ * Repeated calls update the existing pass instead of adding another one.
+ * @return true when the pass is registered.
+ */
+bool enableGodRays(const GodRaysOptions& options = {});
+/** @brief Removes the built-in god rays pass if present.
+ *  @return true when a pass was removed.
+ */
+bool disableGodRays();
+
+/** @brief Enables the built-in vignette pass at the PostTonemap stage.
+ *
+ * Repeated calls update the existing pass instead of adding another one.
+ * @return true when the pass is registered.
+ */
+bool enableVignette(const VignetteOptions& options = {});
+/** @brief Removes the built-in vignette pass if present.
+ *  @return true when a pass was removed.
+ */
+bool disableVignette();
+
+} // namespace post
+} // namespace knot

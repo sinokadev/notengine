@@ -4,6 +4,7 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <knot/engine.h>
+#include <knot/post.h>
 #include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
@@ -66,11 +67,15 @@ int main() {
     knot::runtime_settings.ssao = false;
     knot::runtime_settings.ssgi = false;
     knot::runtime_settings.ambient = 0.12f;
-    knot::runtime_settings.bloom = true;
-    knot::runtime_settings.bloom_threshold = 1.0f;
-    knot::runtime_settings.bloom_soft_knee = 0.5f;
-    knot::runtime_settings.bloom_intensity = 0.05f;
-    knot::runtime_settings.bloom_filter_radius = 0.005f;
+
+    knot::post::BloomOptions bloomOptions;
+    bloomOptions.threshold = 1.0f;
+    bloomOptions.knee = 0.5f;
+    bloomOptions.intensity = 0.05f;
+    bloomOptions.filterRadius = 0.005f;
+    knot::post::enableBloom(bloomOptions);
+    knot::post::enableFxaa();
+    bool bloomEnabled = true;
 
     knot::Scene scene;
     scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
@@ -141,8 +146,13 @@ int main() {
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::B) {
-                    knot::runtime_settings.bloom = !knot::runtime_settings.bloom;
-                    std::cout << "Bloom: " << (knot::runtime_settings.bloom ? "ON" : "OFF") << '\n';
+                    bloomEnabled = !bloomEnabled;
+                    if (bloomEnabled) {
+                        knot::post::enableBloom(bloomOptions);
+                    } else {
+                        knot::post::disableBloom();
+                    }
+                    std::cout << "Bloom: " << (bloomEnabled ? "ON" : "OFF") << '\n';
                     event.handled = true;
                 }
                 keys[event.key] = true;

@@ -38,6 +38,41 @@ framebuffer resolution.
 pass; :cpp:func:`knot::Renderer::clearPostProcessShaders` removes all registered
 single-shader passes (custom passes are left intact).
 
+High-level effect helpers
+-------------------------
+
+Including ``<knot/post.h>`` exposes the ``knot::post`` namespace, which loads and
+registers the built-in effects without any shader or framebuffer boilerplate.
+Each effect has an ``enable*``/``disable*`` pair and an options structure. Calling
+``enable*`` again updates the existing pass instead of adding a duplicate.
+
+.. code-block:: cpp
+
+   #include <knot/post.h>
+
+   knot::post::BloomOptions bloom;
+   bloom.threshold = 1.2f;
+   bloom.intensity = 0.08f;
+
+   knot::post::enableBloom(bloom);
+   knot::post::enableFxaa();
+   knot::post::enableVignette();
+
+   // Later, adjust or remove effects without rebuilding the pipeline.
+   knot::post::GodRaysOptions rays;
+   rays.exposure = 0.8f;
+   knot::post::enableGodRays(rays);
+
+   knot::post::disableFxaa();
+
+``enableBloom()`` uses the multi-pass :cpp:class:`knot::post::BloomPass` and runs
+before tone mapping. ``enableGodRays()`` also runs before tone mapping and
+automatically derives the sun position, color, and visibility from the active
+scene camera and its primary directional light. ``enableFxaa()`` and
+``enableVignette()`` run after tone mapping. FXAA is no longer registered
+implicitly by ``Engine::init``; applications that relied on the previous default
+must call ``enableFxaa()``.
+
 Custom multi-pass effects
 -------------------------
 
@@ -86,6 +121,12 @@ The context provides:
      - G-Buffer textures when available, otherwise ``0``
    * - ``resolution`` / ``texelSize``
      - Output size and its reciprocal
+   * - ``viewMatrix`` / ``projectionMatrix``
+     - Active camera matrices for the current framebuffer aspect ratio
+   * - ``cameraPosition`` / ``farPlane``
+     - Active camera world position and far clipping distance
+   * - ``sunDirection`` / ``sunColor``
+     - Direction toward and diffuse color of the primary directional light
    * - ``targetFBO``
      - Framebuffer the pass must render its final result into
    * - ``quadVAO`` / ``drawFullscreenQuad``
@@ -102,24 +143,43 @@ the pass is removed or the renderer shuts down.
 Ready-made post-processing effects
 ----------------------------------
 
-The engine provides these ready-made effects:
+The engine provides these effects through the ``knot::post`` helpers:
 
-* **FXAA** is a single-pass shader located at ``shaders/post/fxaa.frag``.
-  ``Engine::init`` creates and registers this pass automatically; applications
-  do not need to load or register it themselves.
-  It uses the current pass input and ``u_TexelSize``.
+.. list-table::
+   :header-rows: 1
 
-Bloom and height fog are implemented by the renderer itself rather than as
-standalone passes registered through :cpp:func:`knot::Renderer::addPostProcessShader`,
-so they do not live in ``shaders/post/``. That directory is reserved for effects
-that are currently implemented as a single post-processing pass through the public
-post-process API.
+   * - Effect
+     - Stage
+     - Helper
+     - Implementation
+   * - Mip-chain bloom
+     - ``PreTonemap``
+     - ``enableBloom()`` / ``disableBloom()``
+     - ``knot::post::BloomPass`` (multi-pass, shrunk mip chain)
+   * - Screen-space god rays
+     - ``PreTonemap``
+     - ``enableGodRays()`` / ``disableGodRays()``
+     - ``shaders/post/godrays.frag``
+   * - FXAA
+     - ``PostTonemap``
+     - ``enableFxaa()`` / ``disableFxaa()``
+     - ``shaders/post/fxaa.frag``
+   * - Vignette
+     - ``PostTonemap``
+     - ``enableVignette()`` / ``disableVignette()``
+     - ``shaders/post/vignette.frag``
 
-The window and renderer disable multisampling; the FXAA pass is registered by
-``Engine::init`` and runs in the same order as other registered passes.
+``shaders/post/`` is reserved for effects that are implemented as a single pass
+through the public post-processing API. Effects that need their own render
+targets or a multi-pass pipeline, such as the bloom mip chain and the renderer's
+height fog pass, keep their shaders alongside the other renderer shaders in
+``shaders/``.
+
+The window and renderer disable multisampling. FXAA must be enabled explicitly
+with ``knot::post::enableFxaa()``; it is not registered by ``Engine::init``.
 
 .. note::
 
-   This feature is still under development. The built-in effects and the custom
-   multi-pass API work, but the high-level convenience API (for example
-   ``knot::post::enableFxaa()``) is still being refined.
+   ``Renderer::addPostProcessShader`` and ``Renderer::addPostProcessPass`` remain
+   available for custom shaders and pass implementations. The ``knot::post``
+   helpers are a convenience layer on top of them.
