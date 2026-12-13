@@ -43,15 +43,14 @@ Ready-made post-processing effects
 
 The engine provides these ready-made effects:
 
-* **FXAA** is a single-pass shader. Load ``fxaa.frag`` and register it with
-  :cpp:func:`knot::Renderer::addPostProcessShader`, just like any other
-  post-processing shader. ``Engine::init`` creates and registers this pass
-  automatically; applications do not need to load or register it themselves.
+* **FXAA** is a single-pass shader located at ``shaders/post/fxaa.frag``.
+  ``Engine::init`` creates and registers this pass automatically; applications
+  do not need to load or register it themselves.
   It uses the current pass input and ``u_TexelSize``.
 * **Bloom** is built into the renderer's linear-HDR post-processing stage using
-  a physically based mip-chain pipeline (``bloom_extract.frag``,
-  ``bloom_downsample.frag``, ``bloom_upsample.frag``, and
-  ``bloom_composite.frag``). Configure it at runtime through
+  a physically based mip-chain pipeline (``shaders/post/bloom_extract.frag``,
+  ``shaders/post/bloom_downsample.frag``, ``shaders/post/bloom_upsample.frag``,
+  and ``shaders/post/bloom_composite.frag``). Configure it at runtime through
   :cpp:var:`knot::runtime_settings` (``bloom``, ``bloom_threshold``,
   ``bloom_soft_knee``, ``bloom_intensity``, and ``bloom_filter_radius``).
   The ``bloom_demo`` target demonstrates the scene setup and runtime toggle.
