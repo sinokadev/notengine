@@ -2415,15 +2415,16 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
     }
 
     const auto drawToneMap = [&](GLuint targetFramebuffer) {
-        prepareFullscreenPass(targetFramebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
         toneMapShader->use();
         toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
         toneMapShader->set("u_Exposure", sanitizeNonNegative(runtime_settings.exposure, 1.0f));
+        toneMapShader->set("u_TonemapMode", static_cast<int>(runtime_settings.tonemap_mode));
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
         glBindTexture(GL_TEXTURE_2D, currentInputTexture);
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
-        prepareFullscreenPass(targetFramebuffer);
     };
 
     if (postTonemapPasses.empty()) {

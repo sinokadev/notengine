@@ -21,6 +21,28 @@
 
 enum UserEvent : uint32_t { PRINT_FPS };
 
+namespace {
+const char* toneMapModeName(knot::ToneMapMode mode) {
+    switch (mode) {
+    case knot::ToneMapMode::ACES:
+        return "ACES";
+    case knot::ToneMapMode::AgX:
+        return "AgX";
+    case knot::ToneMapMode::Neutral:
+        return "Neutral";
+    case knot::ToneMapMode::Reinhard:
+        return "Reinhard";
+    }
+    return "Unknown";
+}
+
+void cycleToneMapMode() {
+    const int next = (static_cast<int>(knot::runtime_settings.tonemap_mode) + 1) % 4;
+    knot::runtime_settings.tonemap_mode = static_cast<knot::ToneMapMode>(next);
+    std::cout << "[Info] Tonemap mode: " << toneMapModeName(knot::runtime_settings.tonemap_mode) << '\n';
+}
+} // namespace
+
 int main() {
     knot::Engine engine;
 
@@ -63,6 +85,7 @@ int main() {
     knot::runtime_settings.reflection_probe_intensity = 0.75f;
     knot::runtime_settings.sky_ibl_intensity = 0.04f;
     knot::runtime_settings.exposure = 2.0f;
+    knot::runtime_settings.tonemap_mode = knot::ToneMapMode::Neutral;
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
     camera->speed = 0.008f;
@@ -151,6 +174,11 @@ int main() {
                     ev.handled = true;
                 }
 
+                if (ev.key == knot::ScanCode::T) {
+                    cycleToneMapMode();
+                    ev.handled = true;
+                }
+
                 keys[ev.key] = true;
             } else if (ev.action == knot::KeyState::RELEASE) {
                 keys[ev.key] = false;
@@ -205,18 +233,18 @@ int main() {
     });
 
     engine.setRenderLoopCallback([&](float) {
+        auto* windowHandle = engine.getWindow().getHandle();
         knot::utility::drawText(12, 12, "FPS: " + std::to_string(fps));
         knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::runtime_settings.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
         knot::utility::drawText(12, 52, "SSR: " + std::string(knot::runtime_settings.ssr ? "ON (H)" : "OFF (H)"));
         knot::utility::drawText(12, 72, "Reflection probe: " + std::string(knot::runtime_settings.reflection_probe ? "ON (P)" : "OFF (P)"));
         knot::utility::drawText(12, 92, "Probe intensity: " + std::to_string(knot::runtime_settings.reflection_probe_intensity));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 112, 192, knot::runtime_settings.reflection_probe_intensity, 0.0f, 5.0f);
-        knot::utility::drawText(12, 136, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 156, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 180, "Reset bias"))
-            knot::runtime_settings.point_shadow_bias = 0.008f;
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 204, "Recapture probe (R)"))
-            knot::Renderer::get().captureReflectionProbe(scene);
+        knot::utility::drawSlider(windowHandle, 12, 112, 192, knot::runtime_settings.reflection_probe_intensity, 0.0f, 2.0f);
+        knot::utility::drawText(12, 136, "Exposure: " + std::to_string(knot::runtime_settings.exposure));
+        knot::utility::drawSlider(windowHandle, 12, 156, 192, knot::runtime_settings.exposure, 0.1f, 4.0f);
+        knot::utility::drawText(12, 180, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
+        if (knot::utility::drawButton(windowHandle, 12, 200, "Cycle tonemap (T)"))
+            cycleToneMapMode();
     });
 
     engine.setScene(scene);

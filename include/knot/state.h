@@ -8,6 +8,8 @@ namespace knot {
 
 class Engine;
 
+enum class ToneMapMode : int { ACES = 0, AgX = 1, Neutral = 2, Reinhard = 3 };
+
 /**
  * @brief Startup and initialization configuration for the engine.
  *
@@ -208,6 +210,9 @@ struct RuntimeSettings {
 
     /** @brief Exposure multiplier applied once during final tone mapping. */
     float exposure = 1.0f;
+
+    /** @brief Tone mapping operator applied in the final tone-map pass. */
+    ToneMapMode tonemap_mode = ToneMapMode::Neutral;
 
     /** @brief Minimum directional-shadow depth bias in normalized depth units.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f.
