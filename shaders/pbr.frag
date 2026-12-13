@@ -230,30 +230,40 @@ float calcPointShadow(int index, vec3 normal, vec3 lightDir) {
 
     vec3 direction = fromLight / distanceToLight;
 
-    // Slope-Scaled World-Space Bias
+    // Slope-Scaled World-Space Bias + Cubemap Texel Footprint Bias
     float cosTheta = clamp(dot(normal, lightDir), 0.0, 1.0);
+    float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+    float texelSize = 1.0 / float(textureSize(pointShadowMap, 0).x);
 
     float baseBias = pointShadowBias;
     float slopeBias = pointShadowSlopeBias * (1.0 - cosTheta);
-    float worldBias = baseBias + slopeBias;
-
-    float compareDepth = clamp((distanceToLight - worldBias) / farPlane, 0.0, 1.0);
+    // Cover the discrete depth step across 1 cubemap texel at grazing angles
+    float texelDepthBias = distanceToLight * texelSize * 2.0 * (sinTheta / max(cosTheta, 0.08));
+    float worldBias = baseBias + slopeBias + texelDepthBias;
 
     // PCF Sampling
     vec3 up = abs(direction.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 tangent = normalize(cross(up, direction));
     vec3 bitangent = cross(direction, tangent);
-
-    float texelSize = 1.0 / float(textureSize(pointShadowMap, 0).x);
+    float planeNumerator = dot(fromLight, normal);
 
     float shadow = 0.0;
     int pcfSteps = clamp(shadowPCFSteps, 0, 4);
     int sampleCount = 0;
     for (int x = -pcfSteps; x <= pcfSteps; ++x) {
         for (int y = -pcfSteps; y <= pcfSteps; ++y) {
-            vec3 sampleDirection = direction + (tangent * float(x) + bitangent * float(y)) * (texelSize * 1.5);
+            vec3 sampleDir = normalize(direction + (tangent * float(x) + bitangent * float(y)) * (texelSize * 1.5));
 
-            float lightFactor = texture(pointShadowMap, vec4(sampleDirection, float(shadowLayer)), compareDepth);
+            float denom = dot(sampleDir, normal);
+            float sampleDist = distanceToLight;
+            if (denom < -0.001 && planeNumerator < 0.0) {
+                float projectedDist = planeNumerator / denom;
+                // Keep (sampleDist - worldBias) <= distanceToLight so taps never self-occlude
+                sampleDist = clamp(projectedDist, distanceToLight - worldBias * 2.0, distanceToLight + worldBias);
+            }
+
+            float sampleCompareDepth = clamp((sampleDist - worldBias) / farPlane, 0.0, 1.0);
+            float lightFactor = texture(pointShadowMap, vec4(sampleDir, float(shadowLayer)), sampleCompareDepth);
             shadow += (1.0 - lightFactor);
             ++sampleCount;
         }
@@ -367,8 +377,9 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     float currentDepth = projCoords.z;
     float normalLightAlignment = clamp(dot(normal, lightDir), 0.0, 1.0);
 
-    float bias = max(dirShadowSlopeBias * (1.0 - normalLightAlignment), dirShadowBias);
-    vec2 texelSize = csmEnabled ? 1.0 / vec2(textureSize(csmShadowMap, 0).xy) : 1.0 / vec2(textureSize(legacyShadowMap, 0));
+    float texelSize = csmEnabled ? 1.0 / vec2(textureSize(csmShadowMap, 0).xy) : 1.0 / vec2(textureSize(legacyShadowMap, 0));
+    float receiverTexelStep = dot(abs(dz_duv), texelSize) * 0.75;
+    float bias = max(dirShadowSlopeBias * (1.0 - normalLightAlignment), dirShadowBias) + receiverTexelStep;
 
     if (!pcssEnabled) {
         // Classic grid PCF
