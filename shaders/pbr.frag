@@ -133,6 +133,7 @@ uniform samplerCube prefilterMap;
 uniform samplerCube reflectionProbeIrradianceMap;
 uniform samplerCube reflectionProbePrefilterMap;
 uniform bool reflectionProbeEnabled;
+uniform float reflectionProbeIntensity;
 uniform vec3 reflectionProbePosition;
 uniform vec3 reflectionProbeBoundsMin;
 uniform vec3 reflectionProbeBoundsMax;
@@ -552,7 +553,7 @@ void main() {
 
     vec3 irradiance = texture(irradianceMap, N).rgb;
     if (probeWeight > 0.0) {
-        irradiance = mix(irradiance, texture(reflectionProbeIrradianceMap, N).rgb, probeWeight);
+        irradiance = mix(irradiance, texture(reflectionProbeIrradianceMap, N).rgb * reflectionProbeIntensity, probeWeight);
     }
     vec3 diffuseIBL = irradiance * albedo;
 
@@ -561,7 +562,9 @@ void main() {
     if (probeWeight > 0.0) {
         vec3 localReflectionDirection = boxProjectedDirection(FragPos, R);
         prefilteredColor =
-            mix(prefilteredColor, textureLod(reflectionProbePrefilterMap, localReflectionDirection, roughness * maxReflectionLOD).rgb, probeWeight);
+            mix(prefilteredColor,
+                textureLod(reflectionProbePrefilterMap, localReflectionDirection, roughness * maxReflectionLOD).rgb * reflectionProbeIntensity,
+                probeWeight);
     }
     vec2 brdf = texture(brdfLUT, vec2(NoV, roughness)).rg;
 
@@ -573,15 +576,7 @@ void main() {
     vec2 screenUV = gl_FragCoord.xy / vec2(textureSize(ssaoMap, 0));
     float ssao = ssaoEnabled ? texture(ssaoMap, screenUV).r : 1.0;
     vec3 diffuseSSGI = ssgiEnabled ? sampleEdgeAwareSSGI(screenUV) * albedo : vec3(0.0);
-    vec4 ssr = ssrEnabled ? texture(ssrMap, screenUV) : vec4(0.0);
-    float roughnessFade = 1.0 - smoothstep(0.4, 0.6, roughness);
-    float ssrWeight = clamp(max(ssrIntensity, 0.0) * roughnessFade, 0.0, 1.0);
-    float ssrMask = smoothstep(0.0, 1.0, ssr.a) * ssrWeight;
-    vec3 brdfSpecular = F_ibl * brdf.x + brdf.y;
-    vec3 finalSpecular = mix(specularIBL, ssr.rgb * brdfSpecular, ssrMask);
-    float diffuseOcclusion = ao * ssao;
-    float specularOcclusion = mix(1.0, diffuseOcclusion, 0.5);
-    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) * diffuseOcclusion + finalSpecular * specularOcclusion) * ambientIntensity;
+    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) + specularIBL) * ao * ambientIntensity * ssao;
 
     vec3 finalColor = ambient + directLighting;
 

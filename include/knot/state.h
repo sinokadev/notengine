@@ -180,6 +180,9 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps). */
     bool reflection_probe = false;
 
+    /** @brief Scales local reflection-probe IBL contribution independently of global ambient lighting. */
+    float reflection_probe_intensity = 1.0f;
+
     /** @brief Ambient IBL intensity and skybox exposure scale.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float ambient = 1.0f;

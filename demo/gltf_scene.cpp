@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -55,8 +56,9 @@ int main() {
         scene.getLightManager().registerLight(pl);
     }
 
-    knot::runtime_settings.ambient = 5.0f;
+    knot::runtime_settings.ambient = 7.0f;
     knot::runtime_settings.reflection_probe = true;
+    knot::runtime_settings.reflection_probe_intensity = 8.0f;
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
     camera->speed = 0.008f;
@@ -75,7 +77,6 @@ int main() {
     if (!knot::Renderer::get().captureReflectionProbe(scene)) {
         std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
     }
-
     std::unordered_map<knot::ScanCode, bool> keys;
     float lastX = 640.0f;
     float lastY = 360.0f;
@@ -207,11 +208,13 @@ int main() {
         knot::utility::drawText(12, 32, "SSGI only: " + std::string(knot::runtime_settings.ssgi_debug_view ? "ON (V)" : "OFF (V)"));
         knot::utility::drawText(12, 52, "SSR: " + std::string(knot::runtime_settings.ssr ? "ON (H)" : "OFF (H)"));
         knot::utility::drawText(12, 72, "Reflection probe: " + std::string(knot::runtime_settings.reflection_probe ? "ON (P)" : "OFF (P)"));
-        knot::utility::drawText(12, 92, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
-        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 112, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 136, "Reset bias"))
+        knot::utility::drawText(12, 92, "Probe intensity: " + std::to_string(knot::runtime_settings.reflection_probe_intensity));
+        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 112, 192, knot::runtime_settings.reflection_probe_intensity, 0.0f, 5.0f);
+        knot::utility::drawText(12, 136, "Point shadow bias: " + std::to_string(knot::runtime_settings.point_shadow_bias));
+        knot::utility::drawSlider(engine.getWindow().getHandle(), 12, 156, 192, knot::runtime_settings.point_shadow_bias, 0.0f, 0.1f);
+        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 180, "Reset bias"))
             knot::runtime_settings.point_shadow_bias = 0.008f;
-        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 160, "Recapture probe (R)"))
+        if (knot::utility::drawButton(engine.getWindow().getHandle(), 12, 204, "Recapture probe (R)"))
             knot::Renderer::get().captureReflectionProbe(scene);
     });
 

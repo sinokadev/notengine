@@ -58,7 +58,9 @@ glm::quat readQuat(const nlohmann::json& parent, const char* key) {
     return glm::quat(v[0], v[1], v[2], v[3]);
 }
 
-unsigned int createCubeMapFromHDR(const std::string& path) {
+unsigned int
+createCubeMapFromHDR(const std::string& path) { // 나중에 path 대신 텍스쳐 클래스나 텍스쳐 아이디 입력받도록 하고 path에서 부터 불러오는건 별도 함수로
+                                                // 분리하거나 애초에 이걸 사용하는 클래스 또한 텍스쳐 아이디나 객체를 입력받도록
     const unsigned int hdrTexture = loadHDRTexture(path);
     if (hdrTexture == 0) {
         return 0;
@@ -174,6 +176,19 @@ bool Scene::loadProbeHDRMap(const std::string& path) {
     const unsigned int newProbeCubeMap = createCubeMapFromHDR(path);
     if (newProbeCubeMap == 0) {
         std::cerr << "[Error] Failed to create probe cubemap from HDR: " << path << '\n';
+        return false;
+    }
+
+    if (probeCubeMap != 0 && probeCubeMap != cubeMap)
+        glDeleteTextures(1, &probeCubeMap);
+
+    probeCubeMap = newProbeCubeMap;
+    return true;
+}
+
+bool Scene::setProbeSolidColor(glm::vec3 color) {
+    const unsigned int newProbeCubeMap = createSolidColorCubeMap(color);
+    if (newProbeCubeMap == 0) {
         return false;
     }
 

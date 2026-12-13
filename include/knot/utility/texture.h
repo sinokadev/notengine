@@ -17,6 +17,11 @@ unsigned int createSolidColorTexture(glm::vec3 color);
  *  @return The OpenGL texture ID. */
 unsigned int createTexture(unsigned char* data, int width, int height, GLenum format);
 
+/** @brief Generates a solid-color cubemap.
+ *  @param color RGB color
+ */
+unsigned int createSolidColorCubeMap(glm::vec3 color);
+
 /** @brief Loads an image as an RGBA 2D texture.
  *  @return The texture ID, or a magenta fallback texture if loading fails. */
 unsigned int loadTextureFromFile(const std::string& path);

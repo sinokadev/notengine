@@ -89,6 +89,9 @@ public:
     /** @brief Loads a separate HDR sky cubemap used only when capturing the local reflection probe. */
     bool loadProbeHDRMap(const std::string& path);
 
+    /** @brief Create and configure a separate, solid-color HDR skymap to be used exclusively when capturing local reflection probes. */
+    bool setProbeSolidColor(glm::vec3 color);
+
     /** @brief Returns the environment cubemap texture ID. */
     unsigned int getCubeMap() const {
         return cubeMap;

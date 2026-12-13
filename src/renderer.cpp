@@ -1538,6 +1538,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         glBindTexture(GL_TEXTURE_CUBE_MAP, probeReady ? probe->prefilterMap : scene.getPrefilterMap());
         shader->set("reflectionProbePrefilterMap", 15);
         shader->set("reflectionProbeEnabled", probeReady);
+        shader->set("reflectionProbeIntensity", sanitizeNonNegative(runtime_settings.reflection_probe_intensity, 1.0f));
         if (probeReady) {
             shader->set("reflectionProbePosition", probe->position);
             shader->set("reflectionProbeBoundsMin", probe->boundsMin);

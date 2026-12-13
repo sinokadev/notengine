@@ -100,4 +100,24 @@ unsigned int loadHDRTexture(const std::string& path) {
     stbi_image_free(data);
     return textureID;
 }
+
+unsigned int createSolidColorCubeMap(glm::vec3 color) {
+    unsigned int cubeMapID;
+    glGenTextures(1, &cubeMapID);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMapID);
+
+    float pixelData[3] = {color.r, color.g, color.b};
+
+    for (unsigned int i = 0; i < 6; ++i) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 1, 1, 0, GL_RGB, GL_FLOAT, pixelData);
+    }
+
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return cubeMapID;
+}
 } // namespace knot
