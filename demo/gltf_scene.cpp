@@ -32,15 +32,26 @@ const char* toneMapModeName(knot::ToneMapMode mode) {
         return "Neutral";
     case knot::ToneMapMode::Reinhard:
         return "Reinhard";
+    case knot::ToneMapMode::HableFilmic:
+        return "HableFilmic";
+    case knot::ToneMapMode::Lottes:
+        return "Lottes";
+    case knot::ToneMapMode::Uchimura:
+        return "Uchimura";
+    case knot::ToneMapMode::Linear:
+        return "Linear";
+    case knot::ToneMapMode::SoftLegacy:
+        return "SoftLegacy";
     }
     return "Unknown";
 }
 
 void cycleToneMapMode() {
-    const int next = (static_cast<int>(knot::runtime_settings.tonemap_mode) + 1) % 4;
+    const int next = (static_cast<int>(knot::runtime_settings.tonemap_mode) + 1) % 9;
     knot::runtime_settings.tonemap_mode = static_cast<knot::ToneMapMode>(next);
     std::cout << "[Info] Tonemap mode: " << toneMapModeName(knot::runtime_settings.tonemap_mode) << '\n';
 }
+
 } // namespace
 
 int main() {

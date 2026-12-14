@@ -6,7 +6,7 @@ uniform sampler2D u_InputTex;
 uniform float u_Exposure;
 uniform int u_TonemapMode;
 
-// 0: ACES
+// 0: ACES (Narkowicz)
 vec3 toneMapACES(vec3 color) {
     const float a = 2.51;
     const float b = 0.03;
@@ -28,13 +28,11 @@ vec3 toneMapAgX(vec3 color) {
     const float maxEv = 4.026069;
     color = clamp((log2(color) - minEv) / (maxEv - minEv), 0.0, 1.0);
 
-    // 6th-order polynomial contrast curve
     vec3 x2 = color * color;
     vec3 x4 = x2 * x2;
     color = +15.5 * x4 * x2 - 40.14 * x4 * color + 31.96 * x4 - 6.868 * x2 * color + 0.4298 * x2 + 0.1191 * color - 0.00232;
 
     color = clamp(agxInverse * color, 0.0, 1.0);
-    // AgX curve already includes display-like shoulder, linearize before final 1/2.2
     return pow(color, vec3(2.2));
 }
 
@@ -65,19 +63,132 @@ vec3 toneMapReinhard(vec3 color) {
     return color / (color + vec3(1.0));
 }
 
+// 4: Hable Filmic (Uncharted 2)
+vec3 hablefilmicPartial(vec3 x) {
+    const float A = 0.15;
+    const float B = 0.50;
+    const float C = 0.10;
+    const float D = 0.20;
+    const float E = 0.02;
+    const float F = 0.30;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
+}
+
+vec3 toneMapHableFilmic(vec3 color) {
+    const float exposureBias = 2.0;
+    const float W = 11.2;
+    vec3 curr = hablefilmicPartial(color * exposureBias);
+    vec3 whiteScale = vec3(1.0) / hablefilmicPartial(vec3(W));
+    return clamp(curr * whiteScale, 0.0, 1.0);
+}
+
+// 5: Timothy Lottes
+vec3 toneMapLottes(vec3 color) {
+    const vec3 a = vec3(1.6);
+    const vec3 d = vec3(0.977);
+    const vec3 hdrMax = vec3(8.0);
+    const vec3 midIn = vec3(0.18);
+    const vec3 midOut = vec3(0.267);
+
+    const vec3 b = (-pow(midIn, a) + pow(hdrMax, a) * midOut) / ((pow(hdrMax, a * d) - pow(midIn, a * d)) * midOut);
+    const vec3 c =
+        (pow(hdrMax, a * d) * pow(midIn, a) - pow(hdrMax, a) * pow(midIn, a * d) * midOut) / ((pow(hdrMax, a * d) - pow(midIn, a * d)) * midOut);
+
+    return pow(color, a) / (pow(color, a * d) * b + c);
+}
+
+// 6: Uchimura (Gran Turismo)
+vec3 uchimuraChannel(vec3 x) {
+    const float P = 1.0;  // max display brightness
+    const float a = 1.0;  // contrast
+    const float m = 0.22; // linear section start
+    const float l = 0.4;  // linear section length
+    const float c = 1.33; // black tightness
+    const float b = 0.0;  // pedestal
+
+    float l0 = ((P - m) * l) / a;
+    float S0 = m + l0;
+    float S1 = m + a * l0;
+    float C2 = (a * P) / (P - S1);
+    float CP = -C2 / P;
+
+    vec3 w0 = vec3(1.0) - smoothstep(vec3(0.0), vec3(m), x);
+    vec3 w2 = step(vec3(m + l0), x);
+    vec3 w1 = vec3(1.0) - w0 - w2;
+
+    vec3 T = vec3(m) * pow(x / vec3(m), vec3(c)) + vec3(b);
+    vec3 S = vec3(P) - (vec3(P) - vec3(S1)) * exp(CP * (x - vec3(S0)));
+    vec3 L = vec3(m) + vec3(a) * (x - vec3(m));
+
+    return T * w0 + L * w1 + S * w2;
+}
+
+vec3 toneMapUchimura(vec3 color) {
+    return clamp(uchimuraChannel(color), 0.0, 1.0);
+}
+
+// 8: SoftLegacy - Tonemap 도입 이전 색감 재현
+vec3 toneMapSoftLegacy(vec3 color) {
+    color = max(color, vec3(0.0));
+
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(vec3(luma), color, 1.18);
+
+    color = pow(color, vec3(0.95));
+
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+
+    vec3 mapped = (color * (a * color + b)) / (color * (c * color + d) + e);
+
+    mapped = clamp(mapped, 0.0, 1.0);
+
+    float peak = max(mapped.r, max(mapped.g, mapped.b));
+    float soft = smoothstep(0.68, 1.10, peak);
+
+    vec3 reinhard = mapped / (mapped + vec3(0.35));
+
+    mapped = mix(mapped, reinhard, soft * 0.50);
+
+    return mapped;
+}
+
 void main() {
     vec4 hdr = texture(u_InputTex, v_TexCoord);
     vec3 exposed = max(hdr.rgb * u_Exposure, vec3(0.0));
 
     vec3 mapped;
-    if (u_TonemapMode == 1) {
+    switch (u_TonemapMode) {
+    case 1:
         mapped = toneMapAgX(exposed);
-    } else if (u_TonemapMode == 2) {
+        break;
+    case 2:
         mapped = toneMapNeutral(exposed);
-    } else if (u_TonemapMode == 3) {
+        break;
+    case 3:
         mapped = toneMapReinhard(exposed);
-    } else {
+        break;
+    case 4:
+        mapped = toneMapHableFilmic(exposed);
+        break;
+    case 5:
+        mapped = toneMapLottes(exposed);
+        break;
+    case 6:
+        mapped = toneMapUchimura(exposed);
+        break;
+    case 7:
+        mapped = clamp(exposed, 0.0, 1.0);
+        break;
+    case 8:
+        mapped = toneMapSoftLegacy(exposed);
+        break;
+    default:
         mapped = toneMapACES(exposed);
+        break;
     }
 
     FragColor = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), hdr.a);

@@ -8,7 +8,7 @@ namespace knot {
 
 class Engine;
 
-enum class ToneMapMode : int { ACES = 0, AgX = 1, Neutral = 2, Reinhard = 3 };
+enum class ToneMapMode : int { ACES = 0, AgX = 1, Neutral = 2, Reinhard = 3, HableFilmic = 4, Lottes = 5, Uchimura = 6, Linear = 7, SoftLegacy = 8 };
 
 /**
  * @brief Startup and initialization configuration for the engine.
