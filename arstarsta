@@ -1,0 +1,19 @@
+## 0.2.4 후속 수정 사항 (2026-12-0005)
+
+- [ ] **테스트 종료 코드 반전 버그 수정 (`demo/test_point_shadows.cpp`, `demo/test_seno_gltf.cpp`)**
+  - `int result = 0;` (성공 시 `0`, 예외 발생 시 `1`)을 반환하는 기존 로직이 `return result ? 0 : 1;`로 치환되어 종료 코드가 뒤집혔음.
+  - 두 파일 모두 `return result;`로 복구할 것.
+
+- [ ] **Release 빌드 대비 테스트 검증 강화 (`tests/error_contract.cpp`)**
+  - `<cassert>`의 `assert()`만 사용하고 있어 `Release` 프리셋(`-DNDEBUG`) 빌드 시 모든 검증이 제거됨.
+  - `NDEBUG`와 무관하게 동작하는 자체 `require(cond, msg)` 헬퍼 함수로 교체할 것.
+
+- [ ] **`Scene::loadSeno()`의 `clear()` 호출 순서 조정 (`src/scene.cpp`)**
+  - 현재 `hasHDRSky`일 때 `loadHDRMap(skyPath)`가 `clear()` 이후에 호출되어, HDR 파일 경로가 잘못된 경우 기존 씬이 먼저 날아감.
+  - 가능하면 `loadHDRMap` 검증/로딩도 `clear()` 이전 단계로 이동해 원자성(atomicity)을 맞출 것.
+
+- [ ] **데모 코드 에러 메시지 출력 보강 (`demo/spatial_audio.cpp`, `demo/demo.cpp`, `demo/particle_rain.cpp`)**
+  - `static_cast<bool>(...)`로 성공 여부만 체크하고 `.error().message`를 버리는 호출부를 수정해, 실패 시 반환된 `Error::message`를 `std::cerr`로 출력하도록 통일할 것.
+
+- [ ] **(추후 과제) 셰이더 컴파일/링크 상세 로그 전달 (`src/manager.cpp`, `Shader`)**
+  - `ShaderManager::createShaderImpl()`에서 `shader->isValid()` 실패 시 `"Shader creation failed"` 대신 실제 OpenGL 셰이더 컴파일/링크 로그가 `Error::message`에 담기도록 개선할 것.
