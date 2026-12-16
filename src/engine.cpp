@@ -1,13 +1,10 @@
 #include <knot/engine.h>
 #include <knot/manager.h>
-#include <knot/version.h>
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 
 #include "splash.h"
-
-#include <iostream>
 
 namespace knot {
 
@@ -15,16 +12,14 @@ Engine::~Engine() {
     shutdown();
 }
 
-bool Engine::init(int width, int height, const std::string& title, const EngineConfig& config, const std::string& sourceRoot) {
+VoidResult Engine::init(int width, int height, const std::string& title, const EngineConfig& config, const std::string& sourceRoot) {
     if (initialized) {
-        std::cerr << "[Error] Engine is already initialized" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Engine is already initialized"));
     }
 
     std::string configError;
     if (!validateEngineConfig(config, &configError)) {
-        std::cerr << "[Error] Invalid EngineConfig: " << configError << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid EngineConfig: " + configError));
     }
 
     EngineConfigStore::instance = config;
@@ -34,28 +29,27 @@ bool Engine::init(int width, int height, const std::string& title, const EngineC
     this->height = height;
     this->title = title;
 
-    std::cout << "[Info] Not Engine v" << GAME_VERSION_STRING << " by sinoka.dev and Not Engine Community" << std::endl;
-
-    std::cout << "[Info] Init..." << std::endl;
-
     if (!sourceRoot.empty()) {
         setSourceRoot(sourceRoot);
     } else {
         getSourceRoot();
     }
 
-    if (!window.init(width, height, title)) {
-        return false;
+    auto windowResult = window.init(width, height, title);
+    if (!windowResult) {
+        return windowResult;
     }
 
-    if (!window.active()) {
+    auto contextResult = window.active();
+    if (!contextResult) {
         shutdown();
-        return false;
+        return contextResult;
     }
 
-    if (!Renderer::get().init(window.getProcAddress())) {
+    auto rendererResult = Renderer::get().init(window.getProcAddress());
+    if (!rendererResult) {
         shutdown();
-        return false;
+        return rendererResult;
     }
 
     window.setResizeCallback([this](int framebufferWidth, int framebufferHeight) {
@@ -98,8 +92,10 @@ bool Engine::init(int width, int height, const std::string& title, const EngineC
     window.enableVsync();
     initialized = true;
 
-    if (!window.active()) {
-        return true;
+    contextResult = window.active();
+    if (!contextResult) {
+        shutdown();
+        return contextResult;
     }
 
     const int initialFrames = 2;
@@ -113,18 +109,16 @@ bool Engine::init(int width, int height, const std::string& title, const EngineC
         window.loop();
     }
 
-    return true;
+    return {};
 }
 
-int Engine::run() {
+VoidResult Engine::run() {
     if (!initialized) {
-        std::cerr << "[Error] Engine is not initialized" << std::endl;
-        return 1;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Engine is not initialized"));
     }
 
     if (!scene) {
-        std::cerr << "[Error] Engine cannot run without a Scene registered." << std::endl;
-        return 1;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Engine cannot run without a Scene registered"));
     }
 
     lastFrame = glfwGetTime();
@@ -139,14 +133,18 @@ int Engine::run() {
 
         update();
         processTimer();
-        render();
+        auto renderResult = render();
+        if (!renderResult) {
+            shutdown();
+            return renderResult;
+        }
         window.loop();
         setMakingMusic(true);
     }
 
     shutdown();
 
-    return 0;
+    return {};
 }
 
 void Engine::shutdown() {
@@ -177,13 +175,13 @@ void Engine::shutdown() {
     }
 }
 
-bool Engine::init(int width, int height, const std::string& title, const std::string& sourceRoot, const EngineConfig& config) {
+VoidResult Engine::init(int width, int height, const std::string& title, const std::string& sourceRoot, const EngineConfig& config) {
     return init(width, height, title, config, sourceRoot);
 }
 
-bool Engine::saveScreenshot(const std::string& path, int width, int height) {
+VoidResult Engine::saveScreenshot(const std::string& path, int width, int height) {
     if (!initialized) {
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Engine is not initialized"));
     }
 
     return Renderer::get().saveScreenshot(path, width, height);
@@ -197,14 +195,18 @@ void Engine::update() {
     scene->update(deltaTime);
 }
 
-void Engine::render() {
+VoidResult Engine::render() {
     glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight());
-    Renderer::get().renderScene(*scene, getAspectRatio());
+    auto renderResult = Renderer::get().renderScene(*scene, getAspectRatio());
+    if (!renderResult) {
+        return renderResult;
+    }
     if (renderLoopCallback) {
         renderLoopCallback(deltaTime);
     }
+    return {};
 }
 
 void Engine::processTimer() {
@@ -225,9 +227,8 @@ Window& Engine::getWindow() {
     return window;
 }
 
-bool Engine::setScene(Scene& s) {
+void Engine::setScene(Scene& s) {
     scene = &s;
-    return true;
 }
 
 int Engine::after(int interval, uint32_t eventCode, std::any eventData) {

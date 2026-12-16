@@ -11,11 +11,21 @@ project(NotEngine VERSION "${NOTENGINE_VERSION}" LANGUAGES C CXX)
 include(GNUInstallDirs)
 
 # C++ Standard configuration
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+    message(FATAL_ERROR "Not Engine requires GCC 14 or newer for C++23 std::expected")
+endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)
+    message(FATAL_ERROR "Not Engine requires Clang 17 or newer for C++23 std::expected")
+endif()
+if(MSVC AND MSVC_VERSION LESS 1937)
+    message(FATAL_ERROR "Not Engine requires MSVC 19.37 or newer for C++23 std::expected")
+endif()
 
 if(MSVC)
     add_compile_options(/utf-8)
@@ -156,6 +166,11 @@ foreach(demo_src ${DEMO_SOURCES})
 endforeach()
 
 add_custom_target(notengine_demos DEPENDS ${NOTENGINE_DEMO_TARGETS})
+
+enable_testing()
+add_executable(error_contract_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/error_contract.cpp")
+target_link_libraries(error_contract_test PRIVATE notengine)
+add_test(NAME error_contract COMMAND error_contract_test)
 
 # Install configuration
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")

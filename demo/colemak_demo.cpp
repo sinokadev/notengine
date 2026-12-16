@@ -73,7 +73,15 @@ int main() {
     knot::runtime_settings.is_colemak = true;
 
     knot::Window window;
-    if (!window.init(480, 160, "Colemak Input Check") || !window.active()) {
+    auto initResult = window.init(480, 160, "Colemak Input Check");
+    if (!initResult) {
+        std::cerr << initResult.error().message << std::endl;
+        return 1;
+    }
+
+    auto activeResult = window.active();
+    if (!activeResult) {
+        std::cerr << activeResult.error().message << std::endl;
         return 1;
     }
 

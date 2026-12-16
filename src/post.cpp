@@ -70,27 +70,31 @@ VignetteOptions sanitizeVignetteOptions(const VignetteOptions& options) {
 
 std::shared_ptr<Shader> loadInternalShader(const char* fragmentPath, const char* name) {
     auto source = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + fragmentPath);
-    return ShaderManager::get().createInternalShader(source, name);
+    auto result = ShaderManager::get().createInternalShader(source, name);
+    return result ? *result : nullptr;
 }
 
-template <typename PassType, typename OptionsType> bool enablePass(const char* key, const OptionsType& options, PostProcessStage stage) {
+template <typename PassType, typename OptionsType> VoidResult enablePass(const char* key, const OptionsType& options, PostProcessStage stage) {
     Renderer& renderer = Renderer::get();
     if (IPostProcessPass* existing = renderer.findPostProcessPass(key)) {
         if (auto* typedPass = dynamic_cast<PassType*>(existing)) {
             typedPass->setOptions(options);
-            return true;
+            return {};
         }
-        renderer.removePostProcessPass(existing);
+        auto removeResult = renderer.removePostProcessPass(existing);
+        if (!removeResult) {
+            return removeResult;
+        }
     }
 
     return renderer.addPostProcessPass(std::make_unique<PassType>(options), stage, key);
 }
 
-template <typename PassType> bool disablePass(const char* key) {
+template <typename PassType> VoidResult disablePass(const char* key) {
     Renderer& renderer = Renderer::get();
     IPostProcessPass* existing = renderer.findPostProcessPass(key);
     if (!existing || !dynamic_cast<PassType*>(existing)) {
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotFound, "Post-process pass is not registered"));
     }
     return renderer.removePostProcessPass(existing);
 }
@@ -574,35 +578,35 @@ const BloomOptions& BloomPass::getOptions() const {
     return impl->options;
 }
 
-bool enableBloom(const BloomOptions& options) {
+VoidResult enableBloom(const BloomOptions& options) {
     return enablePass<BloomPass>(bloomPassKey, options, PostProcessStage::PreTonemap);
 }
 
-bool disableBloom() {
+VoidResult disableBloom() {
     return disablePass<BloomPass>(bloomPassKey);
 }
 
-bool enableFxaa(const FxaaOptions& options) {
+VoidResult enableFxaa(const FxaaOptions& options) {
     return enablePass<FxaaPass>(fxaaPassKey, options, PostProcessStage::PostTonemap);
 }
 
-bool disableFxaa() {
+VoidResult disableFxaa() {
     return disablePass<FxaaPass>(fxaaPassKey);
 }
 
-bool enableGodRays(const GodRaysOptions& options) {
+VoidResult enableGodRays(const GodRaysOptions& options) {
     return enablePass<GodRaysPass>(godRaysPassKey, options, PostProcessStage::PreTonemap);
 }
 
-bool disableGodRays() {
+VoidResult disableGodRays() {
     return disablePass<GodRaysPass>(godRaysPassKey);
 }
 
-bool enableVignette(const VignetteOptions& options) {
+VoidResult enableVignette(const VignetteOptions& options) {
     return enablePass<VignettePass>(vignettePassKey, options, PostProcessStage::PostTonemap);
 }
 
-bool disableVignette() {
+VoidResult disableVignette() {
     return disablePass<VignettePass>(vignettePassKey);
 }
 

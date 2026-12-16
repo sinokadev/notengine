@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 
+#include <knot/error.h>
 #include <knot/renderer.h>
 #include <knot/state.h>
 #include <knot/window.h>
@@ -56,9 +57,9 @@ public:
      * @param config Startup engine configuration validated and stored as read-only for this run.
      * @param sourceRoot The game source root used to locate game-owned files.
      *
-     * @return true if initialization succeeds, false if config is invalid or initialization fails.
+     * @return Success or an initialization error.
      */
-    bool init(int width, int height, const std::string& title, const EngineConfig& config = {}, const std::string& sourceRoot = "");
+    VoidResult init(int width, int height, const std::string& title, const EngineConfig& config = {}, const std::string& sourceRoot = "");
 
     /**
      * @brief Initializes the engine with an explicit game source root and startup configuration.
@@ -69,9 +70,9 @@ public:
      * @param sourceRoot The game source root used to locate game-owned files.
      * @param config Startup engine configuration validated and stored as read-only for this run.
      *
-     * @return true if initialization succeeds, false if config is invalid or initialization fails.
+     * @return Success or an initialization error.
      */
-    bool init(int width, int height, const std::string& title, const std::string& sourceRoot, const EngineConfig& config = {});
+    VoidResult init(int width, int height, const std::string& title, const std::string& sourceRoot, const EngineConfig& config = {});
 
     /**
      * @brief Runs the main engine loop.
@@ -81,10 +82,9 @@ public:
      *
      * A Scene must be registered with setScene() before calling this method.
      *
-     * @return 0 if the engine exits normally, or 1 if the engine was
-     * not initialized or no scene was registered.
+     * @return Success or a runtime precondition error.
      */
-    int run();
+    VoidResult run();
 
     /**
      * @brief Shuts down the engine.
@@ -108,9 +108,9 @@ public:
      * @param path Output PNG path.
      * @param width Output image width in pixels.
      * @param height Output image height in pixels.
-     * @return false if the engine is not initialized or saving fails.
+     * @return Success or a capture/save error.
      */
-    bool saveScreenshot(const std::string& path, int width, int height);
+    VoidResult saveScreenshot(const std::string& path, int width, int height);
 
     /**
      * @brief Sets the callback executed during the render loop.
@@ -190,9 +190,9 @@ public:
      *
      * @param s The scene to register as the active scene.
      *
-     * @return true after the scene has been registered.
+     * The scene is stored for the next run(); this operation cannot fail.
      */
-    bool setScene(Scene& s);
+    void setScene(Scene& s);
 
     /**
      * @brief Sets the renderer clear color.
@@ -326,7 +326,7 @@ private:
     Scene* scene = nullptr;
 
     void update();
-    void render();
+    VoidResult render();
     void processTimer();
 
     std::function<void(Event&)> eventCallback = nullptr;

@@ -36,14 +36,14 @@ int main() {
     knot::post::enableFxaa();
 
     knot::Audio& audio = knot::Audio::get();
-    const bool audioReady = audio.init();
+    const bool audioReady = static_cast<bool>(audio.init());
     bool reverbAvailable = false;
     bool wavLoaded = false;
     bool mp3Loaded = false;
     if (audioReady) {
         const std::string audioDirectory = knot::getSourceRoot() + "assets/audio/";
-        wavLoaded = audio.load(audioDirectory + "test_wav.wav", "spatialWav");
-        mp3Loaded = audio.load(audioDirectory + "test_mp3.mp3", "spatialMp3");
+        wavLoaded = static_cast<bool>(audio.load(audioDirectory + "test_wav.wav", "spatialWav"));
+        mp3Loaded = static_cast<bool>(audio.load(audioDirectory + "test_mp3.mp3", "spatialMp3"));
 
         knot::AudioEnvironment museum;
         museum.reverbEnabled = true;
@@ -57,7 +57,7 @@ int main() {
         museum.reflectionsDelay = 0.03f;
         museum.lateReverbGain = 1.8f;
         museum.lateReverbDelay = 0.045f;
-        reverbAvailable = audio.setEnvironment(museum);
+        reverbAvailable = static_cast<bool>(audio.setEnvironment(museum));
         if (!reverbAvailable) {
             std::cerr << "[Warning] EFX reverb is unavailable; the room will sound dry" << std::endl;
         }
@@ -105,7 +105,7 @@ int main() {
     auto orbitMarker = makeMarker(orbitPosition, {0.9f, 0.15f, 0.8f}, 0.75f);
     bool orbitPlaying = false;
     if (audioReady && wavLoaded) {
-        orbitPlaying = audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
+        orbitPlaying = static_cast<bool>(audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f));
     }
 
     std::cout << "WASD: move | Q/E: down/up | mouse: look | 1-4: toggle fixed emitters | 5: toggle orbiting emitter | R: toggle reverb | X: stop all "
@@ -143,7 +143,8 @@ int main() {
                             audio.stopInGroup(emitter.clip, emitter.group);
                             emitter.playing = false;
                         } else {
-                            emitter.playing = audio.play3D(emitter.clip, emitter.group, emitter.position, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
+                            emitter.playing =
+                                static_cast<bool>(audio.play3D(emitter.clip, emitter.group, emitter.position, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f));
                         }
                     }
                     event.handled = true;
@@ -154,7 +155,8 @@ int main() {
                         audio.stopInGroup("spatialWav", "spatial.orbit");
                         orbitPlaying = false;
                     } else {
-                        orbitPlaying = audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
+                        orbitPlaying =
+                            static_cast<bool>(audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f));
                     }
                     event.handled = true;
                 }
@@ -227,7 +229,7 @@ int main() {
     });
 
     engine.setScene(scene);
-    const int result = engine.run();
+    const auto result = static_cast<bool>(engine.run());
     audio.shutdown();
-    return result;
+    return result ? 0 : 1;
 }

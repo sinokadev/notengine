@@ -5,6 +5,8 @@
 
 #include <glm/vec3.hpp>
 
+#include <knot/error.h>
+
 namespace knot {
 
 /** @brief EFX reverb properties for a shared acoustic environment. */
@@ -67,8 +69,8 @@ public:
     Audio& operator=(Audio&&) = delete;
 
     /** @brief Opens the default OpenAL output device.
-     *  @return true when playback is available. */
-    bool init();
+     *  @return Success or an initialization error. */
+    VoidResult init();
 
     /** @brief Stops playback, releases loaded clips, and closes the device. */
     void shutdown();
@@ -80,9 +82,8 @@ public:
     bool isInitialized() const;
 
     /** @brief Decodes @p path and registers it under @p name.
-     *  @return false for invalid names or paths, duplicate names, decode
-     *  failures, unsupported audio formats, or unavailable audio. */
-    bool load(const std::string& path, const std::string& name);
+     *  @return Success or an error. */
+    VoidResult load(const std::string& path, const std::string& name);
 
     /** @brief Reports whether a clip has been successfully loaded. */
     bool isLoaded(const std::string& name) const;
@@ -93,9 +94,9 @@ public:
      * play concurrently within the same group.
      * @param volume Linear gain in the inclusive range [0, 1].
      * @param pitch Playback rate multiplier greater than zero.
-     * @return false for invalid arguments, missing clips, or unavailable audio.
+     * @return InvalidArgument for invalid input, NotFound for missing clips, or OpenALError for playback failures.
      */
-    bool play(const std::string& name, const std::string& groupName, float volume = 1.0f, float pitch = 1.0f, bool loop = false);
+    VoidResult play(const std::string& name, const std::string& groupName, float volume = 1.0f, float pitch = 1.0f, bool loop = false);
 
     /**
      * @brief Plays a loaded clip from a position in 3D space.
@@ -108,23 +109,23 @@ public:
      * @param referenceDistance Distance at which gain is unaffected by attenuation.
      * @param rolloff Attenuation rate beyond @p referenceDistance.
      * @param maxDistance Maximum distance used by the distance model.
-     * @return false for invalid arguments, missing clips, or unavailable audio.
+     * @return InvalidArgument for invalid input, NotFound for missing clips, or OpenALError for playback failures.
      */
-    bool play3D(const std::string& name, const std::string& groupName, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f,
-                bool loop = false, float referenceDistance = 1.0f, float rolloff = 1.0f, float maxDistance = 100.0f);
+    VoidResult play3D(const std::string& name, const std::string& groupName, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f,
+                      bool loop = false, float referenceDistance = 1.0f, float rolloff = 1.0f, float maxDistance = 100.0f);
 
     /** @brief Sets the OpenAL listener pose, typically from the active camera. */
-    bool setListener(const glm::vec3& position, const glm::vec3& forward, const glm::vec3& up);
+    VoidResult setListener(const glm::vec3& position, const glm::vec3& forward, const glm::vec3& up);
 
     /** @brief Applies the shared EFX reverb environment.
-     *  @return false when the values are invalid, audio is unavailable, or EFX is unsupported. */
-    bool setEnvironment(const AudioEnvironment& environment);
+     *  @return Success or an error. */
+    VoidResult setEnvironment(const AudioEnvironment& environment);
 
     /** @brief Gets the last successfully applied environment, or its defaults. */
     AudioEnvironment getEnvironment() const;
 
     /** @brief Moves every matching positional playback in @p groupName. */
-    void setSourcePosition(const std::string& name, const std::string& groupName, const glm::vec3& position);
+    VoidResult setSourcePosition(const std::string& name, const std::string& groupName, const glm::vec3& position);
 
     /** @brief Stops every active instance of @p name in all groups. */
     void stop(const std::string& name);

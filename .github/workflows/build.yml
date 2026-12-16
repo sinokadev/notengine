@@ -9,6 +9,9 @@ jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
+    env:
+      CC: gcc-14
+      CXX: g++-14
 
     strategy:
       fail-fast: false
@@ -31,6 +34,8 @@ jobs:
             cmake \
             ninja-build \
             build-essential \
+            gcc-14 \
+            g++-14 \
             libglfw3-dev
 
       - name: Configure

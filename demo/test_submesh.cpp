@@ -87,9 +87,14 @@ int main() {
     }
 
     auto shaderSource = std::make_shared<knot::ShaderSource>(knot::AlphaShader::GetSource());
-    auto shader = knot::ShaderManager::get().createShader(shaderSource, "demo.test_submesh");
+    auto shaderResult = knot::ShaderManager::get().createShader(shaderSource, "demo.test_submesh");
+    if (!shaderResult) {
+        std::cerr << "[FAIL] shader creation: " << shaderResult.error().message << "\n";
+        return 1;
+    }
+    auto shader = *shaderResult;
 
-    if (!shader || !testObjIndices(shader))
+    if (!testObjIndices(shader))
         return 1;
 
     // 1. multi-submesh test

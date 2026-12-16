@@ -57,16 +57,36 @@ int main() {
 
         auto obj1 = std::make_shared<knot::Object>();
         obj1->setGroup("heroes");
-        auto id1 = objManager.registerObject(obj1);
+        auto id1r = objManager.registerObject(obj1);
+        if (!id1r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id1 = *id1r;
 
         auto obj2 = std::make_shared<knot::Object>();
-        auto id2 = objManager.registerObject(obj2, "heroes");
+        auto id2r = objManager.registerObject(obj2, "heroes");
+        if (!id2r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id2 = *id2r;
 
         auto obj3 = std::make_shared<knot::Object>();
-        auto id3 = objManager.registerObject(obj3, "monsters");
+        auto id3r = objManager.registerObject(obj3, "monsters");
+        if (!id3r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id3 = *id3r;
 
         auto obj4 = std::make_shared<knot::Object>();
-        auto id4 = objManager.registerObject(obj4); // unassigned initially
+        auto id4r = objManager.registerObject(obj4);
+        if (!id4r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id4 = *id4r; // unassigned initially
 
         assert(obj1->id == id1);
         assert(obj2->id == id2);
@@ -166,7 +186,7 @@ int main() {
 
         knot::Scene scene;
         const std::string scenePath = knot::getSourceRoot() + "assets/scene.seno";
-        bool loaded = scene.loadSeno(scenePath);
+        auto loaded = static_cast<bool>(scene.loadSeno(scenePath));
         assert(loaded);
 
         auto& om = scene.getObjectManager();

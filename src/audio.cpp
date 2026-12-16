@@ -10,9 +10,9 @@
 
 #include <cmath>
 #include <cstdint>
-#include <iostream>
 #include <limits>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -25,17 +25,16 @@ void clearAlErrors() {
     }
 }
 
-void logAlError(const char* operation, ALenum error) {
-    std::cerr << "[Error] OpenAL: " << operation << " failed (error " << error << ')' << std::endl;
+std::string describeAlError(const char* operation, ALenum error) {
+    return std::string("OpenAL: ") + operation + " failed (error " + std::to_string(error) + ")";
 }
 
-void logAlcError(const char* operation, ALCdevice* device) {
-    const ALCenum error = alcGetError(device);
-    std::cerr << "[Error] OpenAL: " << operation << " failed (error " << error << ')' << std::endl;
+std::string describeAlcError(const char* operation, ALCdevice* device) {
+    return std::string("OpenAL: ") + operation + " failed (error " + std::to_string(alcGetError(device)) + ")";
 }
 
-void logMiniaudioError(const char* operation, ma_result result) {
-    std::cerr << "[Error] miniaudio: " << operation << ": " << ma_result_description(result) << std::endl;
+std::string describeMiniaudioError(const char* operation, ma_result result) {
+    return std::string("miniaudio: ") + operation + ": " + ma_result_description(result);
 }
 
 bool isFinite(const glm::vec3& value) {
@@ -86,12 +85,11 @@ struct Audio::Impl {
     std::unordered_map<std::string, Clip> clips;
     std::unordered_map<std::string, PlaybackGroup> groups;
 
-    bool play(const std::string& name, const std::string& groupName, const glm::vec3* position, float volume, float pitch, bool loop,
-              float referenceDistance, float rolloff, float maxDistance) {
+    VoidResult play(const std::string& name, const std::string& groupName, const glm::vec3* position, float volume, float pitch, bool loop,
+                    float referenceDistance, float rolloff, float maxDistance) {
         const auto clip = clips.find(name);
         if (clip == clips.end()) {
-            std::cerr << "[Error] Audio is not loaded: " << name << std::endl;
-            return false;
+            return std::unexpected(make_error(ErrorCode::NotFound, "Audio clip is not loaded: " + name));
         }
 
         auto playback = std::make_unique<Playback>();
@@ -99,13 +97,10 @@ struct Audio::Impl {
         alGenSources(1, &playback->source);
         ALenum error = alGetError();
         if (error != AL_NO_ERROR || playback->source == 0) {
-            if (error != AL_NO_ERROR) {
-                logAlError("source creation", error);
-            } else {
-                std::cerr << "[Error] OpenAL: source creation returned an invalid handle" << std::endl;
-            }
+            const std::string message =
+                error != AL_NO_ERROR ? describeAlError("source creation", error) : "OpenAL: source creation returned an invalid handle";
             releasePlayback(*playback);
-            return false;
+            return std::unexpected(make_error(ErrorCode::OpenALError, message));
         }
 
         const bool spatialized = position != nullptr;
@@ -126,15 +121,15 @@ struct Audio::Impl {
         alSourcePlay(playback->source);
         error = alGetError();
         if (error != AL_NO_ERROR) {
-            logAlError("source playback", error);
+            const std::string message = describeAlError("source playback", error);
             releasePlayback(*playback);
-            return false;
+            return std::unexpected(make_error(ErrorCode::OpenALError, message));
         }
 
         playback->loop = loop;
         playback->spatialized = spatialized;
         groups[groupName].emplace(name, std::move(playback));
-        return true;
+        return {};
     }
 
     void releasePlayback(Playback& playback) {
@@ -145,16 +140,12 @@ struct Audio::Impl {
         clearAlErrors();
         alSourceStop(playback.source);
         alDeleteSources(1, &playback.source);
-        const ALenum error = alGetError();
-        if (error != AL_NO_ERROR) {
-            logAlError("source release", error);
-        }
+        clearAlErrors();
         playback.source = 0;
     }
 
     void initializeEfx() {
         if (alcIsExtensionPresent(device, ALC_EXT_EFX_NAME) != ALC_TRUE) {
-            std::cerr << "[Warning] OpenAL EFX is unavailable; reverb environments are disabled" << std::endl;
             return;
         }
 
@@ -168,7 +159,6 @@ struct Audio::Impl {
 
         if (genEffects == nullptr || deleteEffects == nullptr || effectI == nullptr || effectF == nullptr || genEffectSlots == nullptr ||
             deleteEffectSlots == nullptr || effectSlotI == nullptr) {
-            std::cerr << "[Warning] OpenAL EFX entry points are unavailable; reverb environments are disabled" << std::endl;
             return;
         }
 
@@ -176,7 +166,6 @@ struct Audio::Impl {
         genEffectSlots(1, &effectSlot);
         const ALenum error = alGetError();
         if (error != AL_NO_ERROR || effectSlot == 0) {
-            logAlError("reverb slot creation", error);
             effectSlot = 0;
             return;
         }
@@ -187,18 +176,12 @@ struct Audio::Impl {
         if (effectSlot != 0 && deleteEffectSlots != nullptr) {
             clearAlErrors();
             deleteEffectSlots(1, &effectSlot);
-            const ALenum error = alGetError();
-            if (error != AL_NO_ERROR) {
-                logAlError("reverb slot release", error);
-            }
+            clearAlErrors();
         }
         if (effect != 0 && deleteEffects != nullptr) {
             clearAlErrors();
             deleteEffects(1, &effect);
-            const ALenum error = alGetError();
-            if (error != AL_NO_ERROR) {
-                logAlError("reverb effect release", error);
-            }
+            clearAlErrors();
         }
         effectSlot = 0;
         effect = 0;
@@ -212,10 +195,9 @@ struct Audio::Impl {
         effectSlotI = nullptr;
     }
 
-    bool applyEnvironment(const AudioEnvironment& value) {
+    VoidResult applyEnvironment(const AudioEnvironment& value) {
         if (!efxAvailable) {
-            std::cerr << "[Error] OpenAL EFX is unavailable" << std::endl;
-            return false;
+            return std::unexpected(make_error(ErrorCode::NotInitialized, "OpenAL EFX is unavailable"));
         }
 
         ALuint newEffect = 0;
@@ -224,8 +206,12 @@ struct Audio::Impl {
             genEffects(1, &newEffect);
             ALenum error = alGetError();
             if (error != AL_NO_ERROR || newEffect == 0) {
-                logAlError("reverb effect creation", error);
-                return false;
+                if (newEffect != 0) {
+                    deleteEffects(1, &newEffect);
+                }
+                const std::string message = error != AL_NO_ERROR ? describeAlError("reverb effect creation", error)
+                                                                 : "OpenAL: reverb effect creation returned an invalid handle";
+                return std::unexpected(make_error(ErrorCode::OpenALError, message));
             }
 
             effectI(newEffect, AL_EFFECT_TYPE, AL_EFFECT_REVERB);
@@ -244,9 +230,8 @@ struct Audio::Impl {
             effectI(newEffect, AL_REVERB_DECAY_HFLIMIT, value.decayHFLimit ? AL_TRUE : AL_FALSE);
             error = alGetError();
             if (error != AL_NO_ERROR) {
-                logAlError("reverb parameter setup", error);
                 deleteEffects(1, &newEffect);
-                return false;
+                return std::unexpected(make_error(ErrorCode::OpenALError, describeAlError("reverb parameter setup", error)));
             }
         }
 
@@ -259,11 +244,10 @@ struct Audio::Impl {
             }
             const ALenum routingError = alGetError();
             if (routingError != AL_NO_ERROR) {
-                logAlError("reverb source routing", routingError);
                 if (newEffect != 0) {
                     deleteEffects(1, &newEffect);
                 }
-                return false;
+                return std::unexpected(make_error(ErrorCode::OpenALError, describeAlError("reverb source routing", routingError)));
             }
         }
 
@@ -271,24 +255,20 @@ struct Audio::Impl {
         effectSlotI(effectSlot, AL_EFFECTSLOT_EFFECT, static_cast<ALint>(newEffect));
         ALenum error = alGetError();
         if (error != AL_NO_ERROR) {
-            logAlError("reverb slot update", error);
             if (newEffect != 0) {
                 deleteEffects(1, &newEffect);
             }
-            return false;
+            return std::unexpected(make_error(ErrorCode::OpenALError, describeAlError("reverb slot update", error)));
         }
 
         if (effect != 0) {
             clearAlErrors();
             deleteEffects(1, &effect);
-            error = alGetError();
-            if (error != AL_NO_ERROR) {
-                logAlError("previous reverb effect release", error);
-            }
+            clearAlErrors();
         }
         effect = newEffect;
         environment = value;
-        return true;
+        return {};
     }
 };
 
@@ -308,55 +288,52 @@ Audio::~Audio() {
     shutdown();
 }
 
-bool Audio::init() {
+VoidResult Audio::init() {
     if (impl->initialized) {
-        return true;
+        return {};
     }
-
-    std::cout << "[Info] Not Engine Audio Init" << std::endl;
 
     impl->device = alcOpenDevice(nullptr);
     if (impl->device == nullptr) {
-        std::cerr << "[Error] OpenAL: unable to open the default audio device" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, "OpenAL: unable to open the default audio device"));
     }
 
     impl->context = alcCreateContext(impl->device, nullptr);
     if (impl->context == nullptr) {
-        logAlcError("context creation", impl->device);
+        const std::string message = describeAlcError("context creation", impl->device);
         alcCloseDevice(impl->device);
         impl->device = nullptr;
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, message));
     }
 
     if (alcMakeContextCurrent(impl->context) == ALC_FALSE) {
-        logAlcError("making the context current", impl->device);
+        const std::string message = describeAlcError("making the context current", impl->device);
         alcDestroyContext(impl->context);
         alcCloseDevice(impl->device);
         impl->context = nullptr;
         impl->device = nullptr;
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, message));
     }
 
     clearAlErrors();
     alDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
     const ALenum error = alGetError();
     if (error != AL_NO_ERROR) {
-        logAlError("distance model setup", error);
+        const std::string message = describeAlError("distance model setup", error);
         alcMakeContextCurrent(nullptr);
         alcDestroyContext(impl->context);
         alcCloseDevice(impl->device);
         impl->context = nullptr;
         impl->device = nullptr;
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, message));
     }
 
     impl->initialized = true;
     impl->initializeEfx();
-    if (impl->environment.reverbEnabled && impl->efxAvailable && !impl->applyEnvironment(impl->environment)) {
-        std::cerr << "[Warning] Failed to restore the previous EFX reverb environment" << std::endl;
+    if (impl->environment.reverbEnabled && impl->efxAvailable) {
+        (void)impl->applyEnvironment(impl->environment);
     }
-    return true;
+    return {};
 }
 
 void Audio::shutdown() {
@@ -387,10 +364,7 @@ void Audio::clear() {
                     alDeleteBuffers(1, &buffer);
                 }
             }
-            const ALenum error = alGetError();
-            if (error != AL_NO_ERROR) {
-                logAlError("buffer release", error);
-            }
+            clearAlErrors();
         }
     }
     impl->clips.clear();
@@ -400,64 +374,55 @@ bool Audio::isInitialized() const {
     return impl->initialized;
 }
 
-bool Audio::load(const std::string& path, const std::string& name) {
+VoidResult Audio::load(const std::string& path, const std::string& name) {
     if (!impl->initialized) {
-        std::cerr << "[Error] Audio is not initialized" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Audio is not initialized"));
     }
 
     if (path.empty() || name.empty()) {
-        std::cerr << "[Error] Audio path and name must not be empty" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Audio path and name must not be empty"));
     }
 
     if (impl->clips.find(name) != impl->clips.end()) {
-        std::cerr << "[Error] Audio name is already loaded: " << name << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::AlreadyExists, "Audio name is already loaded: " + name));
     }
 
     const ma_decoder_config config = ma_decoder_config_init(ma_format_s16, 2, 0);
     ma_decoder decoder{};
     ma_result result = ma_decoder_init_file(path.c_str(), &config, &decoder);
     if (result != MA_SUCCESS) {
-        logMiniaudioError("Audio load failed", result);
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, describeMiniaudioError("Audio load failed", result) + ": " + path));
     }
 
     ma_uint32 channels = 0;
     ma_uint32 sampleRate = 0;
     result = ma_decoder_get_data_format(&decoder, nullptr, &channels, &sampleRate, nullptr, 0);
     if (result != MA_SUCCESS || channels != 2 || sampleRate == 0) {
-        if (result != MA_SUCCESS) {
-            logMiniaudioError("Audio output format lookup failed", result);
-        } else {
-            std::cerr << "[Error] Audio decoder produced an unsupported output format" << std::endl;
-        }
+        const std::string message =
+            result != MA_SUCCESS ? describeMiniaudioError("Audio output format lookup failed", result) : "miniaudio: unsupported output format";
         ma_decoder_uninit(&decoder);
-        return false;
+        return std::unexpected(make_error(ErrorCode::ParseFailed, message + ": " + path));
     }
 
     ma_uint64 frameCount = 0;
     result = ma_decoder_get_length_in_pcm_frames(&decoder, &frameCount);
     if (result != MA_SUCCESS) {
-        logMiniaudioError("Audio could not determine clip length", result);
+        const std::string message = describeMiniaudioError("Audio could not determine clip length", result);
         ma_decoder_uninit(&decoder);
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, message + ": " + path));
     }
 
     if (frameCount == 0) {
-        std::cerr << "[Error] Audio file contains no PCM frames: " << path << std::endl;
         ma_decoder_uninit(&decoder);
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Audio file contains no PCM frames: " + path));
     }
 
     constexpr std::size_t bytesPerFrame = 2 * sizeof(std::int16_t);
     const auto maxBufferBytes = static_cast<std::uint64_t>(std::numeric_limits<ALsizei>::max());
     if (frameCount > std::numeric_limits<std::size_t>::max() / bytesPerFrame || frameCount > maxBufferBytes / bytesPerFrame ||
         sampleRate > static_cast<ma_uint32>(std::numeric_limits<ALsizei>::max())) {
-        std::cerr << "[Error] Audio file is too large to preload: " << path << std::endl;
         ma_decoder_uninit(&decoder);
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Audio file is too large to preload: " + path));
     }
 
     std::vector<std::int16_t> samples(static_cast<std::size_t>(frameCount) * 2);
@@ -465,13 +430,11 @@ bool Audio::load(const std::string& path, const std::string& name) {
     result = ma_decoder_read_pcm_frames(&decoder, samples.data(), frameCount, &framesRead);
     ma_decoder_uninit(&decoder);
     if (result != MA_SUCCESS && result != MA_AT_END) {
-        logMiniaudioError("Audio decode failed", result);
-        return false;
+        return std::unexpected(make_error(ErrorCode::ParseFailed, describeMiniaudioError("Audio decode failed", result) + ": " + path));
     }
 
     if (framesRead == 0) {
-        std::cerr << "[Error] Audio decoder produced no PCM frames: " << path << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Audio decoder produced no PCM frames: " + path));
     }
 
     std::vector<std::int16_t> monoSamples(static_cast<std::size_t>(framesRead));
@@ -488,17 +451,14 @@ bool Audio::load(const std::string& path, const std::string& name) {
     alGenBuffers(2, buffers);
     ALenum error = alGetError();
     if (error != AL_NO_ERROR || buffers[0] == 0 || buffers[1] == 0) {
-        if (error != AL_NO_ERROR) {
-            logAlError("buffer creation", error);
-        } else {
-            std::cerr << "[Error] OpenAL: buffer creation returned an invalid handle" << std::endl;
-        }
+        const std::string message =
+            error != AL_NO_ERROR ? describeAlError("buffer creation", error) : "OpenAL: buffer creation returned an invalid handle";
         for (auto& buffer : buffers) {
             if (buffer != 0) {
                 alDeleteBuffers(1, &buffer);
             }
         }
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, message));
     }
 
     clearAlErrors();
@@ -506,66 +466,60 @@ bool Audio::load(const std::string& path, const std::string& name) {
     alBufferData(buffers[1], AL_FORMAT_MONO16, monoSamples.data(), monoByteCount, static_cast<ALsizei>(sampleRate));
     error = alGetError();
     if (error != AL_NO_ERROR) {
-        logAlError("buffer upload", error);
+        const std::string message = describeAlError("buffer upload", error);
         for (auto& buffer : buffers) {
             if (buffer != 0) {
                 alDeleteBuffers(1, &buffer);
             }
         }
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, message));
     }
 
     impl->clips.emplace(name, Impl::Clip{buffers[0], buffers[1]});
-    return true;
+    return {};
 }
 
 bool Audio::isLoaded(const std::string& name) const {
     return impl->clips.find(name) != impl->clips.end();
 }
 
-bool Audio::play(const std::string& name, const std::string& groupName, float volume, float pitch, bool loop) {
+VoidResult Audio::play(const std::string& name, const std::string& groupName, float volume, float pitch, bool loop) {
     if (!impl->initialized) {
-        std::cerr << "[Error] Audio is not initialized" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Audio is not initialized"));
     }
 
     if (name.empty() || groupName.empty() || !std::isfinite(volume) || volume < 0.0f || volume > 1.0f || !std::isfinite(pitch) || pitch <= 0.0f) {
-        std::cerr << "[Error] Invalid audio playback request" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid audio playback request"));
     }
 
     return impl->play(name, groupName, nullptr, volume, pitch, loop, 1.0f, 0.0f, 100.0f);
 }
 
-bool Audio::play3D(const std::string& name, const std::string& groupName, const glm::vec3& position, float volume, float pitch, bool loop,
-                   float referenceDistance, float rolloff, float maxDistance) {
+VoidResult Audio::play3D(const std::string& name, const std::string& groupName, const glm::vec3& position, float volume, float pitch, bool loop,
+                         float referenceDistance, float rolloff, float maxDistance) {
     if (!impl->initialized) {
-        std::cerr << "[Error] Audio is not initialized" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Audio is not initialized"));
     }
 
     if (name.empty() || groupName.empty() || !isFinite(position) || !std::isfinite(volume) || volume < 0.0f || volume > 1.0f ||
         !std::isfinite(pitch) || pitch <= 0.0f || !std::isfinite(referenceDistance) || referenceDistance <= 0.0f || !std::isfinite(rolloff) ||
         rolloff < 0.0f || !std::isfinite(maxDistance) || maxDistance < referenceDistance) {
-        std::cerr << "[Error] Invalid spatial audio playback request" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid spatial audio playback request"));
     }
 
     return impl->play(name, groupName, &position, volume, pitch, loop, referenceDistance, rolloff, maxDistance);
 }
 
-bool Audio::setListener(const glm::vec3& position, const glm::vec3& forward, const glm::vec3& up) {
+VoidResult Audio::setListener(const glm::vec3& position, const glm::vec3& forward, const glm::vec3& up) {
     if (!impl->initialized) {
-        std::cerr << "[Error] Audio is not initialized" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Audio is not initialized"));
     }
 
     const float forwardLength = glm::length(forward);
     const glm::vec3 right = glm::cross(forward, up);
     const float rightLength = glm::length(right);
     if (!isFinite(position) || !isFinite(forward) || !isFinite(up) || forwardLength <= 0.0001f || rightLength <= 0.0001f) {
-        std::cerr << "[Error] Invalid audio listener pose" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid audio listener pose"));
     }
 
     const glm::vec3 normalizedForward = forward / forwardLength;
@@ -578,20 +532,17 @@ bool Audio::setListener(const glm::vec3& position, const glm::vec3& forward, con
     alListenerfv(AL_ORIENTATION, orientation);
     const ALenum error = alGetError();
     if (error != AL_NO_ERROR) {
-        logAlError("listener update", error);
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenALError, describeAlError("listener update", error)));
     }
-    return true;
+    return {};
 }
 
-bool Audio::setEnvironment(const AudioEnvironment& environment) {
+VoidResult Audio::setEnvironment(const AudioEnvironment& environment) {
     if (!impl->initialized) {
-        std::cerr << "[Error] Audio is not initialized" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Audio is not initialized"));
     }
     if (!isValid(environment)) {
-        std::cerr << "[Error] Invalid audio environment parameters" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid audio environment parameters"));
     }
     return impl->applyEnvironment(environment);
 }
@@ -600,19 +551,17 @@ AudioEnvironment Audio::getEnvironment() const {
     return impl->environment;
 }
 
-void Audio::setSourcePosition(const std::string& name, const std::string& groupName, const glm::vec3& position) {
+VoidResult Audio::setSourcePosition(const std::string& name, const std::string& groupName, const glm::vec3& position) {
     if (!impl->initialized) {
-        std::cerr << "[Error] Audio is not initialized" << std::endl;
-        return;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Audio is not initialized"));
     }
     if (name.empty() || groupName.empty() || !isFinite(position)) {
-        std::cerr << "[Error] Invalid spatial audio source position" << std::endl;
-        return;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid spatial audio source position"));
     }
 
     const auto group = impl->groups.find(groupName);
     if (group == impl->groups.end()) {
-        return;
+        return {};
     }
 
     clearAlErrors();
@@ -624,8 +573,9 @@ void Audio::setSourcePosition(const std::string& name, const std::string& groupN
     }
     const ALenum error = alGetError();
     if (error != AL_NO_ERROR) {
-        logAlError("source position update", error);
+        return std::unexpected(make_error(ErrorCode::OpenALError, describeAlError("source position update", error)));
     }
+    return {};
 }
 
 void Audio::stop(const std::string& name) {
@@ -702,7 +652,6 @@ void Audio::update() {
                 alGetSourcei(playback->second->source, AL_SOURCE_STATE, &state);
                 const ALenum error = alGetError();
                 if (error != AL_NO_ERROR) {
-                    logAlError("source state query", error);
                     ++playback;
                     continue;
                 }

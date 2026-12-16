@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <knot/error.h>
 #include <knot/resources.h>
 #include <knot/camera.h>
 
@@ -16,17 +17,17 @@ public:
     ~ObjectManager();
 
     /** @brief Adds an object and assigns an ID.
-     *  @param newObject Object to manage; may be null.
+     *  @param newObject Object to manage; must not be null.
      *  @param id Explicit ID to assign, or -1 for automatic assignment.
-     *  @return The object's ID, or 0 when @p newObject is null. */
-    unsigned int registerObject(std::shared_ptr<Object> newObject, int id = -1);
+     *  @return The object's ID, InvalidArgument for invalid input, or AlreadyExists for a duplicate explicit ID. */
+    Result<unsigned int> registerObject(std::shared_ptr<Object> newObject, int id = -1);
 
     /** @brief Adds an object, assigns it to a group, and assigns an ID.
-     *  @param newObject Object to manage; may be null.
+     *  @param newObject Object to manage; must not be null.
      *  @param group Group name to assign to the object.
      *  @param id Explicit ID to assign, or -1 for automatic assignment.
-     *  @return The object's ID, or 0 when @p newObject is null. */
-    unsigned int registerObject(std::shared_ptr<Object> newObject, const std::string& group, int id = -1);
+     *  @return The object's ID, InvalidArgument for invalid input, or AlreadyExists for a duplicate explicit ID. */
+    Result<unsigned int> registerObject(std::shared_ptr<Object> newObject, const std::string& group, int id = -1);
 
     /** @brief Sets the group for an object by ID.
      *  @return true when the object was found and updated. */
@@ -105,8 +106,8 @@ public:
     ~LightManager();
 
     /** @brief Adds a light and assigns an ID when it has none.
-     *  @return The light's ID, or 0 when @p newLight is null. */
-    unsigned int registerLight(std::shared_ptr<Light> newLight);
+     *  @return The light's ID, or an error. */
+    Result<unsigned int> registerLight(std::shared_ptr<Light> newLight);
 
     /** @brief Removes the light with @p id.
      *  @return true when a light was removed. */
@@ -150,8 +151,8 @@ public:
     ShaderManager& operator=(ShaderManager&&) = delete;
 
     /** @brief Creates the built-in alpha, PBR, and particle shaders.
-     *  @return true if all built-in shaders were created. */
-    bool init();
+     *  @return Success or an initialization error. */
+    VoidResult init();
     /** @brief Releases user shaders while retaining engine-internal shaders. */
     void clear();
     /** @brief Releases all shader resources, including engine-internal shaders. */
@@ -160,12 +161,12 @@ public:
     /** @brief Compiles and registers a named user shader program.
      *  @param ss Source files for the vertex and fragment stages.
      *  @param name Lookup name for the new shader.
-     *  @return The compiled shader, or nullptr when the source or compilation is invalid. */
-    std::shared_ptr<Shader> createShader(std::shared_ptr<ShaderSource> ss, const std::string& name);
+     *  @return The compiled shader, or an error. */
+    Result<std::shared_ptr<Shader>> createShader(std::shared_ptr<ShaderSource> ss, const std::string& name);
 
     /** @brief Compiles and registers a protected engine-internal shader program.
      *  Repeated calls with an existing internal name return its registered shader. */
-    std::shared_ptr<Shader> createInternalShader(std::shared_ptr<ShaderSource> ss, const std::string& name);
+    Result<std::shared_ptr<Shader>> createInternalShader(std::shared_ptr<ShaderSource> ss, const std::string& name);
 
     /** @brief Removes a user shader.
      *  @return true when the shader existed and was removable. */
@@ -183,7 +184,7 @@ public:
 
 private:
     ShaderManager() = default;
-    std::shared_ptr<Shader> createShaderImpl(std::shared_ptr<ShaderSource> ss, const std::string& name, bool isInternal);
+    Result<std::shared_ptr<Shader>> createShaderImpl(std::shared_ptr<ShaderSource> ss, const std::string& name, bool isInternal);
 
     std::list<std::shared_ptr<Shader>> shaders;
     std::unordered_set<unsigned int> internalShaderIds;

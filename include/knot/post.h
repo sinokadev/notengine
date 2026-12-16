@@ -97,48 +97,48 @@ private:
 /** @brief Enables the built-in mip-chain bloom pass at the PreTonemap stage.
  *
  * Repeated calls update the existing pass instead of adding another one.
- * @return true when the pass is registered.
+ * @return Success or a registration error.
  */
-bool enableBloom(const BloomOptions& options = {});
+VoidResult enableBloom(const BloomOptions& options = {});
 /** @brief Removes the built-in bloom pass if present.
- *  @return true when a pass was removed.
+ *  @return Success or NotFound when no bloom pass was registered.
  */
-bool disableBloom();
+VoidResult disableBloom();
 
 /** @brief Enables the built-in FXAA pass at the PostTonemap stage.
  *
  * Repeated calls update the existing pass instead of adding another one.
- * @return true when the pass is registered.
+ * @return Success or a registration error.
  */
-bool enableFxaa(const FxaaOptions& options = {});
+VoidResult enableFxaa(const FxaaOptions& options = {});
 /** @brief Removes the built-in FXAA pass if present.
- *  @return true when a pass was removed.
+ *  @return Success or NotFound when no FXAA pass was registered.
  */
-bool disableFxaa();
+VoidResult disableFxaa();
 
 /** @brief Enables the built-in screen-space god rays pass at the PreTonemap stage.
  *
  * The pass automatically derives its sun position, color, and visibility from
  * the active scene camera and its primary directional light.
  * Repeated calls update the existing pass instead of adding another one.
- * @return true when the pass is registered.
+ * @return Success or a registration error.
  */
-bool enableGodRays(const GodRaysOptions& options = {});
+VoidResult enableGodRays(const GodRaysOptions& options = {});
 /** @brief Removes the built-in god rays pass if present.
- *  @return true when a pass was removed.
+ *  @return Success or NotFound when no god rays pass was registered.
  */
-bool disableGodRays();
+VoidResult disableGodRays();
 
 /** @brief Enables the built-in vignette pass at the PostTonemap stage.
  *
  * Repeated calls update the existing pass instead of adding another one.
- * @return true when the pass is registered.
+ * @return Success or a registration error.
  */
-bool enableVignette(const VignetteOptions& options = {});
+VoidResult enableVignette(const VignetteOptions& options = {});
 /** @brief Removes the built-in vignette pass if present.
- *  @return true when a pass was removed.
+ *  @return Success or NotFound when no vignette pass was registered.
  */
-bool disableVignette();
+VoidResult disableVignette();
 
 } // namespace post
 } // namespace knot
