@@ -258,6 +258,8 @@ int main() {
             cycleToneMapMode();
     });
 
+    engine.setStartupLoopCallback([&]() { knot::Renderer::get().captureReflectionProbe(scene); });
+
     engine.setScene(scene);
     return engine.run();
 }
