@@ -1041,12 +1041,18 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureDepth);
         glDrawBuffer(GL_COLOR_ATTACHMENT0);
         captureSucceeded = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (!captureSucceeded) {
+            captureError = make_error(ErrorCode::OpenGLError, "Screenshot capture framebuffer is not complete");
+        }
 
         if (captureSucceeded) {
             framebufferWidth = width;
             framebufferHeight = height;
             resizeSSAOTargets(width, height);
             captureSucceeded = resizePostProcessTargets(width, height);
+            if (!captureSucceeded) {
+                captureError = make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for screenshot");
+            }
             glViewport(0, 0, width, height);
             glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -2129,8 +2135,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         postProcessInput = heightFogTexture;
     }
 
-    if (!renderPostProcessing(static_cast<GLuint>(outputFramebuffer), postProcessInput)) {
-        return std::unexpected(make_error(ErrorCode::OpenGLError, "Post-processing render failed"));
+    if (auto postResult = renderPostProcessing(static_cast<GLuint>(outputFramebuffer), postProcessInput); !postResult) {
+        return postResult;
     }
 
     return {};
@@ -2199,7 +2205,7 @@ IPostProcessPass* Renderer::findPostProcessPass(const std::string& key) {
 
 VoidResult Renderer::removePostProcessPass(const IPostProcessPass* pass) {
     if (!pass) {
-        return std::unexpected(make_error(ErrorCode::NotFound, "Post-process pass is null"));
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process pass is null"));
     }
 
     const auto removePass = [pass](std::vector<PostProcessPass>& passes) {
@@ -2335,10 +2341,9 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 }
 
-bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture) {
+VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture) {
     if (!postProcessTargetsReady || !inputTexture || !sceneColorTexture || !sceneDepthTexture || !toneMapShader || !toneMapShader->isValid()) {
-        std::cerr << "[Error] Post-processing targets are unavailable.\n";
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Post-processing targets are unavailable"));
     }
 
     // Snapshot the GL state this full-screen pass chain temporarily changes.
@@ -2440,7 +2445,42 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         prepareFullscreenPass(targetFramebuffer);
     };
 
-    const auto executeCustomPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
+    const auto restoreState = [&]() {
+        // Restore the framebuffer, viewport, and GL state saved above.
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+        glDepthMask(depthMask);
+        if (depthTestEnabled) {
+            glEnable(GL_DEPTH_TEST);
+        } else {
+            glDisable(GL_DEPTH_TEST);
+        }
+        if (blendEnabled) {
+            glEnable(GL_BLEND);
+        } else {
+            glDisable(GL_BLEND);
+        }
+        if (cullFaceEnabled) {
+            glEnable(GL_CULL_FACE);
+        } else {
+            glDisable(GL_CULL_FACE);
+        }
+        if (framebufferSrgbEnabled) {
+            glEnable(GL_FRAMEBUFFER_SRGB);
+        } else {
+            glDisable(GL_FRAMEBUFFER_SRGB);
+        }
+
+        for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+            glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
+        }
+        glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+    };
+
+    const auto executeCustomPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) -> VoidResult {
         prepareFullscreenPass(targetFramebuffer);
         ensureQuad();
 
@@ -2462,23 +2502,27 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         ctx.quadVAO = quadVAO;
         ctx.drawFullscreenQuad = [this]() { renderQuad(); };
 
-        pass.customPass->execute(ctx);
+        auto result = pass.customPass->execute(ctx);
 
         // Isolate the next pass from whatever state the custom pass left behind.
         prepareFullscreenPass(targetFramebuffer);
+        return result;
     };
 
-    const auto runPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
+    const auto runPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) -> VoidResult {
         if (pass.customPass) {
-            executeCustomPass(pass, targetFramebuffer, sourceTexture);
-        } else {
-            drawShaderPass(pass, targetFramebuffer, sourceTexture);
+            return executeCustomPass(pass, targetFramebuffer, sourceTexture);
         }
+        drawShaderPass(pass, targetFramebuffer, sourceTexture);
+        return {};
     };
 
     for (const PostProcessPass& pass : postProcessPasses) {
         const GLuint targetFramebuffer = postProcessFBOs[nextTarget];
-        runPass(pass, targetFramebuffer, currentInputTexture);
+        if (auto passResult = runPass(pass, targetFramebuffer, currentInputTexture); !passResult) {
+            restoreState();
+            return passResult;
+        }
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
     }
@@ -2506,7 +2550,10 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         for (std::size_t i = 0; i < postTonemapPasses.size(); ++i) {
             const bool isLastPass = i + 1 == postTonemapPasses.size();
             const GLuint targetFramebuffer = isLastPass ? outputFramebuffer : postProcessFBOs[nextTarget];
-            runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture);
+            if (auto passResult = runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture); !passResult) {
+                restoreState();
+                return passResult;
+            }
             if (!isLastPass) {
                 currentInputTexture = postProcessTextures[nextTarget];
                 nextTarget = 1 - nextTarget;
@@ -2514,39 +2561,8 @@ bool Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTextur
         }
     }
 
-    // Restore the framebuffer, viewport, and GL state saved above.
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
-
-    glDepthMask(depthMask);
-    if (depthTestEnabled) {
-        glEnable(GL_DEPTH_TEST);
-    } else {
-        glDisable(GL_DEPTH_TEST);
-    }
-    if (blendEnabled) {
-        glEnable(GL_BLEND);
-    } else {
-        glDisable(GL_BLEND);
-    }
-    if (cullFaceEnabled) {
-        glEnable(GL_CULL_FACE);
-    } else {
-        glDisable(GL_CULL_FACE);
-    }
-    if (framebufferSrgbEnabled) {
-        glEnable(GL_FRAMEBUFFER_SRGB);
-    } else {
-        glDisable(GL_FRAMEBUFFER_SRGB);
-    }
-
-    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
-        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
-    }
-    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
-    return true;
+    restoreState();
+    return {};
 }
 
 VoidResult Renderer::captureReflectionProbe(Scene& scene) {

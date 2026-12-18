@@ -85,11 +85,11 @@ Result<unsigned int> ObjectManager::registerObject(std::shared_ptr<Object> newOb
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot register a null object"));
     }
 
-    if (!group.empty()) {
+    auto result = registerObject(newObject, id);
+    if (result && !group.empty()) {
         newObject->setGroup(group);
     }
-
-    return registerObject(newObject, id);
+    return result;
 }
 
 bool ObjectManager::setObjectGroup(unsigned int id, const std::string& group) {
@@ -346,7 +346,11 @@ Result<std::shared_ptr<Shader>> ShaderManager::createShaderImpl(std::shared_ptr<
     const unsigned int newId = nextId++;
     auto shader = std::make_shared<Shader>(ss, newId);
     if (!shader->isValid()) {
-        return std::unexpected(make_error(ErrorCode::ShaderCompileFailed, "Shader creation failed for '" + name + "'"));
+        std::string message = "Shader creation failed for '" + name + "'";
+        if (!shader->getErrorLog().empty()) {
+            message += ": " + shader->getErrorLog();
+        }
+        return std::unexpected(make_error(ErrorCode::ShaderCompileFailed, std::move(message)));
     }
 
     shaders.push_back(shader);

@@ -204,5 +204,5 @@ int main() {
     knot::ShaderManager::get().shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
-    return result ? 0 : 1;
+    return result;
 }

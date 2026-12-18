@@ -108,7 +108,9 @@ int main() {
         return 1;
     }
     // Optional HDRI used only for probe capture; omitting this call uses the global skybox.
-    scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f));
+    if (const auto probeColor = scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f)); !probeColor) {
+        std::cerr << "[Warning] Failed to set probe solid color: " << probeColor.error().message << '\n';
+    }
     auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
     if (!captureResult) {
         std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << captureResult.error().message << '\n';

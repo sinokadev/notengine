@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -331,7 +332,10 @@ VoidResult Audio::init() {
     impl->initialized = true;
     impl->initializeEfx();
     if (impl->environment.reverbEnabled && impl->efxAvailable) {
-        (void)impl->applyEnvironment(impl->environment);
+        // TODO: 자체 로거 도입 시 교체 (추후 로거 도입 예정)
+        if (const auto envResult = impl->applyEnvironment(impl->environment); !envResult) {
+            std::cerr << "[Warning] Failed to restore EFX reverb environment: " << envResult.error().message << std::endl;
+        }
     }
     return {};
 }

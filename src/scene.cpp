@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 #include <nlohmann/json.hpp>
 
 #include <knot/scene.h>
@@ -157,6 +158,14 @@ VoidResult Scene::loadHDRMap(const std::string& path) {
 
     const unsigned int newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
     const unsigned int newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
+    if (newIrradianceMap == 0 || newPrefilterMap == 0) {
+        if (newPrefilterMap != 0)
+            glDeleteTextures(1, &newPrefilterMap);
+        if (newIrradianceMap != 0)
+            glDeleteTextures(1, &newIrradianceMap);
+        glDeleteTextures(1, &newCubeMap);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake IBL maps from HDR: " + path));
+    }
 
     if (cubeMap != 0)
         glDeleteTextures(1, &cubeMap);
@@ -280,7 +289,7 @@ VoidResult Scene::loadSeno(const std::string& path) {
                 return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno 'objects' must be an array"));
             for (const auto& object : scene["objects"]) {
                 if (!object.is_object() || (object.contains("name") && !object["name"].is_string()))
-                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno load failed"));
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno object entry must be an object with optional string 'name'"));
                 if (!object.contains("pivot"))
                     continue;
                 const auto& pivot = object["pivot"];
@@ -749,17 +758,42 @@ VoidResult Scene::loadSeno(const std::string& path) {
             }
         }
 
+        // Reject invalid or duplicate explicit object IDs before clearing the current scene.
+        std::unordered_set<int> seenObjectIds;
+        for (const auto& [object, id] : pendingObjects) {
+            if (!object) {
+                return std::unexpected(make_error(ErrorCode::InvalidArgument, "Seno contains a null object"));
+            }
+            if (id < -1) {
+                return std::unexpected(make_error(ErrorCode::InvalidArgument, "Object ID must be -1 or non-negative"));
+            }
+            if (id != -1 && !seenObjectIds.insert(id).second) {
+                return std::unexpected(make_error(ErrorCode::AlreadyExists, "Duplicate object ID in Seno scene: " + std::to_string(id)));
+            }
+        }
+
         // ------------------------------------------------------------
         // Commit
         // ------------------------------------------------------------
 
+        unsigned int newCubeMap = 0;
+        unsigned int newIrradianceMap = 0;
+        unsigned int newPrefilterMap = 0;
+        if (hasHDRSky) {
+            newCubeMap = createCubeMapFromHDR(skyPath);
+            if (newCubeMap == 0) {
+                return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create environment cubemap from HDR: " + skyPath));
+            }
+            newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
+            newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
+        }
+
         clear();
 
         if (hasHDRSky) {
-            auto skyResult = loadHDRMap(skyPath);
-            if (!skyResult) {
-                return skyResult;
-            }
+            cubeMap = newCubeMap;
+            irradianceMap = newIrradianceMap;
+            prefilterMap = newPrefilterMap;
         }
 
         for (auto& [object, id] : pendingObjects) {
@@ -797,18 +831,35 @@ VoidResult Scene::loadGLTF(const std::string& path) {
         return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "GLTF: No objects or lights loaded from: " + path));
     }
 
+    std::vector<unsigned int> registeredObjects;
+    registeredObjects.reserve(result.objects.size());
+    std::vector<unsigned int> registeredLights;
+    registeredLights.reserve(result.lights.size());
+    auto rollback = [&]() {
+        for (unsigned int id : registeredObjects) {
+            objectManager.removeObject(id);
+        }
+        for (unsigned int id : registeredLights) {
+            lightManager.removeLight(id);
+        }
+    };
+
     for (auto& obj : result.objects) {
         auto reg = objectManager.registerObject(obj);
         if (!reg) {
+            rollback();
             return std::unexpected(reg.error());
         }
+        registeredObjects.push_back(*reg);
     }
 
     for (auto& light : result.lights) {
         auto reg = lightManager.registerLight(light);
         if (!reg) {
+            rollback();
             return std::unexpected(reg.error());
         }
+        registeredLights.push_back(*reg);
     }
 
     return {};

@@ -70,7 +70,7 @@ std::string normalizeShaderKey(const std::string& key) {
     return normalized.lexically_normal().generic_string();
 }
 
-unsigned int compileShader(unsigned int type, const char* source, const char* label) {
+unsigned int compileShader(unsigned int type, const char* source, const char* label, std::string& errorLog) {
     unsigned int shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
@@ -80,7 +80,7 @@ unsigned int compileShader(unsigned int type, const char* source, const char* la
     glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
     if (!success) {
         glGetShaderInfoLog(shader, 512, nullptr, log);
-        std::cerr << "[Error] Failed to compile " << label << " shader\n" << log << std::endl;
+        errorLog = std::string("Failed to compile ") + label + " shader: " + log;
         glDeleteShader(shader);
         return 0;
     }
@@ -185,12 +185,12 @@ Shader::Shader(std::shared_ptr<ShaderSource> ss, unsigned int shaderId) : id(sha
     const char* vertexCode = ss->vertexSourceCode.c_str();
     const char* fragmentCode = ss->fragmentSourceCode.c_str();
 
-    unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexCode, "vertex");
+    unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexCode, "vertex", errorLog);
     if (vertexShader == 0) {
         return;
     }
 
-    unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentCode, "fragment");
+    unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentCode, "fragment", errorLog);
     if (fragmentShader == 0) {
         glDeleteShader(vertexShader);
         return;
@@ -206,7 +206,7 @@ Shader::Shader(std::shared_ptr<ShaderSource> ss, unsigned int shaderId) : id(sha
     glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
     if (!success) {
         glGetProgramInfoLog(shaderProgram, 512, nullptr, log);
-        std::cerr << "[Error] Failed to link shaders\n" << log << std::endl;
+        errorLog = std::string("Failed to link shaders: ") + log;
         glDeleteProgram(shaderProgram);
         shaderProgram = 0;
         glDeleteShader(vertexShader);

@@ -36,14 +36,24 @@ int main() {
     knot::post::enableFxaa();
 
     knot::Audio& audio = knot::Audio::get();
-    const bool audioReady = static_cast<bool>(audio.init());
+    const auto audioInit = audio.init();
+    const bool audioReady = static_cast<bool>(audioInit);
     bool reverbAvailable = false;
     bool wavLoaded = false;
     bool mp3Loaded = false;
     if (audioReady) {
         const std::string audioDirectory = knot::getSourceRoot() + "assets/audio/";
-        wavLoaded = static_cast<bool>(audio.load(audioDirectory + "test_wav.wav", "spatialWav"));
-        mp3Loaded = static_cast<bool>(audio.load(audioDirectory + "test_mp3.mp3", "spatialMp3"));
+        const auto loadWav = audio.load(audioDirectory + "test_wav.wav", "spatialWav");
+        if (!loadWav) {
+            std::cerr << "[Error] " << loadWav.error().message << std::endl;
+        }
+        wavLoaded = static_cast<bool>(loadWav);
+
+        const auto loadMp3 = audio.load(audioDirectory + "test_mp3.mp3", "spatialMp3");
+        if (!loadMp3) {
+            std::cerr << "[Error] " << loadMp3.error().message << std::endl;
+        }
+        mp3Loaded = static_cast<bool>(loadMp3);
 
         knot::AudioEnvironment museum;
         museum.reverbEnabled = true;
@@ -57,12 +67,13 @@ int main() {
         museum.reflectionsDelay = 0.03f;
         museum.lateReverbGain = 1.8f;
         museum.lateReverbDelay = 0.045f;
-        reverbAvailable = static_cast<bool>(audio.setEnvironment(museum));
-        if (!reverbAvailable) {
-            std::cerr << "[Warning] EFX reverb is unavailable; the room will sound dry" << std::endl;
+        const auto envResult = audio.setEnvironment(museum);
+        reverbAvailable = static_cast<bool>(envResult);
+        if (!envResult) {
+            std::cerr << "[Warning] EFX reverb is unavailable; the room will sound dry: " << envResult.error().message << std::endl;
         }
     } else {
-        std::cerr << "[Warning] Spatial audio is unavailable; the scene will run silently" << std::endl;
+        std::cerr << "[Warning] Spatial audio is unavailable; the scene will run silently: " << audioInit.error().message << std::endl;
     }
 
     knot::Scene scene;
@@ -105,7 +116,11 @@ int main() {
     auto orbitMarker = makeMarker(orbitPosition, {0.9f, 0.15f, 0.8f}, 0.75f);
     bool orbitPlaying = false;
     if (audioReady && wavLoaded) {
-        orbitPlaying = static_cast<bool>(audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f));
+        const auto playResult = audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
+        if (!playResult) {
+            std::cerr << "[Error] " << playResult.error().message << std::endl;
+        }
+        orbitPlaying = static_cast<bool>(playResult);
     }
 
     std::cout << "WASD: move | Q/E: down/up | mouse: look | 1-4: toggle fixed emitters | 5: toggle orbiting emitter | R: toggle reverb | X: stop all "
@@ -143,8 +158,11 @@ int main() {
                             audio.stopInGroup(emitter.clip, emitter.group);
                             emitter.playing = false;
                         } else {
-                            emitter.playing =
-                                static_cast<bool>(audio.play3D(emitter.clip, emitter.group, emitter.position, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f));
+                            const auto playResult = audio.play3D(emitter.clip, emitter.group, emitter.position, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
+                            if (!playResult) {
+                                std::cerr << "[Error] " << playResult.error().message << std::endl;
+                            }
+                            emitter.playing = static_cast<bool>(playResult);
                         }
                     }
                     event.handled = true;
@@ -155,8 +173,11 @@ int main() {
                         audio.stopInGroup("spatialWav", "spatial.orbit");
                         orbitPlaying = false;
                     } else {
-                        orbitPlaying =
-                            static_cast<bool>(audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f));
+                        const auto playResult = audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
+                        if (!playResult) {
+                            std::cerr << "[Error] " << playResult.error().message << std::endl;
+                        }
+                        orbitPlaying = static_cast<bool>(playResult);
                     }
                     event.handled = true;
                 }

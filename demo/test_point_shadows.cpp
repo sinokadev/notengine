@@ -108,5 +108,5 @@ int main() {
     renderer.shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
-    return result ? 0 : 1;
+    return result;
 }

@@ -72,7 +72,7 @@ public:
     virtual void onShutdown() {
     }
     /** @brief Renders the pass result into @ref PostProcessContext::targetFBO. */
-    virtual void execute(const PostProcessContext& ctx) = 0;
+    virtual VoidResult execute(const PostProcessContext& ctx) = 0;
 };
 
 /** @brief Per-instance data uploaded for instanced mesh rendering. */
@@ -314,7 +314,7 @@ private:
     void resizeSSAOTargets(int width, int height);
     bool resizePostProcessTargets(int width, int height);
     void renderHeightFog(Scene& scene, float aspectRatio);
-    bool renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
+    VoidResult renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
 
     bool initialized = false;
 

@@ -14,7 +14,7 @@ Engine::~Engine() {
 
 VoidResult Engine::init(int width, int height, const std::string& title, const EngineConfig& config, const std::string& sourceRoot) {
     if (initialized) {
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Engine is already initialized"));
+        return std::unexpected(make_error(ErrorCode::AlreadyExists, "Engine is already initialized"));
     }
 
     std::string configError;

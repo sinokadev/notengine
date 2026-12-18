@@ -89,6 +89,11 @@ public:
         return valid;
     }
 
+    /** @brief Returns the compiler or linker log recorded on failure, if any. */
+    const std::string& getErrorLog() const {
+        return errorLog;
+    }
+
     /** @brief Binds this program for subsequent draw calls. */
     void use();
     /** @name Uniform setters
@@ -118,6 +123,7 @@ private:
     bool valid = false;
     unsigned int shaderProgram = 0;
     unsigned int id = 0;
+    std::string errorLog;
     mutable std::unordered_map<std::string, int> uniformLocations;
 };
 

@@ -3,6 +3,7 @@
 #include <memory>
 
 #include <glm/glm.hpp>
+#include <knot/error.h>
 #include <knot/renderer.h>
 
 namespace knot {
@@ -82,7 +83,7 @@ public:
     /** @brief Releases the pass-owned render targets. Safe to call repeatedly. */
     void onShutdown() override;
     /** @brief Runs extract, downsample, upsample, and composite into @ref PostProcessContext::targetFBO. */
-    void execute(const PostProcessContext& ctx) override;
+    VoidResult execute(const PostProcessContext& ctx) override;
 
     /** @brief Updates the bloom parameters. A changed mip count rebuilds the targets on the next execute(). */
     void setOptions(const BloomOptions& options);
