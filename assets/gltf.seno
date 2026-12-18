@@ -2,7 +2,7 @@
     "version": 10,
     "sky": {
         "type": "HDR",
-        "path": "DaySkyHDRI015A_2K_HDR.hdr"
+        "path": "DaySkyHDRI001A_4K_HDR.exr"
     },
     "models": [
         { "obj": "Cube/glTF/Cube.gltf" }

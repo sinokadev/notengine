@@ -274,7 +274,7 @@ int main(int argc, char** argv) {
 
     knot::Scene scene;
 
-    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
+    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
 

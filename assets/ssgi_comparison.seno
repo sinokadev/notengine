@@ -1,6 +1,6 @@
 {
   "version": 10,
-  "sky": { "type": "HDR", "path": "{assetRoot}/assets/DaySkyHDRI015A_2K_HDR.hdr" },
+  "sky": { "type": "HDR", "path": "{assetRoot}/assets/DaySkyHDRI001A_4K_HDR.exr" },
   "objects": [
     { "name": "Neutral floor", "position": [0, 0, 0], "scale": [4, 1, 4], "rotation": [1, 0, 0, 0], "model": 0 },
     { "name": "Red bounce wall", "position": [-4, 2, 0], "scale": [2, 1, 4], "rotation": [0.7071068, 0, 0, -0.7071068], "model": 1 },

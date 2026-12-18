@@ -67,7 +67,7 @@ int main() {
 
     knot::Scene scene;
 
-    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
+    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
 
     std::cout << "[Info] Loading Sponza scene...\n";
 
@@ -91,9 +91,9 @@ int main() {
         scene.getLightManager().registerLight(pl);
     }
 
-    knot::runtime_settings.ambient = 10.0f; // pls dont change this just trust me...
+    knot::runtime_settings.ambient = 2.0f; // pls dont change this just trust me...
     knot::runtime_settings.reflection_probe = true;
-    knot::runtime_settings.reflection_probe_intensity = 0.75f;
+    knot::runtime_settings.reflection_probe_intensity = 4.0f;
     knot::runtime_settings.sky_ibl_intensity = 0.04f;
     knot::runtime_settings.exposure = 2.0f;
     knot::runtime_settings.tonemap_mode = knot::ToneMapMode::Neutral;

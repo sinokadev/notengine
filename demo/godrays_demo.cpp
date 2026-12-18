@@ -71,7 +71,7 @@ int main() {
     bool fxaaEnabled = true;
 
     knot::Scene scene;
-    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
+    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
 
     float sunAzimuth = 0.0f;
     float sunElevation = 0.26f;
