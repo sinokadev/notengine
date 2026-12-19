@@ -154,23 +154,3 @@ endif()
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
 endif()
-
-## ufbx (experimental temporary FBX scene loader)
-if(NOT TARGET ufbx)
-    if(NOT NOTENGINE_FETCH_DEPENDENCIES)
-        message(FATAL_ERROR
-            "ufbx was not found and NOTENGINE_FETCH_DEPENDENCIES is OFF."
-        )
-    endif()
-
-    message(STATUS "Fetching ufbx (experimental temporary FBX loader)...")
-
-    FetchContent_Declare(
-        ufbx
-        GIT_REPOSITORY https://github.com/ufbx/ufbx.git
-        GIT_TAG        v0.25.0
-        GIT_SHALLOW    TRUE
-    )
-
-    FetchContent_MakeAvailable(ufbx)
-endif()
