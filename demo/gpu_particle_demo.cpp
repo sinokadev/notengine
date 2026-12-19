@@ -16,7 +16,6 @@
 
 #include <knot/engine.h>
 #include <knot/gpu_particle.h>
-#include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/state.h>
@@ -141,8 +140,6 @@ int main() {
         std::cerr << "[Error] Failed to initialize engine\n";
         return 1;
     }
-
-    knot::post::enableFxaa();
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 

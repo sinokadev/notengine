@@ -74,7 +74,6 @@ int main() {
     bloomOptions.intensity = 0.05f;
     bloomOptions.filterRadius = 0.005f;
     knot::post::enableBloom(bloomOptions);
-    knot::post::enableFxaa();
     bool bloomEnabled = true;
 
     knot::Scene scene;

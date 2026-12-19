@@ -145,6 +145,7 @@ void testPostProcessRegistryAndOptions() {
 
     checkLifecycle([] { return knot::post::enableBloom(); }, [] { return knot::post::disableBloom(); }, "bloom lifecycle");
     checkLifecycle([] { return knot::post::enableFxaa(); }, [] { return knot::post::disableFxaa(); }, "fxaa lifecycle");
+    checkLifecycle([] { return knot::post::enableSmaa(); }, [] { return knot::post::disableSmaa(); }, "smaa lifecycle");
     checkLifecycle([] { return knot::post::enableGodRays(); }, [] { return knot::post::disableGodRays(); }, "godrays lifecycle");
     checkLifecycle([] { return knot::post::enableVignette(); }, [] { return knot::post::disableVignette(); }, "vignette lifecycle");
 }

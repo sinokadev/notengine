@@ -11,7 +11,6 @@
 #include <cmath>
 
 #include <knot/engine.h>
-#include <knot/post.h>
 #include <knot/scene.h>
 #include <knot/resources.h>
 #include <knot/utility.h>
@@ -32,7 +31,6 @@ int main() {
     if (!engine.init(1280, 720, "Knot Engine Benchmark")) {
         return 1;
     }
-    knot::post::enableFxaa();
 
     engine.getWindow().disableVsync();
 

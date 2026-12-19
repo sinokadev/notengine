@@ -2,7 +2,6 @@
 // Copyright 2026 SinokaDev
 
 #include <knot/engine.h>
-#include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/state.h>
@@ -48,7 +47,6 @@ int main() {
     knot::Engine engine;
     if (!engine.init(1280, 720, "Not Engine | CSM Cascade Demo", config))
         return 1;
-    knot::post::enableFxaa();
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 

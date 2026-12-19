@@ -33,6 +33,16 @@ struct FxaaOptions {
     float edgeThreshold = 8.0f;
 };
 
+/** @brief Parameters for the built-in single-pass morphological SMAA pass. */
+struct SmaaOptions {
+    /** @brief Minimum edge contrast threshold required to trigger smoothing. */
+    float edgeThreshold = 0.08f;
+    /** @brief Maximum number of texels walked along an edge in each direction, clamped to [1, 32]. */
+    int maxSearchSteps = 16;
+    /** @brief Divisor applied to local contrast to suppress weak edges in noisy textures. */
+    float localContrastAdaptation = 2.0f;
+};
+
 /** @brief Parameters for the built-in screen-space god rays pass. */
 struct GodRaysOptions {
     /** @brief Length of the radial sampling ray in screen space. */
@@ -116,6 +126,17 @@ VoidResult enableFxaa(const FxaaOptions& options = {});
  *  @return Success or NotFound when no FXAA pass was registered.
  */
 VoidResult disableFxaa();
+
+/** @brief Enables the built-in single-pass morphological SMAA pass at the PostTonemap stage.
+ *
+ * Repeated calls update the existing pass instead of adding another one.
+ * @return Success or a registration error.
+ */
+VoidResult enableSmaa(const SmaaOptions& options = {});
+/** @brief Removes the built-in SMAA pass if present.
+ *  @return Success or NotFound when no SMAA pass was registered.
+ */
+VoidResult disableSmaa();
 
 /** @brief Enables the built-in screen-space god rays pass at the PreTonemap stage.
  *

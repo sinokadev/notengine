@@ -70,7 +70,6 @@ int main(int argc, char** argv) {
     if (!engine.init(1280, 720, "Experimental FBX Scene Demo — Bistro", config)) {
         return 1;
     }
-    (void)knot::post::enableFxaa();
 
     knot::post::BloomOptions bloomOptions;
     bloomOptions.threshold = 1.1f;

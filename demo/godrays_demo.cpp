@@ -63,12 +63,11 @@ int main() {
     knot::post::enableGodRays(godRaysOptions);
     knot::post::enableBloom(bloomOptions);
     knot::post::enableVignette(vignetteOptions);
-    knot::post::enableFxaa();
 
     bool godRaysEnabled = true;
     bool bloomEnabled = true;
     bool vignetteEnabled = true;
-    bool fxaaEnabled = true;
+    bool smaaEnabled = true;
 
     knot::Scene scene;
     scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
@@ -142,7 +141,7 @@ int main() {
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
 
     std::cout << "God Rays demo: colonnade & slotted arch occluding the sky.\n"
-                 "WASD: move | Q/E: down/up | Arrow keys: move sun | G: God Rays | B: Bloom | V: Vignette | F: FXAA | ESC: cursor\n";
+                 "WASD: move | Q/E: down/up | Arrow keys: move sun | G: God Rays | B: Bloom | V: Vignette | F: SMAA | ESC: cursor\n";
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -179,13 +178,13 @@ int main() {
                     std::cout << "Vignette: " << (vignetteEnabled ? "ON" : "OFF") << '\n';
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::F) {
-                    fxaaEnabled = !fxaaEnabled;
-                    if (fxaaEnabled) {
-                        knot::post::enableFxaa();
+                    smaaEnabled = !smaaEnabled;
+                    if (smaaEnabled) {
+                        knot::post::enableSmaa();
                     } else {
-                        knot::post::disableFxaa();
+                        knot::post::disableSmaa();
                     }
-                    std::cout << "FXAA: " << (fxaaEnabled ? "ON" : "OFF") << '\n';
+                    std::cout << "SMAA: " << (smaaEnabled ? "ON" : "OFF") << '\n';
                     event.handled = true;
                 }
                 keys[event.key] = true;

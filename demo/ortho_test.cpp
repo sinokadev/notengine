@@ -4,7 +4,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <knot/engine.h>
-#include <knot/post.h>
 #include <knot/scene.h>
 #include <knot/resources.h>
 #include <knot/utility.h>
@@ -15,7 +14,6 @@ int main() {
     if (!engine.init(1280, 720, "Knot Orthographic Camera Demo")) {
         return 1;
     }
-    knot::post::enableFxaa();
 
     engine.setClearColor(0.12f, 0.14f, 0.18f, 1.0f);
 

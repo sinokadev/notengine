@@ -9,7 +9,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <knot/engine.h>
-#include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
@@ -22,7 +21,6 @@ int main() {
     if (!engine.init(1280, 720, "glTF Model Demo")) {
         return 1;
     }
-    knot::post::enableFxaa();
 
     engine.setClearColor(0.10f, 0.12f, 0.16f, 1.0f);
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);

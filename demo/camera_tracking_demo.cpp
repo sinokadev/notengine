@@ -8,7 +8,6 @@
 #include <knot/engine.h>
 #include <knot/event.h>
 #include <knot/key.h>
-#include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
@@ -20,7 +19,6 @@ int main() {
     if (!engine.init(1280, 720, "Knot 3rd-Person Camera Tracking Demo")) {
         return 1;
     }
-    knot::post::enableFxaa();
     engine.setClearColor(0.12f, 0.14f, 0.18f, 1.0f);
 
     knot::Scene scene;

@@ -1,5 +1,6 @@
 #include <knot/engine.h>
 #include <knot/manager.h>
+#include <knot/post.h>
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -50,6 +51,12 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
     if (!rendererResult) {
         shutdown();
         return rendererResult;
+    }
+
+    auto smaaResult = post::enableSmaa();
+    if (!smaaResult) {
+        shutdown();
+        return smaaResult;
     }
 
     window.setResizeCallback([this](int framebufferWidth, int framebufferHeight) {

@@ -19,6 +19,7 @@ namespace {
 
 constexpr const char* bloomPassKey = "knot.post.bloom";
 constexpr const char* fxaaPassKey = "knot.post.fxaa";
+constexpr const char* smaaPassKey = "knot.post.smaa";
 constexpr const char* godRaysPassKey = "knot.post.godrays";
 constexpr const char* vignettePassKey = "knot.post.vignette";
 
@@ -47,6 +48,15 @@ FxaaOptions sanitizeFxaaOptions(const FxaaOptions& options) {
     sanitized.lumaThreshold = sanitizeNonNegative(options.lumaThreshold, 0.03125f);
     sanitized.relativeThreshold = sanitizeNonNegative(options.relativeThreshold, 0.0078125f);
     sanitized.edgeThreshold = sanitizeNonNegative(options.edgeThreshold, 8.0f);
+    return sanitized;
+}
+
+SmaaOptions sanitizeSmaaOptions(const SmaaOptions& options) {
+    SmaaOptions sanitized = options;
+    sanitized.edgeThreshold = std::isfinite(options.edgeThreshold) && options.edgeThreshold > 0.0f ? options.edgeThreshold : 0.08f;
+    sanitized.maxSearchSteps = std::clamp(options.maxSearchSteps, 1, 32);
+    sanitized.localContrastAdaptation =
+        std::isfinite(options.localContrastAdaptation) && options.localContrastAdaptation > 0.0f ? options.localContrastAdaptation : 2.0f;
     return sanitized;
 }
 
@@ -153,6 +163,64 @@ private:
     }
 
     FxaaOptions options;
+    std::shared_ptr<Shader> shader;
+    std::optional<Error> loadError;
+};
+
+class SmaaPass final : public IPostProcessPass {
+public:
+    explicit SmaaPass(const SmaaOptions& options = {}) : options(sanitizeSmaaOptions(options)) {
+    }
+
+    void setOptions(const SmaaOptions& newOptions) {
+        options = sanitizeSmaaOptions(newOptions);
+    }
+
+    void onShutdown() override {
+        shader.reset();
+        loadError.reset();
+    }
+
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.drawFullscreenQuad) {
+            return {};
+        }
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_TexelSize", ctx.texelSize);
+        shader->set("u_EdgeThreshold", options.edgeThreshold);
+        shader->set("u_MaxSearchSteps", static_cast<float>(options.maxSearchSteps));
+        shader->set("u_LocalContrastAdaptation", options.localContrastAdaptation);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        ctx.drawFullscreenQuad();
+        return {};
+    }
+
+private:
+    VoidResult ensureShader() {
+        if (shader) {
+            return {};
+        }
+        if (loadError) {
+            return std::unexpected(*loadError);
+        }
+        auto result = loadInternalShader("shaders/post/smaa.frag", "internal.post.smaa");
+        if (!result || !*result || !(*result)->isValid()) {
+            loadError = result ? make_error(ErrorCode::ShaderCompileFailed, "Failed to initialize SMAA shader") : result.error();
+            return std::unexpected(*loadError);
+        }
+        shader = std::move(*result);
+        return {};
+    }
+
+    SmaaOptions options;
     std::shared_ptr<Shader> shader;
     std::optional<Error> loadError;
 };
@@ -635,6 +703,14 @@ VoidResult enableFxaa(const FxaaOptions& options) {
 
 VoidResult disableFxaa() {
     return disablePass<FxaaPass>(fxaaPassKey);
+}
+
+VoidResult enableSmaa(const SmaaOptions& options) {
+    return enablePass<SmaaPass>(smaaPassKey, options, PostProcessStage::PostTonemap);
+}
+
+VoidResult disableSmaa() {
+    return disablePass<SmaaPass>(smaaPassKey);
 }
 
 VoidResult enableGodRays(const GodRaysOptions& options) {

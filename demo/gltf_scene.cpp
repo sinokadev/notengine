@@ -52,6 +52,37 @@ void cycleToneMapMode() {
     std::cout << "[Info] Tonemap mode: " << toneMapModeName(knot::runtime_settings.tonemap_mode) << '\n';
 }
 
+enum class AntiAliasingMode : int { SMAA = 0, FXAA = 1, Disabled = 2 };
+
+const char* antiAliasingModeName(AntiAliasingMode mode) {
+    switch (mode) {
+    case AntiAliasingMode::SMAA:
+        return "SMAA";
+    case AntiAliasingMode::FXAA:
+        return "FXAA";
+    case AntiAliasingMode::Disabled:
+        return "Disabled";
+    }
+    return "Unknown";
+}
+
+void applyAntiAliasingMode(AntiAliasingMode mode) {
+    (void)knot::post::disableSmaa();
+    (void)knot::post::disableFxaa();
+
+    if (mode == AntiAliasingMode::SMAA) {
+        if (const auto res = knot::post::enableSmaa(); !res) {
+            std::cerr << "[Error] Failed to enable SMAA: " << res.error().message << '\n';
+        }
+    } else if (mode == AntiAliasingMode::FXAA) {
+        if (const auto res = knot::post::enableFxaa(); !res) {
+            std::cerr << "[Error] Failed to enable FXAA: " << res.error().message << '\n';
+        }
+    }
+
+    std::cout << "[Info] AA mode: " << antiAliasingModeName(mode) << '\n';
+}
+
 } // namespace
 
 int main() {
@@ -60,7 +91,6 @@ int main() {
     if (!engine.init(1280, 720, "glTF Scene Demo — Sponza")) {
         return 1;
     }
-    knot::post::enableFxaa();
 
     engine.setClearColor(0.05f, 0.05f, 0.08f, 1.0f);
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
@@ -122,6 +152,17 @@ int main() {
     bool paused = false;
     int frameCount = 0;
     int fps = 0;
+    AntiAliasingMode aaMode = AntiAliasingMode::SMAA;
+
+    const auto setAAMode = [&](AntiAliasingMode mode) {
+        aaMode = mode;
+        applyAntiAliasingMode(aaMode);
+    };
+
+    const auto cycleAAMode = [&]() {
+        const int next = (static_cast<int>(aaMode) + 1) % 3;
+        setAAMode(static_cast<AntiAliasingMode>(next));
+    };
 
     engine.repeat(1000, PRINT_FPS);
 
@@ -203,6 +244,26 @@ int main() {
                     ev.handled = true;
                 }
 
+                if (ev.key == knot::ScanCode::M) {
+                    cycleAAMode();
+                    ev.handled = true;
+                }
+
+                if (ev.key == knot::ScanCode::NUM_1) {
+                    setAAMode(AntiAliasingMode::SMAA);
+                    ev.handled = true;
+                }
+
+                if (ev.key == knot::ScanCode::NUM_2) {
+                    setAAMode(AntiAliasingMode::FXAA);
+                    ev.handled = true;
+                }
+
+                if (ev.key == knot::ScanCode::NUM_3) {
+                    setAAMode(AntiAliasingMode::Disabled);
+                    ev.handled = true;
+                }
+
                 keys[ev.key] = true;
             } else if (ev.action == knot::KeyState::RELEASE) {
                 keys[ev.key] = false;
@@ -278,6 +339,9 @@ int main() {
         knot::utility::drawText(12, 200, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
         if (knot::utility::drawButton(windowHandle, 12, 220, "Cycle tonemap (T)"))
             cycleToneMapMode();
+        knot::utility::drawText(12, 252, std::string("AA: ") + antiAliasingModeName(aaMode) + " (M / 1:SMAA 2:FXAA 3:OFF)");
+        if (knot::utility::drawButton(windowHandle, 12, 272, "Cycle AA (M)"))
+            cycleAAMode();
     });
 
     engine.setStartupLoopCallback([&]() { knot::Renderer::get().captureReflectionProbe(scene); });
