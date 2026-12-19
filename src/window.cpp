@@ -1,8 +1,6 @@
 #include <knot/window.h>
 #include <knot/state.h>
 
-#include <iostream>
-
 namespace knot {
 Window::Window() = default;
 
@@ -10,12 +8,9 @@ Window::~Window() {
     shutdown();
 }
 
-bool Window::init(int width, int height, const std::string& title) {
-    std::cout << "[Info] Not Engine Window Init" << std::endl;
-
+VoidResult Window::init(int width, int height, const std::string& title) {
     if (!glfwInit()) {
-        std::cerr << "[Error] Failed to initialize GLFW" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to initialize GLFW"));
     }
 
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
@@ -25,9 +20,8 @@ bool Window::init(int width, int height, const std::string& title) {
 
     windowHandle = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
     if (!windowHandle) {
-        std::cerr << "[Error] Failed to create window" << std::endl;
         glfwTerminate();
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create window"));
     }
 
     glfwSetWindowUserPointer(windowHandle, this);
@@ -39,7 +33,7 @@ bool Window::init(int width, int height, const std::string& title) {
     glfwGetFramebufferSize(windowHandle, &framebufferWidth, &framebufferHeight);
 
     initialized = true;
-    return true;
+    return {};
 }
 
 void Window::shutdown() {
@@ -64,14 +58,13 @@ void Window::shutdown() {
     mouseButtonCallback = nullptr;
 }
 
-bool Window::active() {
+VoidResult Window::active() {
     if (!windowHandle) {
-        std::cerr << "[Error] Window has not been created" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Window has not been created"));
     }
 
     glfwMakeContextCurrent(windowHandle);
-    return true;
+    return {};
 }
 
 void Window::loop() {

@@ -2,7 +2,15 @@
 // Copyright 2026 SinokaDev
 
 #include <iostream>
-#include <cassert>
+#include <stdexcept>
+
+namespace {
+void require(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+} // namespace
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <knot/resources.h>
@@ -17,36 +25,36 @@ int main() {
     {
         auto obj = std::make_shared<knot::Object>();
         obj->setName("enemy_boss");
-        assert(obj->getName() == "enemy_boss");
-        assert(obj->hasNamePrefix("enemy"));
-        assert(!obj->hasNamePrefix("boss"));
+        require(obj->getName() == "enemy_boss", "Assertion failed: obj->getName() == \"enemy_boss\"");
+        require(obj->hasNamePrefix("enemy"), "Assertion failed: obj->hasNamePrefix(\"enemy\")");
+        require(!obj->hasNamePrefix("boss"), "Assertion failed: !obj->hasNamePrefix(\"boss\")");
         obj->setName("");
-        assert(obj->getName().empty());
-        assert(obj->hasNamePrefix(""));
-        assert(obj->groups.empty());
-        assert(obj->getGroup() == nullptr);
-        assert(!obj->isInGroup("enemy"));
+        require(obj->getName().empty(), "Assertion failed: obj->getName().empty()");
+        require(obj->hasNamePrefix(""), "Assertion failed: obj->hasNamePrefix(\"\")");
+        require(obj->groups.empty(), "Assertion failed: obj->groups.empty()");
+        require(obj->getGroup() == nullptr, "Assertion failed: obj->getGroup() == nullptr");
+        require(!obj->isInGroup("enemy"), "Assertion failed: !obj->isInGroup(\"enemy\")");
 
         obj->setGroup("enemy");
-        assert(obj->groups.front() == "enemy");
-        assert(std::string(obj->getGroup()) == "enemy");
-        assert(obj->isInGroup("enemy"));
-        assert(!obj->isInGroup("ally"));
+        require(obj->groups.front() == "enemy", "Assertion failed: obj->groups.front() == \"enemy\"");
+        require(std::string(obj->getGroup()) == "enemy", "Assertion failed: std::string(obj->getGroup()) == \"enemy\"");
+        require(obj->isInGroup("enemy"), "Assertion failed: obj->isInGroup(\"enemy\")");
+        require(!obj->isInGroup("ally"), "Assertion failed: !obj->isInGroup(\"ally\")");
 
         // The first entry is the primary group.
         obj->groups[0] = "boss";
-        assert(std::string(obj->getGroup()) == "boss");
-        assert(obj->isInGroup("boss"));
+        require(std::string(obj->getGroup()) == "boss", "Assertion failed: std::string(obj->getGroup()) == \"boss\"");
+        require(obj->isInGroup("boss"), "Assertion failed: obj->isInGroup(\"boss\")");
 
         // Multi-group support
         obj->addGroup("flying");
-        assert(obj->isInGroup("boss"));
-        assert(obj->isInGroup("flying"));
-        assert(!obj->isInGroup("ground"));
+        require(obj->isInGroup("boss"), "Assertion failed: obj->isInGroup(\"boss\")");
+        require(obj->isInGroup("flying"), "Assertion failed: obj->isInGroup(\"flying\")");
+        require(!obj->isInGroup("ground"), "Assertion failed: !obj->isInGroup(\"ground\")");
 
         obj->removeGroup("boss");
-        assert(!obj->isInGroup("boss"));
-        assert(obj->isInGroup("flying"));
+        require(!obj->isInGroup("boss"), "Assertion failed: !obj->isInGroup(\"boss\")");
+        require(obj->isInGroup("flying"), "Assertion failed: obj->isInGroup(\"flying\")");
 
         std::cout << "[PASS] Object group API tests passed." << std::endl;
     }
@@ -57,81 +65,101 @@ int main() {
 
         auto obj1 = std::make_shared<knot::Object>();
         obj1->setGroup("heroes");
-        auto id1 = objManager.registerObject(obj1);
+        auto id1r = objManager.registerObject(obj1);
+        if (!id1r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id1 = *id1r;
 
         auto obj2 = std::make_shared<knot::Object>();
-        auto id2 = objManager.registerObject(obj2, "heroes");
+        auto id2r = objManager.registerObject(obj2, "heroes");
+        if (!id2r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id2 = *id2r;
 
         auto obj3 = std::make_shared<knot::Object>();
-        auto id3 = objManager.registerObject(obj3, "monsters");
+        auto id3r = objManager.registerObject(obj3, "monsters");
+        if (!id3r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id3 = *id3r;
 
         auto obj4 = std::make_shared<knot::Object>();
-        auto id4 = objManager.registerObject(obj4); // unassigned initially
+        auto id4r = objManager.registerObject(obj4);
+        if (!id4r) {
+            std::cerr << "register failed\n";
+            return 1;
+        }
+        unsigned int id4 = *id4r; // unassigned initially
 
-        assert(obj1->id == id1);
-        assert(obj2->id == id2);
-        assert(obj3->id == id3);
-        assert(obj4->id == id4);
+        require(obj1->id == id1, "Assertion failed: obj1->id == id1");
+        require(obj2->id == id2, "Assertion failed: obj2->id == id2");
+        require(obj3->id == id3, "Assertion failed: obj3->id == id3");
+        require(obj4->id == id4, "Assertion failed: obj4->id == id4");
 
         // Test getObjectsByGroup
         auto heroes = objManager.getObjectsByGroup("heroes");
-        assert(heroes.size() == 2);
-        assert(heroes[0] == obj1.get() || heroes[0] == obj2.get());
-        assert(heroes[1] == obj1.get() || heroes[1] == obj2.get());
+        require(heroes.size() == 2, "Assertion failed: heroes.size() == 2");
+        require(heroes[0] == obj1.get() || heroes[0] == obj2.get(), "Assertion failed: heroes[0] == obj1.get() || heroes[0] == obj2.get()");
+        require(heroes[1] == obj1.get() || heroes[1] == obj2.get(), "Assertion failed: heroes[1] == obj1.get() || heroes[1] == obj2.get()");
 
         // Test getSharedObjectsByGroup
         auto sharedHeroes = objManager.getSharedObjectsByGroup("heroes");
-        assert(sharedHeroes.size() == 2);
-        assert(sharedHeroes[0] == obj1 || sharedHeroes[0] == obj2);
-        assert(sharedHeroes[1] == obj1 || sharedHeroes[1] == obj2);
+        require(sharedHeroes.size() == 2, "Assertion failed: sharedHeroes.size() == 2");
+        require(sharedHeroes[0] == obj1 || sharedHeroes[0] == obj2, "Assertion failed: sharedHeroes[0] == obj1 || sharedHeroes[0] == obj2");
+        require(sharedHeroes[1] == obj1 || sharedHeroes[1] == obj2, "Assertion failed: sharedHeroes[1] == obj1 || sharedHeroes[1] == obj2");
 
         // Test aliases: getGroup, getObjects, getSharedGroup
         auto heroesAlias = objManager.getGroup("heroes");
-        assert(heroesAlias.size() == 2);
+        require(heroesAlias.size() == 2, "Assertion failed: heroesAlias.size() == 2");
         auto heroesOverload = objManager.getObjects("heroes");
-        assert(heroesOverload.size() == 2);
+        require(heroesOverload.size() == 2, "Assertion failed: heroesOverload.size() == 2");
         auto sharedHeroesAlias = objManager.getSharedGroup("heroes");
-        assert(sharedHeroesAlias.size() == 2);
+        require(sharedHeroesAlias.size() == 2, "Assertion failed: sharedHeroesAlias.size() == 2");
 
         // Test monsters group
         auto monsters = objManager.getObjectsByGroup("monsters");
-        assert(monsters.size() == 1);
-        assert(monsters[0] == obj3.get());
+        require(monsters.size() == 1, "Assertion failed: monsters.size() == 1");
+        require(monsters[0] == obj3.get(), "Assertion failed: monsters[0] == obj3.get()");
 
         // Test non-existent group
         auto emptyGroup = objManager.getObjectsByGroup("nonexistent");
-        assert(emptyGroup.empty());
+        require(emptyGroup.empty(), "Assertion failed: emptyGroup.empty()");
 
         // Test setObjectGroup on obj4
         bool setOk = objManager.setObjectGroup(id4, "monsters");
-        assert(setOk);
+        require(setOk, "Assertion failed: setOk");
         monsters = objManager.getObjectsByGroup("monsters");
-        assert(monsters.size() == 2);
+        require(monsters.size() == 2, "Assertion failed: monsters.size() == 2");
 
         // Test addToGroup on obj1
         bool addOk = objManager.addToGroup("flying", id1);
-        assert(addOk);
+        require(addOk, "Assertion failed: addOk");
         auto flying = objManager.getObjectsByGroup("flying");
-        assert(flying.size() == 1);
-        assert(flying[0] == obj1.get());
+        require(flying.size() == 1, "Assertion failed: flying.size() == 1");
+        require(flying[0] == obj1.get(), "Assertion failed: flying[0] == obj1.get()");
 
         // Test getGroups
         auto groups = objManager.getGroups();
-        assert(groups.size() >= 3); // heroes, monsters, flying
+        require(groups.size() >= 3, "Assertion failed: groups.size() >= 3"); // heroes, monsters, flying
 
         // Test mutation through returned pointers
         for (auto* hero : objManager.getObjectsByGroup("heroes")) {
             hero->position.y += 10.0f;
         }
-        assert(obj1->position.y == 10.0f);
-        assert(obj2->position.y == 10.0f);
+        require(obj1->position.y == 10.0f, "Assertion failed: obj1->position.y == 10.0f");
+        require(obj2->position.y == 10.0f, "Assertion failed: obj2->position.y == 10.0f");
 
         // Test removeObject updates group queries
         bool remOk = objManager.removeObject(id2);
-        assert(remOk);
+        require(remOk, "Assertion failed: remOk");
         heroes = objManager.getObjectsByGroup("heroes");
-        assert(heroes.size() == 1);
-        assert(heroes[0] == obj1.get());
+        require(heroes.size() == 1, "Assertion failed: heroes.size() == 1");
+        require(heroes[0] == obj1.get(), "Assertion failed: heroes[0] == obj1.get()");
 
         std::cout << "[PASS] ObjectManager group API tests passed." << std::endl;
     }
@@ -166,8 +194,8 @@ int main() {
 
         knot::Scene scene;
         const std::string scenePath = knot::getSourceRoot() + "assets/scene.seno";
-        bool loaded = scene.loadSeno(scenePath);
-        assert(loaded);
+        auto loaded = static_cast<bool>(scene.loadSeno(scenePath));
+        require(loaded, "Assertion failed: loaded");
 
         auto& om = scene.getObjectManager();
 
@@ -176,20 +204,20 @@ int main() {
         // Object 2: "boxes"
         // Object 3: "ground"
         auto boxes = om.getObjectsByGroup("boxes");
-        assert(boxes.size() == 2);
+        require(boxes.size() == 2, "Assertion failed: boxes.size() == 2");
 
         auto ground = om.getObjectsByGroup("ground");
-        assert(ground.size() == 1);
+        require(ground.size() == 1, "Assertion failed: ground.size() == 1");
 
         // Check ID 100 is in boxes
         auto* obj100 = om.getObject(100);
-        assert(obj100 != nullptr);
-        assert(obj100->groups[0] == "boxes");
-        assert(obj100->isInGroup("boxes"));
+        require(obj100 != nullptr, "Assertion failed: obj100 != nullptr");
+        require(obj100->groups[0] == "boxes", "Assertion failed: obj100->groups[0] == \"boxes\"");
+        require(obj100->isInGroup("boxes"), "Assertion failed: obj100->isInGroup(\"boxes\")");
 
         // Check ground object properties
-        assert(ground[0]->groups[0] == "ground");
-        assert(ground[0]->scale.x == 200.0f);
+        require(ground[0]->groups[0] == "ground", "Assertion failed: ground[0]->groups[0] == \"ground\"");
+        require(ground[0]->scale.x == 200.0f, "Assertion failed: ground[0]->scale.x == 200.0f");
 
         glfwDestroyWindow(window);
         glfwTerminate();

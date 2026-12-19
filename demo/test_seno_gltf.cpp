@@ -137,7 +137,7 @@ void runTests() {
                     {"objects", Json::array({{{"model", 0}}, {{"model", 0}, {"position", {3, 0, 0}}}})}};
     };
     for (const auto& path : {std::string("cube.GLTF"), std::string("cube.glb"), std::string("{assetRoot}/assets/Cube/glTF/Cube.gltf")}) {
-        require(scene.loadSeno(fixtures.write("valid.seno", document(path)).string()), "glTF/GLB Seno load failed");
+        require(static_cast<bool>(scene.loadSeno(fixtures.write("valid.seno", document(path)).string())), "glTF/GLB Seno load failed");
         const auto& objects = scene.getObjectManager().getObjects();
         require(objects.size() == 2, "object instances missing");
         require(objects.front()->model == objects.back()->model, "model sharing lost");
@@ -172,7 +172,7 @@ void runTests() {
     legacy["models"].push_back({{"submeshes", Json::array({{{"mesh", 0}, {"material", 0}}})}});
     legacy["objects"].push_back({{"model", 1}});
     legacy["objects"].push_back({{"model", 2}});
-    require(scene.loadSeno(fixtures.write("legacy.seno", legacy).string()), "existing Seno model formats regressed");
+    require(static_cast<bool>(scene.loadSeno(fixtures.write("legacy.seno", legacy).string())), "existing Seno model formats regressed");
     require(scene.getObjectManager().getObjects().size() == 4, "legacy objects missing");
     require(glGetError() == GL_NO_ERROR, "OpenGL error during model loading");
 }
@@ -194,7 +194,7 @@ int main() {
     int result = 0;
     try {
         require(gladLoadGL(glfwGetProcAddress), "GLAD initialization failed");
-        require(knot::ShaderManager::get().init(), "Default shader initialization failed");
+        require(static_cast<bool>(knot::ShaderManager::get().init()), "Default shader initialization failed");
         runTests();
         std::cout << "[PASS] Seno glTF/GLB paths, materials, validation and legacy formats\n";
     } catch (const std::exception& error) {

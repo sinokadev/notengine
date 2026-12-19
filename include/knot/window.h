@@ -3,6 +3,7 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 
+#include <knot/error.h>
 #include <knot/key.h>
 
 #include <functional>
@@ -28,14 +29,14 @@ public:
     ~Window();
 
     /** @brief Initializes GLFW and creates a 3.3 core-profile window.
-     *  @return true if the window is created successfully. */
-    bool init(int width, int height, const std::string& title);
+     *  @return Success or an initialization error. */
+    VoidResult init(int width, int height, const std::string& title);
     /** @brief Releases the GLFW window, callbacks, and GLFW state. */
     void shutdown();
 
     /** @brief Makes this window's OpenGL context current.
-     *  @return false if no window has been created. */
-    bool active();
+     *  @return NotInitialized if no window has been created. */
+    VoidResult active();
     /** @brief Swaps buffers and polls GLFW events. */
     void loop();
 

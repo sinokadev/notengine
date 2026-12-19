@@ -98,16 +98,17 @@ int main() {
                                                                                           knot::getEngineRoot() + "shaders/emissive_surface.frag"),
                                                      "demo.emissiveSurface");
     if (!emissiveShader) {
-        std::cerr << "[Error] Failed to compile the emissive scene shader.\n";
+        std::cerr << "[Error] Failed to compile the emissive scene shader: " << emissiveShader.error().message << "\n";
         return 1;
     }
-    addGlowObject(scene, sphere, emissiveShader, {0.0f, 2.0f, -1.6f}, {0.9f, 0.9f, 0.9f}, {4.0f, 1.15f, 0.2f});
-    addGlowObject(scene, sphere, emissiveShader, {-2.25f, 1.55f, -2.7f}, {0.62f, 0.62f, 0.62f}, {0.16f, 2.2f, 4.2f});
-    addGlowObject(scene, sphere, emissiveShader, {2.25f, 1.55f, -2.7f}, {0.62f, 0.62f, 0.62f}, {3.8f, 0.2f, 1.45f});
+    auto emissiveShaderPtr = *emissiveShader;
+    addGlowObject(scene, sphere, emissiveShaderPtr, {0.0f, 2.0f, -1.6f}, {0.9f, 0.9f, 0.9f}, {4.0f, 1.15f, 0.2f});
+    addGlowObject(scene, sphere, emissiveShaderPtr, {-2.25f, 1.55f, -2.7f}, {0.62f, 0.62f, 0.62f}, {0.16f, 2.2f, 4.2f});
+    addGlowObject(scene, sphere, emissiveShaderPtr, {2.25f, 1.55f, -2.7f}, {0.62f, 0.62f, 0.62f}, {3.8f, 0.2f, 1.45f});
 
     auto cube = knot::createCube();
-    addGlowObject(scene, cube, emissiveShader, {-2.25f, 2.6f, -2.7f}, {0.12f, 1.35f, 0.12f}, {0.16f, 2.2f, 4.2f});
-    addGlowObject(scene, cube, emissiveShader, {2.25f, 2.6f, -2.7f}, {0.12f, 1.35f, 0.12f}, {3.8f, 0.2f, 1.45f});
+    addGlowObject(scene, cube, emissiveShaderPtr, {-2.25f, 2.6f, -2.7f}, {0.12f, 1.35f, 0.12f}, {0.16f, 2.2f, 4.2f});
+    addGlowObject(scene, cube, emissiveShaderPtr, {2.25f, 2.6f, -2.7f}, {0.12f, 1.35f, 0.12f}, {3.8f, 0.2f, 1.45f});
 
     for (const auto& light : {
              std::make_shared<knot::PbrPointLight>(glm::vec3(0.0f, 2.0f, -1.6f), glm::vec3(1.0f, 0.32f, 0.08f), 42.0f),
@@ -188,5 +189,6 @@ int main() {
     });
 
     engine.setScene(scene);
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

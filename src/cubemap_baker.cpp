@@ -7,7 +7,11 @@
 namespace knot {
 unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
     auto bakeSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/cubemap_bake.vert", getEngineRoot() + "shaders/cubemap_bake.frag");
-    std::shared_ptr<Shader> bakeShader = ShaderManager::get().createInternalShader(bakeSource, "internal.cubemapBake");
+    auto bakeShaderResult = ShaderManager::get().createInternalShader(bakeSource, "internal.cubemapBake");
+    if (!bakeShaderResult) {
+        return 0;
+    }
+    std::shared_ptr<Shader> bakeShader = *bakeShaderResult;
     if (!bakeShader) {
         return 0;
     }
@@ -87,7 +91,11 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
 unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32) {
     auto irradSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/irradiance_convolution.vert",
                                                       getEngineRoot() + "shaders/irradiance_convolution.frag");
-    std::shared_ptr<Shader> irradShader = ShaderManager::get().createInternalShader(irradSource, "internal.irradiance");
+    auto irradShaderResult = ShaderManager::get().createInternalShader(irradSource, "internal.irradiance");
+    if (!irradShaderResult) {
+        return 0;
+    }
+    std::shared_ptr<Shader> irradShader = *irradShaderResult;
     if (!irradShader) {
         return 0;
     }
@@ -160,7 +168,11 @@ unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32
 
 unsigned int bakeCubemapToPrefilterMap(unsigned int envCubemapID, int size) {
     auto prefilterSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/prefilter.vert", getEngineRoot() + "shaders/prefilter.frag");
-    std::shared_ptr<Shader> prefilterShader = ShaderManager::get().createInternalShader(prefilterSource, "internal.prefilter");
+    auto prefilterShaderResult = ShaderManager::get().createInternalShader(prefilterSource, "internal.prefilter");
+    if (!prefilterShaderResult) {
+        return 0;
+    }
+    std::shared_ptr<Shader> prefilterShader = *prefilterShaderResult;
     if (!prefilterShader) {
         return 0;
     }

@@ -23,7 +23,8 @@ unsigned int addCaster(knot::Scene& scene, float x) {
     auto light = std::make_shared<knot::PbrPointLight>(glm::vec3(x, 0.0f, 2.0f));
     light->radius = 3.0f;
     scene.getLightManager().registerLight(light);
-    return scene.getObjectManager().registerObject(object);
+    auto result = scene.getObjectManager().registerObject(object);
+    return result ? *result : 0;
 }
 
 GLuint renderFrame(knot::Scene& scene) {
@@ -32,12 +33,12 @@ GLuint renderFrame(knot::Scene& scene) {
     GLuint query = 0;
     glGenQueries(1, &query);
     glBeginQuery(GL_PRIMITIVES_GENERATED, query);
-    const bool rendered = renderer.renderScene(scene, 1.0f);
+    const auto renderResult = renderer.renderScene(scene, 1.0f);
     glEndQuery(GL_PRIMITIVES_GENERATED);
     GLuint primitives = 0;
     glGetQueryObjectuiv(query, GL_QUERY_RESULT, &primitives);
     glDeleteQueries(1, &query);
-    require(rendered && glGetError() == GL_NO_ERROR, "Shadow frame failed");
+    require(static_cast<bool>(renderResult) && glGetError() == GL_NO_ERROR, "Shadow frame failed");
     return primitives;
 }
 
@@ -97,7 +98,7 @@ int main() {
     int result = 0;
     auto& renderer = knot::Renderer::get();
     try {
-        require(renderer.init(glfwGetProcAddress), "Renderer initialization failed");
+        require(static_cast<bool>(renderer.init(glfwGetProcAddress)), "Renderer initialization failed");
         runTests();
         std::cout << "[PASS] Point shadows after object removal and scene replacement\n";
     } catch (const std::exception& error) {

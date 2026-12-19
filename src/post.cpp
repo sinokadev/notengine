@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,29 +69,32 @@ VignetteOptions sanitizeVignetteOptions(const VignetteOptions& options) {
     return sanitized;
 }
 
-std::shared_ptr<Shader> loadInternalShader(const char* fragmentPath, const char* name) {
+Result<std::shared_ptr<Shader>> loadInternalShader(const char* fragmentPath, const char* name) {
     auto source = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + fragmentPath);
     return ShaderManager::get().createInternalShader(source, name);
 }
 
-template <typename PassType, typename OptionsType> bool enablePass(const char* key, const OptionsType& options, PostProcessStage stage) {
+template <typename PassType, typename OptionsType> VoidResult enablePass(const char* key, const OptionsType& options, PostProcessStage stage) {
     Renderer& renderer = Renderer::get();
     if (IPostProcessPass* existing = renderer.findPostProcessPass(key)) {
         if (auto* typedPass = dynamic_cast<PassType*>(existing)) {
             typedPass->setOptions(options);
-            return true;
+            return {};
         }
-        renderer.removePostProcessPass(existing);
+        auto removeResult = renderer.removePostProcessPass(existing);
+        if (!removeResult) {
+            return removeResult;
+        }
     }
 
     return renderer.addPostProcessPass(std::make_unique<PassType>(options), stage, key);
 }
 
-template <typename PassType> bool disablePass(const char* key) {
+template <typename PassType> VoidResult disablePass(const char* key) {
     Renderer& renderer = Renderer::get();
     IPostProcessPass* existing = renderer.findPostProcessPass(key);
     if (!existing || !dynamic_cast<PassType*>(existing)) {
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotFound, "Post-process pass is not registered"));
     }
     return renderer.removePostProcessPass(existing);
 }
@@ -106,13 +110,16 @@ public:
 
     void onShutdown() override {
         shader.reset();
-        loadFailed = false;
+        loadError.reset();
     }
 
-    void execute(const PostProcessContext& ctx) override {
-        ensureShader();
-        if (!shader || !shader->isValid() || !ctx.inputColorTex || !ctx.drawFullscreenQuad) {
-            return;
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.drawFullscreenQuad) {
+            return {};
         }
 
         shader->use();
@@ -125,23 +132,29 @@ public:
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
         ctx.drawFullscreenQuad();
+        return {};
     }
 
 private:
-    void ensureShader() {
-        if (shader || loadFailed) {
-            return;
+    VoidResult ensureShader() {
+        if (shader) {
+            return {};
         }
-        shader = loadInternalShader("shaders/post/fxaa.frag", "internal.post.fxaa");
-        if (!shader || !shader->isValid()) {
-            loadFailed = true;
-            std::cerr << "[Error] Failed to initialize the FXAA post-processing pass.\n";
+        if (loadError) {
+            return std::unexpected(*loadError);
         }
+        auto result = loadInternalShader("shaders/post/fxaa.frag", "internal.post.fxaa");
+        if (!result || !*result || !(*result)->isValid()) {
+            loadError = result ? make_error(ErrorCode::ShaderCompileFailed, "Failed to initialize FXAA shader") : result.error();
+            return std::unexpected(*loadError);
+        }
+        shader = std::move(*result);
+        return {};
     }
 
     FxaaOptions options;
     std::shared_ptr<Shader> shader;
-    bool loadFailed = false;
+    std::optional<Error> loadError;
 };
 
 class GodRaysPass final : public IPostProcessPass {
@@ -155,13 +168,16 @@ public:
 
     void onShutdown() override {
         shader.reset();
-        loadFailed = false;
+        loadError.reset();
     }
 
-    void execute(const PostProcessContext& ctx) override {
-        ensureShader();
-        if (!shader || !shader->isValid() || !ctx.inputColorTex || !ctx.sceneDepthTex || !ctx.drawFullscreenQuad) {
-            return;
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.sceneDepthTex || !ctx.drawFullscreenQuad) {
+            return {};
         }
 
         glm::vec3 sunDirection = ctx.sunDirection;
@@ -209,23 +225,29 @@ public:
         glBindTexture(GL_TEXTURE_2D, ctx.sceneDepthTex);
         glActiveTexture(GL_TEXTURE0);
         ctx.drawFullscreenQuad();
+        return {};
     }
 
 private:
-    void ensureShader() {
-        if (shader || loadFailed) {
-            return;
+    VoidResult ensureShader() {
+        if (shader) {
+            return {};
         }
-        shader = loadInternalShader("shaders/post/godrays.frag", "internal.post.godrays");
-        if (!shader || !shader->isValid()) {
-            loadFailed = true;
-            std::cerr << "[Error] Failed to initialize the god rays post-processing pass.\n";
+        if (loadError) {
+            return std::unexpected(*loadError);
         }
+        auto result = loadInternalShader("shaders/post/godrays.frag", "internal.post.godrays");
+        if (!result || !*result || !(*result)->isValid()) {
+            loadError = result ? make_error(ErrorCode::ShaderCompileFailed, "Failed to initialize god rays shader") : result.error();
+            return std::unexpected(*loadError);
+        }
+        shader = std::move(*result);
+        return {};
     }
 
     GodRaysOptions options;
     std::shared_ptr<Shader> shader;
-    bool loadFailed = false;
+    std::optional<Error> loadError;
 };
 
 class VignettePass final : public IPostProcessPass {
@@ -239,13 +261,16 @@ public:
 
     void onShutdown() override {
         shader.reset();
-        loadFailed = false;
+        loadError.reset();
     }
 
-    void execute(const PostProcessContext& ctx) override {
-        ensureShader();
-        if (!shader || !shader->isValid() || !ctx.inputColorTex || !ctx.drawFullscreenQuad) {
-            return;
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.drawFullscreenQuad) {
+            return {};
         }
 
         const float aspectRatio = ctx.resolution.y > 0 ? static_cast<float>(ctx.resolution.x) / static_cast<float>(ctx.resolution.y) : 1.0f;
@@ -261,23 +286,29 @@ public:
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
         ctx.drawFullscreenQuad();
+        return {};
     }
 
 private:
-    void ensureShader() {
-        if (shader || loadFailed) {
-            return;
+    VoidResult ensureShader() {
+        if (shader) {
+            return {};
         }
-        shader = loadInternalShader("shaders/post/vignette.frag", "internal.post.vignette");
-        if (!shader || !shader->isValid()) {
-            loadFailed = true;
-            std::cerr << "[Error] Failed to initialize the vignette post-processing pass.\n";
+        if (loadError) {
+            return std::unexpected(*loadError);
         }
+        auto result = loadInternalShader("shaders/post/vignette.frag", "internal.post.vignette");
+        if (!result || !*result || !(*result)->isValid()) {
+            loadError = result ? make_error(ErrorCode::ShaderCompileFailed, "Failed to initialize vignette shader") : result.error();
+            return std::unexpected(*loadError);
+        }
+        shader = std::move(*result);
+        return {};
     }
 
     VignetteOptions options;
     std::shared_ptr<Shader> shader;
-    bool loadFailed = false;
+    std::optional<Error> loadError;
 };
 
 } // namespace
@@ -299,7 +330,7 @@ struct BloomPass::Impl {
     int width = 0;
     int height = 0;
     bool shadersReady = false;
-    bool shaderLoadFailed = false;
+    std::optional<Error> shaderLoadError;
     bool targetsDirty = true;
 
     void destroyTargets() {
@@ -315,25 +346,38 @@ struct BloomPass::Impl {
         targetsDirty = true;
     }
 
-    void ensureShaders() {
-        if (shadersReady || shaderLoadFailed) {
-            return;
+    VoidResult ensureShaders() {
+        if (shadersReady) {
+            return {};
+        }
+        if (shaderLoadError) {
+            return std::unexpected(*shaderLoadError);
         }
 
-        extractShader = loadInternalShader("shaders/bloom_extract.frag", "internal.post.bloomExtract");
-        downsampleShader = loadInternalShader("shaders/bloom_downsample.frag", "internal.post.bloomDownsample");
-        upsampleShader = loadInternalShader("shaders/bloom_upsample.frag", "internal.post.bloomUpsample");
-        compositeShader = loadInternalShader("shaders/bloom_composite.frag", "internal.post.bloomComposite");
-        copyShader = loadInternalShader("shaders/postprocess_passthrough.frag", "internal.post.copy");
+        auto loadInto = [this](std::shared_ptr<Shader>& target, const char* path, const char* name) -> VoidResult {
+            auto result = loadInternalShader(path, name);
+            if (!result || !*result || !(*result)->isValid()) {
+                shaderLoadError =
+                    result ? make_error(ErrorCode::ShaderCompileFailed, std::string("Failed to initialize shader: ") + name) : result.error();
+                return std::unexpected(*shaderLoadError);
+            }
+            target = std::move(*result);
+            return {};
+        };
 
-        const bool valid = extractShader && extractShader->isValid() && downsampleShader && downsampleShader->isValid() && upsampleShader &&
-                           upsampleShader->isValid() && compositeShader && compositeShader->isValid() && copyShader && copyShader->isValid();
-        if (!valid) {
-            shaderLoadFailed = true;
-            std::cerr << "[Error] Failed to initialize the bloom post-processing pass.\n";
-            return;
-        }
+        if (auto r = loadInto(extractShader, "shaders/bloom_extract.frag", "internal.post.bloomExtract"); !r)
+            return r;
+        if (auto r = loadInto(downsampleShader, "shaders/bloom_downsample.frag", "internal.post.bloomDownsample"); !r)
+            return r;
+        if (auto r = loadInto(upsampleShader, "shaders/bloom_upsample.frag", "internal.post.bloomUpsample"); !r)
+            return r;
+        if (auto r = loadInto(compositeShader, "shaders/bloom_composite.frag", "internal.post.bloomComposite"); !r)
+            return r;
+        if (auto r = loadInto(copyShader, "shaders/postprocess_passthrough.frag", "internal.post.copy"); !r)
+            return r;
+
         shadersReady = true;
+        return {};
     }
 
     void rebuildTargets(int targetWidth, int targetHeight) {
@@ -418,7 +462,7 @@ void BloomPass::onResize(int width, int height) {
     if (width <= 0 || height <= 0) {
         return;
     }
-    impl->ensureShaders();
+    (void)impl->ensureShaders();
     impl->rebuildTargets(width, height);
 }
 
@@ -433,17 +477,19 @@ void BloomPass::onShutdown() {
     impl->compositeShader.reset();
     impl->copyShader.reset();
     impl->shadersReady = false;
-    impl->shaderLoadFailed = false;
+    impl->shaderLoadError.reset();
     impl->width = 0;
     impl->height = 0;
 }
 
-void BloomPass::execute(const PostProcessContext& ctx) {
+VoidResult BloomPass::execute(const PostProcessContext& ctx) {
     if (!impl || !ctx.inputColorTex || !ctx.drawFullscreenQuad || ctx.resolution.x <= 0 || ctx.resolution.y <= 0) {
-        return;
+        return {};
     }
 
-    impl->ensureShaders();
+    if (auto ready = impl->ensureShaders(); !ready) {
+        return ready;
+    }
     if (impl->width != ctx.resolution.x || impl->height != ctx.resolution.y) {
         impl->width = ctx.resolution.x;
         impl->height = ctx.resolution.y;
@@ -453,9 +499,9 @@ void BloomPass::execute(const PostProcessContext& ctx) {
         impl->rebuildTargets(impl->width, impl->height);
     }
 
-    if (!impl->shadersReady || impl->mips.empty()) {
+    if (impl->mips.empty()) {
         impl->copyInputToTarget(ctx);
-        return;
+        return {};
     }
 
     GLint previousActiveTexture = GL_TEXTURE0;
@@ -557,6 +603,7 @@ void BloomPass::execute(const PostProcessContext& ctx) {
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture1));
     glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+    return {};
 }
 
 void BloomPass::setOptions(const BloomOptions& options) {
@@ -574,35 +621,35 @@ const BloomOptions& BloomPass::getOptions() const {
     return impl->options;
 }
 
-bool enableBloom(const BloomOptions& options) {
+VoidResult enableBloom(const BloomOptions& options) {
     return enablePass<BloomPass>(bloomPassKey, options, PostProcessStage::PreTonemap);
 }
 
-bool disableBloom() {
+VoidResult disableBloom() {
     return disablePass<BloomPass>(bloomPassKey);
 }
 
-bool enableFxaa(const FxaaOptions& options) {
+VoidResult enableFxaa(const FxaaOptions& options) {
     return enablePass<FxaaPass>(fxaaPassKey, options, PostProcessStage::PostTonemap);
 }
 
-bool disableFxaa() {
+VoidResult disableFxaa() {
     return disablePass<FxaaPass>(fxaaPassKey);
 }
 
-bool enableGodRays(const GodRaysOptions& options) {
+VoidResult enableGodRays(const GodRaysOptions& options) {
     return enablePass<GodRaysPass>(godRaysPassKey, options, PostProcessStage::PreTonemap);
 }
 
-bool disableGodRays() {
+VoidResult disableGodRays() {
     return disablePass<GodRaysPass>(godRaysPassKey);
 }
 
-bool enableVignette(const VignetteOptions& options) {
+VoidResult enableVignette(const VignetteOptions& options) {
     return enablePass<VignettePass>(vignettePassKey, options, PostProcessStage::PostTonemap);
 }
 
-bool disableVignette() {
+VoidResult disableVignette() {
     return disablePass<VignettePass>(vignettePassKey);
 }
 

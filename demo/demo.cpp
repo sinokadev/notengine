@@ -35,13 +35,21 @@ int main() {
         const std::string testMp3Path = audioDirectory + "test_mp3.mp3";
 
         if (std::filesystem::exists(testWavPath)) {
-            testWavLoaded = audio.load(testWavPath, "testWav");
+            const auto loadWav = audio.load(testWavPath, "testWav");
+            if (!loadWav) {
+                std::cerr << "[Error] " << loadWav.error().message << std::endl;
+            }
+            testWavLoaded = static_cast<bool>(loadWav);
         } else {
             std::cout << "[Info] Audio demo WAV not found: " << testWavPath << std::endl;
         }
 
         if (std::filesystem::exists(testMp3Path)) {
-            testMp3Loaded = audio.load(testMp3Path, "testMp3");
+            const auto loadMp3 = audio.load(testMp3Path, "testMp3");
+            if (!loadMp3) {
+                std::cerr << "[Error] " << loadMp3.error().message << std::endl;
+            }
+            testMp3Loaded = static_cast<bool>(loadMp3);
         } else {
             std::cout << "[Info] Audio demo MP3 not found: " << testMp3Path << std::endl;
         }
@@ -220,5 +228,6 @@ int main() {
 
     engine.setMakingMusic(false);
 
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

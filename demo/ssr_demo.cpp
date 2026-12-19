@@ -185,5 +185,6 @@ int main() {
     });
 
     engine.setScene(scene);
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

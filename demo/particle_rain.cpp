@@ -449,13 +449,14 @@ int main(int argc, char** argv) {
 
         if (opt.frames > 0 && renderedFrames >= opt.frames) {
             if (!opt.screenshot.empty()) {
-                const bool saved = engine.saveScreenshot(opt.screenshot, opt.width, opt.height);
+                const auto saveResult = engine.saveScreenshot(opt.screenshot, opt.width, opt.height);
+                const bool saved = static_cast<bool>(saveResult);
 
                 std::cout << "[Rain] frame " << renderedFrames << " alive=" << rain->aliveCount() << " screenshot=" << (saved ? "ok" : "failed")
                           << " path=" << opt.screenshot << "\n";
 
-                if (!saved)
-                    std::cerr << "[Error] Could not write " << opt.screenshot << "\n";
+                if (!saveResult)
+                    std::cerr << "[Error] Could not write " << opt.screenshot << ": " << saveResult.error().message << "\n";
             } else {
                 std::cout << "[Rain] frame " << renderedFrames << " alive=" << rain->aliveCount() << "\n";
             }
@@ -468,5 +469,6 @@ int main(int argc, char** argv) {
 
     engine.setMakingMusic(false);
 
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

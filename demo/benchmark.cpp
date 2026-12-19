@@ -113,9 +113,11 @@ int main() {
 
             object->scale = glm::vec3(0.5f);
 
-            unsigned int id = scene.getObjectManager().registerObject(object);
+            auto id = scene.getObjectManager().registerObject(object);
 
-            objectIds.push_back(id);
+            if (id) {
+                objectIds.push_back(*id);
+            }
         }
     };
 
@@ -256,5 +258,6 @@ int main() {
 
     startTest();
 
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

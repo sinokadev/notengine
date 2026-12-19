@@ -1,6 +1,8 @@
 ## 0.2.4 - 2026-12-20
 
 ### Added
+- Added `include/knot/error.h` with `knot::ErrorCode`, `knot::Error`, `knot::Result<T>`, `knot::VoidResult`, and `knot::make_error()`.
+- Added CTest-registered `tests/error_contract.cpp` covering the unified error return contracts.
 - Added EXR HDR image loading support via OpenEXR (`loadHDRMap` / `DaySkyHDRI001A_4K_HDR.exr`).
 - Added Cascaded Shadow Maps (CSM) with cascade interpolation and a CSM demo.
 - Added Screen-Space Reflections (SSR) and an SSR showcase demo.
@@ -12,6 +14,10 @@
 - Added contributing guidelines (`CONTRIBUTING.md`, `CONTRIBUTING.ko.md`) and pre-commit formatting configuration.
 
 ### Changed
+- Upgraded the C++ standard from C++17 to C++23 and enforced minimum compiler versions (GCC 14, Clang 17, MSVC 19.37) in CMake, CI, and `README.md`.
+- Standardized fallible public APIs (`Engine`, `Window`, `Renderer`, `Scene`, `ObjectManager`, `LightManager`, `ShaderManager`, `Audio`, and `knot::post`) on `std::expected` (`Result<T>` / `VoidResult`) instead of `bool`, `int`, or `nullptr`, and changed `Engine::setScene()` to `void`.
+- Updated `ObjectManager::registerObject()` to return `ErrorCode::AlreadyExists` for duplicate explicit IDs and `ErrorCode::InvalidArgument` for invalid negative IDs.
+- Removed direct `std::cout`/`std::cerr` output from migrated library error paths and updated demos to handle returned `Error` values at the application boundary.
 - Refactored the post-processing pipeline (`post` folder separation), linear HDR bloom, and SSAO/SSGI passes.
 - Switched moving camera rotation to use quaternions.
 - Separated `EngineConfig` (startup/static config) from `RuntimeSettings` (mutable runtime state).

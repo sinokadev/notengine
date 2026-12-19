@@ -101,8 +101,9 @@ int main() {
         std::cerr << "[Error] Failed to configure the reflection probe\n";
         return 1;
     }
-    if (!knot::Renderer::get().captureReflectionProbe(scene)) {
-        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
+    auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
+    if (!captureResult) {
+        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << captureResult.error().message << '\n';
     }
 
     std::cout << "WASD: move | Q/E: down/up | mouse: look | P: toggle probe | R: recapture probe | SPACE: pause/move reflector | ESC: cursor\n"
@@ -126,8 +127,12 @@ int main() {
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::R) {
-                    const bool captured = knot::Renderer::get().captureReflectionProbe(scene);
-                    std::cout << (captured ? "[Info] Reflection probe recaptured\n" : "[Error] Reflection probe capture failed\n");
+                    auto recaptureResult = knot::Renderer::get().captureReflectionProbe(scene);
+                    if (recaptureResult) {
+                        std::cout << "[Info] Reflection probe recaptured\n";
+                    } else {
+                        std::cerr << "[Error] Reflection probe capture failed: " << recaptureResult.error().message << '\n';
+                    }
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::P) {
                     knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
@@ -175,5 +180,6 @@ int main() {
     });
 
     engine.setScene(scene);
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

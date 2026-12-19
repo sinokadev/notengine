@@ -1,6 +1,5 @@
 #include <knot/manager.h>
 
-#include <iostream>
 #include <utility>
 
 namespace knot {
@@ -12,21 +11,23 @@ unsigned int ObjectManager::allocateId() {
     return nextId++;
 }
 
-unsigned int ObjectManager::registerObject(std::shared_ptr<Object> newObject, int id) {
-    if (!newObject)
-        return 0;
+Result<unsigned int> ObjectManager::registerObject(std::shared_ptr<Object> newObject, int id) {
+    if (!newObject) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot register a null object"));
+    }
 
     unsigned int finalId = 0;
     if (id == -1) {
         finalId = allocateId();
     } else {
+        if (id < 0) {
+            return std::unexpected(make_error(ErrorCode::InvalidArgument, "Object ID must be -1 or non-negative"));
+        }
         const unsigned int requestedId = static_cast<unsigned int>(id);
         if (idToIterator.find(requestedId) != idToIterator.end()) {
-            finalId = allocateId();
-            std::cerr << "[Warning] Object ID " << requestedId << " already exists. Auto-assigning ID: " << finalId << std::endl;
-        } else {
-            finalId = requestedId;
+            return std::unexpected(make_error(ErrorCode::AlreadyExists, "Object ID is already registered: " + std::to_string(requestedId)));
         }
+        finalId = requestedId;
     }
 
     newObject->id = finalId;
@@ -79,15 +80,16 @@ const Object* ObjectManager::getObject(unsigned int id) const {
     return nullptr;
 }
 
-unsigned int ObjectManager::registerObject(std::shared_ptr<Object> newObject, const std::string& group, int id) {
-    if (!newObject)
-        return 0;
-
-    if (!group.empty()) {
-        newObject->setGroup(group);
+Result<unsigned int> ObjectManager::registerObject(std::shared_ptr<Object> newObject, const std::string& group, int id) {
+    if (!newObject) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot register a null object"));
     }
 
-    return registerObject(newObject, id);
+    auto result = registerObject(newObject, id);
+    if (result && !group.empty()) {
+        newObject->setGroup(group);
+    }
+    return result;
 }
 
 bool ObjectManager::setObjectGroup(unsigned int id, const std::string& group) {
@@ -169,9 +171,10 @@ LightManager::~LightManager() {
     shutdown();
 }
 
-unsigned int LightManager::registerLight(std::shared_ptr<Light> newLight) {
-    if (!newLight)
-        return 0;
+Result<unsigned int> LightManager::registerLight(std::shared_ptr<Light> newLight) {
+    if (!newLight) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot register a null light"));
+    }
 
     if (newLight->id == 0) {
         newLight->id = nextId++;
@@ -278,82 +281,76 @@ void ShaderManager::shutdown() {
     nextId = 1;
 }
 
-bool ShaderManager::init() {
+VoidResult ShaderManager::init() {
     if (getShader("alphaShader") && getShader("pbrShader") && getShader("particleShader")) {
-        return true;
+        return {};
     }
 
     auto alphaSource = std::make_shared<ShaderSource>(AlphaShader::GetSource());
     if (!alphaSource->isValid()) {
-        std::cerr << "[Error] Failed to load default alpha shader sources" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load default alpha shader sources"));
     }
 
     auto alphaShader = createInternalShader(alphaSource, "alphaShader");
     if (!alphaShader) {
-        std::cerr << "[Error] Failed to create default alpha shader" << std::endl;
-        return false;
+        return std::unexpected(alphaShader.error());
     }
 
     auto pbrSource = std::make_shared<ShaderSource>(PbrShader::GetSource());
     if (!pbrSource->isValid()) {
-        std::cerr << "[Error] Failed to load default pbr shader sources" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load default pbr shader sources"));
     }
 
     auto pbrShader = createInternalShader(pbrSource, "pbrShader");
     if (!pbrShader) {
-        std::cerr << "[Error] Failed to create default pbr shader" << std::endl;
-        return false;
+        return std::unexpected(pbrShader.error());
     }
 
     auto particleSource = std::make_shared<ShaderSource>(ParticleShader::GetSource());
     if (!particleSource->isValid()) {
-        std::cerr << "[Error] Failed to load default particle shader sources" << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load default particle shader sources"));
     }
 
     auto particleShader = createInternalShader(particleSource, "particleShader");
     if (!particleShader) {
-        std::cerr << "[Error] Failed to create default particle shader" << std::endl;
-        return false;
+        return std::unexpected(particleShader.error());
     }
 
-    return true;
+    return {};
 }
 
-std::shared_ptr<Shader> ShaderManager::createShader(std::shared_ptr<ShaderSource> ss, const std::string& name) {
+Result<std::shared_ptr<Shader>> ShaderManager::createShader(std::shared_ptr<ShaderSource> ss, const std::string& name) {
     return createShaderImpl(std::move(ss), name, false);
 }
 
-std::shared_ptr<Shader> ShaderManager::createInternalShader(std::shared_ptr<ShaderSource> ss, const std::string& name) {
+Result<std::shared_ptr<Shader>> ShaderManager::createInternalShader(std::shared_ptr<ShaderSource> ss, const std::string& name) {
     const auto existing = nameToId.find(name);
     if (existing != nameToId.end()) {
         if (internalShaderIds.find(existing->second) != internalShaderIds.end()) {
             return getShader(existing->second);
         }
-        std::cerr << "[Error] Shader name is already registered: '" << name << "'" << std::endl;
-        return nullptr;
+        return std::unexpected(make_error(ErrorCode::AlreadyExists, "Shader name is already registered: '" + name + "'"));
     }
     return createShaderImpl(std::move(ss), name, true);
 }
 
-std::shared_ptr<Shader> ShaderManager::createShaderImpl(std::shared_ptr<ShaderSource> ss, const std::string& name, bool isInternal) {
+Result<std::shared_ptr<Shader>> ShaderManager::createShaderImpl(std::shared_ptr<ShaderSource> ss, const std::string& name, bool isInternal) {
     if (!ss || !ss->isValid()) {
-        std::cerr << "[Error] Invalid shader source for '" << name << "'" << std::endl;
-        return nullptr;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid shader source for '" + name + "'"));
     }
 
     if (nameToId.find(name) != nameToId.end()) {
-        std::cerr << "[Error] Shader name is already registered: '" << name << "'" << std::endl;
-        return nullptr;
+        return std::unexpected(make_error(ErrorCode::AlreadyExists, "Shader name is already registered: '" + name + "'"));
     }
 
     const unsigned int newId = nextId++;
     auto shader = std::make_shared<Shader>(ss, newId);
     if (!shader->isValid()) {
-        std::cerr << "[Error] Shader creation failed for '" << name << "'" << std::endl;
-        return nullptr;
+        std::string message = "Shader creation failed for '" + name + "'";
+        if (!shader->getErrorLog().empty()) {
+            message += ": " + shader->getErrorLog();
+        }
+        return std::unexpected(make_error(ErrorCode::ShaderCompileFailed, std::move(message)));
     }
 
     shaders.push_back(shader);

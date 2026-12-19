@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <knot/camera.h>
+#include <knot/error.h>
 #include <knot/manager.h>
 #include <knot/particle.h>
 
@@ -84,13 +85,13 @@ public:
     void update(float dt);
 
     /** @brief Loads an equirectangular HDR environment and derives IBL maps. */
-    void loadHDRMap(const std::string& path);
+    VoidResult loadHDRMap(const std::string& path);
 
     /** @brief Loads a separate HDR sky cubemap used only when capturing the local reflection probe. */
-    bool loadProbeHDRMap(const std::string& path);
+    VoidResult loadProbeHDRMap(const std::string& path);
 
     /** @brief Create and configure a separate, solid-color HDR skymap to be used exclusively when capturing local reflection probes. */
-    bool setProbeSolidColor(glm::vec3 color);
+    VoidResult setProbeSolidColor(glm::vec3 color);
 
     /** @brief Returns the environment cubemap texture ID. */
     unsigned int getCubeMap() const {
@@ -116,23 +117,19 @@ public:
      *  A successful change invalidates any previously captured maps.
      *  The probe position must lie inside its bounds; resolution must be a
      *  power of two from 16 through 2048.
-     *  @return false if the position, bounds, or resolution are invalid. */
-    bool setReflectionProbe(const glm::vec3& position, const glm::vec3& boundsMin, const glm::vec3& boundsMax, int resolution = 128);
+     *  @return InvalidArgument if the position, bounds, or resolution are invalid. */
+    VoidResult setReflectionProbe(const glm::vec3& position, const glm::vec3& boundsMin, const glm::vec3& boundsMax, int resolution = 128);
 
     /** @brief Returns the configured reflection probe, or nullptr if none is configured. */
     const ReflectionProbe* getReflectionProbe() const {
         return reflectionProbe ? &*reflectionProbe : nullptr;
     }
 
-    /** @brief Loads a scene from a Seno v8 JSON file.
-     *  Missing or non-integer/non-8 versions are rejected before clearing the scene.
-     *  Object pivot is an optional local-space [x,y,z] vector, defaulting to zero.
-     *  models[].obj accepts OBJ/MTL and glTF/GLB with file-provided materials.
-     *  glTF is not accepted in meshes or with mesh/material/submeshes overrides.
-     *  glTF animations are not imported or played back.
-     *  @return true when the file is parsed and all referenced resources load. */
-    // Relative external assets are resolved against the .seno file's directory.
-    bool loadSeno(const std::string& path);
+    /** @brief Loads a scene from a Seno JSON file.
+     *  Missing or incompatible versions are rejected before clearing the scene.
+     *  Relative external assets are resolved against the .seno file's directory.
+     *  @return Success or a load/parse error. */
+    VoidResult loadSeno(const std::string& path);
 
     /** @brief Loads a glTF (.gltf / .glb) file as a scene.
      *
@@ -142,8 +139,8 @@ public:
      *  loaded from the file.
      *  glTF animations are not imported or played back.
      *  @param path Absolute or relative path to the .gltf or .glb file.
-     *  @return true when the file is parsed and at least one object is created. */
-    bool loadGLTF(const std::string& path);
+     *  @return Success or a load/parse error. */
+    VoidResult loadGLTF(const std::string& path);
 
 private:
     friend class Renderer;

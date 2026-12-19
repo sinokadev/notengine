@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <knot/camera.h>
+#include <knot/error.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 
@@ -71,7 +72,7 @@ public:
     virtual void onShutdown() {
     }
     /** @brief Renders the pass result into @ref PostProcessContext::targetFBO. */
-    virtual void execute(const PostProcessContext& ctx) = 0;
+    virtual VoidResult execute(const PostProcessContext& ctx) = 0;
 };
 
 /** @brief Per-instance data uploaded for instanced mesh rendering. */
@@ -148,25 +149,25 @@ public:
 
     /** @brief Loads OpenGL functions and creates renderer-owned resources.
      *  @param loadProc GLAD-compatible OpenGL procedure loader.
-     *  @return true when initialization succeeds. */
-    bool init(GLADloadfunc loadProc);
+     *  @return Success or an initialization error. */
+    VoidResult init(GLADloadfunc loadProc);
     /** @brief Releases renderer-owned GPU resources. Safe to call repeatedly. */
     void shutdown();
     /** @brief Sets the OpenGL viewport for a new frame.
      *  Does nothing for non-positive framebuffer dimensions. */
     void beginFrame(int framebufferWidth, int framebufferHeight);
     /** @brief Saves the current scene as a PNG, rerendering when the requested resolution differs.
-     *  @return false if the renderer, scene, dimensions, or output path is invalid. */
-    bool saveScreenshot(const std::string& path, int width, int height);
+     *  @return Success or a capture/save error. */
+    VoidResult saveScreenshot(const std::string& path, int width, int height);
     /** @brief Renders one model using an explicit world transform. */
     void renderSingle(const std::shared_ptr<Model>& model, const glm::mat4& worldMatrix, const Camera& camera, float aspectRatio,
                       bool captureRadiance = false);
     /** @brief Renders an object using its current transform.
-     *  @return false if the renderer or object model is invalid. */
-    bool renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance = false);
+     *  @return NotInitialized if the renderer is not ready, or InvalidArgument for an invalid object model. */
+    VoidResult renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance = false);
     /** @brief Renders an object using a precomputed world transform.
-     *  @return false if the renderer or object model is invalid. */
-    bool renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance = false);
+     *  @return NotInitialized if the renderer is not ready, or InvalidArgument for an invalid object model. */
+    VoidResult renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance = false);
     /** @brief Draws a cubemap skybox centered on the camera. */
     void renderSkybox(unsigned int cubemapID, const Camera& camera, float aspectRatio, bool captureRadiance = false);
     /** @brief Performs frustum culling, batching, and rendering for a scene.
@@ -176,8 +177,8 @@ public:
      *  The translucent pass adds one draw per visible sub-mesh instance, including
      *  those whose fragments turn out to be opaque. Custom shaders can opt in by
      *  implementing alphaPass (0 = all, 1 = opaque, 2 = translucent).
-     *  @return false when the renderer has not been initialized. */
-    bool renderScene(Scene& scene, float aspectRatio);
+     *  @return NotInitialized if the renderer is not ready, or OpenGLError if post-processing fails. */
+    VoidResult renderScene(Scene& scene, float aspectRatio);
     /** @brief Adds a full-screen linear-HDR shader before tone mapping.
      *
      * Every shader receives linear-HDR u_InputTex, original linear-HDR u_SceneColorTex,
@@ -187,13 +188,13 @@ public:
      * The optional setup callback can set custom uniforms and bind extra textures on units 3+.
      * @see removePostProcessShader()
      * @see clearPostProcessShaders()
-     * @return false when the shader is null or invalid. */
-    bool addPostProcessShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
+     * @return InvalidArgument when the shader is null or invalid. */
+    VoidResult addPostProcessShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
     /** @brief Adds a full-screen pass after tone mapping, operating on gamma-encoded LDR color.
      *  @see removePostProcessShader()
      *  @see clearPostProcessShaders()
-     *  @return false when the shader is null or invalid. */
-    bool addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
+     *  @return InvalidArgument when the shader is null or invalid. */
+    VoidResult addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessSetup setup = {});
     /** @brief Adds a custom post-processing pass that may own FBOs and issue multiple draws.
      *
      * Custom passes run interleaved with the single-shader passes in registration
@@ -209,21 +210,23 @@ public:
      * @see removePostProcessPass()
      * @see findPostProcessPass()
      * @see addPostProcessShader()
-     * @return false when the pass is null. */
-    bool addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage = PostProcessStage::PreTonemap,
-                            const std::string& key = {});
+     * @return InvalidArgument when the pass is null. */
+    VoidResult addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage = PostProcessStage::PreTonemap,
+                                  const std::string& key = {});
     /** @brief Removes and shuts down a previously registered custom post-processing pass.
      *  @param pass Pass instance previously registered through addPostProcessPass().
+     *  @return NotFound if the pass is null or not registered.
      *  @see addPostProcessPass() */
-    bool removePostProcessPass(const IPostProcessPass* pass);
+    VoidResult removePostProcessPass(const IPostProcessPass* pass);
     /** @brief Finds a registered custom pass by its optional key.
      *  @param key Identifier supplied to addPostProcessPass().
      *  @return The pass instance, or nullptr when no keyed pass matches. */
     IPostProcessPass* findPostProcessPass(const std::string& key);
     /** @brief Removes the first matching registered post-processing shader.
+     *  @return NotFound if no matching shader is registered.
      *  @see addPostProcessShader()
      *  @see clearPostProcessShaders() */
-    bool removePostProcessShader(const std::shared_ptr<Shader>& shader);
+    VoidResult removePostProcessShader(const std::shared_ptr<Shader>& shader);
     /** @brief Removes all registered post-processing shaders, keeping custom passes.
      *  @see addPostProcessShader()
      *  @see removePostProcessShader() */
@@ -232,9 +235,9 @@ public:
      *  irradiance and specular maps.
      *
      *  Call with an active OpenGL context after configuring the probe and scene.
-     *  @return false if the renderer is not initialized, no probe is configured,
-     *  or the cubemap capture framebuffer is incomplete. */
-    bool captureReflectionProbe(Scene& scene);
+     *  @return NotInitialized if the renderer or context is unavailable, InvalidArgument
+     *  if no probe is configured, or OpenGLError if capture or baking fails. */
+    VoidResult captureReflectionProbe(Scene& scene);
     /** @brief Renders a Shadows. */
     void renderShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
 
@@ -311,7 +314,7 @@ private:
     void resizeSSAOTargets(int width, int height);
     bool resizePostProcessTargets(int width, int height);
     void renderHeightFog(Scene& scene, float aspectRatio);
-    bool renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
+    VoidResult renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
 
     bool initialized = false;
 

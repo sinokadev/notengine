@@ -223,5 +223,6 @@ int main(int argc, char** argv) {
 
     engine.setScene(scene);
 
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

@@ -108,9 +108,12 @@ int main() {
         return 1;
     }
     // Optional HDRI used only for probe capture; omitting this call uses the global skybox.
-    scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f));
-    if (!knot::Renderer::get().captureReflectionProbe(scene)) {
-        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only\n";
+    if (const auto probeColor = scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f)); !probeColor) {
+        std::cerr << "[Warning] Failed to set probe solid color: " << probeColor.error().message << '\n';
+    }
+    auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
+    if (!captureResult) {
+        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << captureResult.error().message << '\n';
     }
     std::unordered_map<knot::ScanCode, bool> keys;
     float lastX = 640.0f;
@@ -180,8 +183,12 @@ int main() {
                 }
 
                 if (ev.key == knot::ScanCode::R) {
-                    const bool captured = knot::Renderer::get().captureReflectionProbe(scene);
-                    std::cout << (captured ? "[Info] Reflection probe recaptured\n" : "[Error] Reflection probe capture failed\n");
+                    auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
+                    if (captureResult) {
+                        std::cout << "[Info] Reflection probe recaptured\n";
+                    } else {
+                        std::cerr << "[Error] Reflection probe capture failed: " << captureResult.error().message << '\n';
+                    }
                     ev.handled = true;
                 }
 
@@ -261,5 +268,6 @@ int main() {
     engine.setStartupLoopCallback([&]() { knot::Renderer::get().captureReflectionProbe(scene); });
 
     engine.setScene(scene);
-    return engine.run();
+    auto _runResult = engine.run();
+    return _runResult ? 0 : 1;
 }

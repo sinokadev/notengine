@@ -3,9 +3,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 #include <nlohmann/json.hpp>
 
 #include <knot/scene.h>
@@ -130,7 +130,7 @@ void Scene::releaseReflectionProbeMaps() {
     reflectionProbe->prefilterMap = 0;
 }
 
-bool Scene::setReflectionProbe(const glm::vec3& position, const glm::vec3& boundsMin, const glm::vec3& boundsMax, int resolution) {
+VoidResult Scene::setReflectionProbe(const glm::vec3& position, const glm::vec3& boundsMin, const glm::vec3& boundsMax, int resolution) {
     const bool validBounds = boundsMin.x < boundsMax.x && boundsMin.y < boundsMax.y && boundsMin.z < boundsMax.z;
     const bool validResolution = resolution >= 16 && resolution <= 2048 && (resolution & (resolution - 1)) == 0;
     const bool positionInsideBounds = position.x >= boundsMin.x && position.x <= boundsMax.x && position.y >= boundsMin.y &&
@@ -138,27 +138,34 @@ bool Scene::setReflectionProbe(const glm::vec3& position, const glm::vec3& bound
     if (!validBounds || !validResolution || !positionInsideBounds || !std::isfinite(position.x) || !std::isfinite(position.y) ||
         !std::isfinite(position.z) || !std::isfinite(boundsMin.x) || !std::isfinite(boundsMin.y) || !std::isfinite(boundsMin.z) ||
         !std::isfinite(boundsMax.x) || !std::isfinite(boundsMax.y) || !std::isfinite(boundsMax.z)) {
-        return false;
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid reflection probe position, bounds, or resolution"));
     }
 
     releaseReflectionProbeMaps();
     reflectionProbe = ReflectionProbe{position, boundsMin, boundsMax, resolution};
-    return true;
+    return {};
 }
 
 void Scene::shutdown() {
     clear();
 }
 
-void Scene::loadHDRMap(const std::string& path) {
+VoidResult Scene::loadHDRMap(const std::string& path) {
     const unsigned int newCubeMap = createCubeMapFromHDR(path);
     if (newCubeMap == 0) {
-        std::cerr << "[Error] Failed to create environment cubemap from HDR: " << path << '\n';
-        return;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create environment cubemap from HDR: " + path));
     }
 
     const unsigned int newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
     const unsigned int newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
+    if (newIrradianceMap == 0 || newPrefilterMap == 0) {
+        if (newPrefilterMap != 0)
+            glDeleteTextures(1, &newPrefilterMap);
+        if (newIrradianceMap != 0)
+            glDeleteTextures(1, &newIrradianceMap);
+        glDeleteTextures(1, &newCubeMap);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake IBL maps from HDR: " + path));
+    }
 
     if (cubeMap != 0)
         glDeleteTextures(1, &cubeMap);
@@ -170,33 +177,33 @@ void Scene::loadHDRMap(const std::string& path) {
     cubeMap = newCubeMap;
     irradianceMap = newIrradianceMap;
     prefilterMap = newPrefilterMap;
+    return {};
 }
 
-bool Scene::loadProbeHDRMap(const std::string& path) {
+VoidResult Scene::loadProbeHDRMap(const std::string& path) {
     const unsigned int newProbeCubeMap = createCubeMapFromHDR(path);
     if (newProbeCubeMap == 0) {
-        std::cerr << "[Error] Failed to create probe cubemap from HDR: " << path << '\n';
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create probe cubemap from HDR: " + path));
     }
 
     if (probeCubeMap != 0 && probeCubeMap != cubeMap)
         glDeleteTextures(1, &probeCubeMap);
 
     probeCubeMap = newProbeCubeMap;
-    return true;
+    return {};
 }
 
-bool Scene::setProbeSolidColor(glm::vec3 color) {
+VoidResult Scene::setProbeSolidColor(glm::vec3 color) {
     const unsigned int newProbeCubeMap = createSolidColorCubeMap(color);
     if (newProbeCubeMap == 0) {
-        return false;
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create solid color probe cubemap"));
     }
 
     if (probeCubeMap != 0 && probeCubeMap != cubeMap)
         glDeleteTextures(1, &probeCubeMap);
 
     probeCubeMap = newProbeCubeMap;
-    return true;
+    return {};
 }
 
 void Scene::setUpdateCallback(UpdateCallback callback) {
@@ -258,12 +265,11 @@ void Scene::rebuildParticleSystemView() {
         particleSystemView.push_back(system.get());
 }
 
-bool Scene::loadSeno(const std::string& path) {
+VoidResult Scene::loadSeno(const std::string& path) {
     std::ifstream file(path);
 
     if (!file.is_open()) {
-        std::cerr << "[Error] Failed to open Seno scene: " << path << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to open Seno scene: " + path));
     }
 
     try {
@@ -276,26 +282,23 @@ bool Scene::loadSeno(const std::string& path) {
 
         // Reject incompatible documents before discarding the current scene or loading assets.
         if (!scene.is_object() || !scene.contains("version") || !scene["version"].is_number_integer() || scene["version"] != 10) {
-            std::cerr << "[Error] Seno requires integer version 10" << std::endl;
-            return false;
+            return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno requires integer version 10"));
         }
         if (scene.contains("objects")) {
             if (!scene["objects"].is_array())
-                return false;
+                return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno 'objects' must be an array"));
             for (const auto& object : scene["objects"]) {
                 if (!object.is_object() || (object.contains("name") && !object["name"].is_string()))
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno object entry must be an object with optional string 'name'"));
                 if (!object.contains("pivot"))
                     continue;
                 const auto& pivot = object["pivot"];
                 if (!pivot.is_array() || pivot.size() != 3) {
-                    std::cerr << "[Error] Object pivot must contain three finite numbers" << std::endl;
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Object pivot must contain three finite numbers"));
                 }
                 for (const auto& component : pivot) {
                     if (!component.is_number() || !std::isfinite(component.get<float>())) {
-                        std::cerr << "[Error] Object pivot must contain three finite numbers" << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::ParseFailed, "Object pivot must contain three finite numbers"));
                     }
                 }
             }
@@ -332,8 +335,7 @@ bool Scene::loadSeno(const std::string& path) {
             const auto& meshArray = scene["meshes"];
 
             if (!meshArray.is_array()) {
-                std::cerr << "[Error] 'meshes' must be an array" << std::endl;
-                return false;
+                return std::unexpected(make_error(ErrorCode::ParseFailed, "'meshes' must be an array"));
             }
 
             for (const auto& meshData : meshArray) {
@@ -345,15 +347,14 @@ bool Scene::loadSeno(const std::string& path) {
                     meshPath = resolveAssetPath(meshPath);
 
                     if (isGLTFPath(meshPath)) {
-                        std::cerr << "[Error] glTF includes materials; use models[{\"obj\": \"path.gltf\"}] instead of meshes" << std::endl;
-                        return false;
+                        return std::unexpected(
+                            make_error(ErrorCode::InvalidArgument, R"(glTF includes materials; use models[{"obj": "path.gltf"}] instead of meshes)"));
                     }
 
                     mesh = loadModelOBJ(meshPath);
 
                     if (!mesh) {
-                        std::cerr << "[Error] Failed to load mesh: " << meshPath << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load mesh: " + meshPath));
                     }
                 }
 
@@ -362,15 +363,11 @@ bool Scene::loadSeno(const std::string& path) {
                     const std::string type = meshData.value("type", "embedded");
 
                     if (type != "embedded") {
-                        std::cerr << "[Error] Unknown embedded mesh type: " << type << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::ParseFailed, "Unknown embedded mesh type: " + type));
                     }
 
                     if (!meshData.contains("vertices") || !meshData.contains("indices")) {
-                        std::cerr << "[Error] Embedded mesh is missing "
-                                     "'vertices' or 'indices'"
-                                  << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::ParseFailed, "Embedded mesh is missing vertices or indices"));
                     }
 
                     mesh = std::make_shared<Mesh>();
@@ -405,19 +402,18 @@ bool Scene::loadSeno(const std::string& path) {
                         // get<unsigned int>() wraps silently, so -1 or 2^32 would turn into some other index.
                         if (!index.is_number_integer() || index.get<std::int64_t>() < 0 ||
                             index.get<std::int64_t>() > std::numeric_limits<unsigned int>::max()) {
-                            throw std::runtime_error("Embedded mesh indices must be non-negative 32-bit integers");
+                            return std::unexpected(make_error(ErrorCode::ParseFailed, "Embedded mesh indices must be non-negative 32-bit integers"));
                         }
                         mesh->indices.push_back(index.get<unsigned int>());
                     }
 
                     if (mesh->vertices.empty() || mesh->indices.empty()) {
-                        std::cerr << "[Error] Embedded mesh is empty" << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::ParseFailed, "Embedded mesh is empty"));
                     }
 
                     if (!isValidTriangleList(mesh->indices, mesh->vertices.size())) {
-                        std::cerr << "[Error] Embedded mesh indices must form whole triangles and stay below the vertex count" << std::endl;
-                        return false;
+                        return std::unexpected(
+                            make_error(ErrorCode::ParseFailed, "Embedded mesh indices must form whole triangles and stay below the vertex count"));
                     }
 
                     // Compute tangents when missing.
@@ -440,8 +436,7 @@ bool Scene::loadSeno(const std::string& path) {
                 }
 
                 else {
-                    std::cerr << "[Error] Invalid mesh entry" << std::endl;
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Invalid mesh entry"));
                 }
 
                 meshes.push_back(mesh);
@@ -463,8 +458,7 @@ bool Scene::loadSeno(const std::string& path) {
                     auto shader = ShaderManager::get().getShader("pbrShader");
 
                     if (!shader) {
-                        std::cerr << "[Error] Failed to find shader: " << shaderName << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::NotInitialized, "Failed to find shader: " + shaderName));
                     }
 
                     glm::vec3 albedo(1.0f);
@@ -473,8 +467,7 @@ bool Scene::loadSeno(const std::string& path) {
                         const auto& c = materialData["albedo"];
 
                         if (!c.is_array() || c.size() != 3) {
-                            std::cerr << "[Error] Invalid albedo value" << std::endl;
-                            return false;
+                            return std::unexpected(make_error(ErrorCode::ParseFailed, "Invalid albedo value"));
                         }
 
                         albedo = glm::vec3(c[0].get<float>(), c[1].get<float>(), c[2].get<float>());
@@ -488,8 +481,7 @@ bool Scene::loadSeno(const std::string& path) {
 
                     materials.push_back(std::make_shared<PbrMaterial>(shader, albedo, metallic, roughness, ao));
                 } else {
-                    std::cerr << "[Error] Unknown shader: " << shaderName << std::endl;
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Unknown shader: " + shaderName));
                 }
             }
         }
@@ -511,31 +503,27 @@ bool Scene::loadSeno(const std::string& path) {
                     std::string objPath = modelData.value("obj", "");
 
                     if (objPath.empty()) {
-                        std::cerr << "[Error] Model asset path is empty" << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Model asset path is empty"));
                     }
 
                     objPath = resolveAssetPath(objPath);
 
                     const bool isGLTF = isGLTFPath(objPath);
                     if (isGLTF && (modelData.contains("mesh") || modelData.contains("material") || modelData.contains("submeshes"))) {
-                        std::cerr << "[Error] glTF models use only 'obj'; mesh, material and submeshes overrides are not supported" << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::InvalidArgument,
+                                                          "glTF models use only 'obj'; mesh, material and submeshes overrides are not supported"));
                     }
 
                     auto shader = ShaderManager::get().getShader("pbrShader");
 
                     if (!shader) {
-                        std::cerr << "[Error] Failed to find shader: "
-                                  << "pbrShader" << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::NotInitialized, "Failed to find shader: pbrShader"));
                     }
 
                     auto loadedModel = isGLTF ? loadModelGLTF(objPath, shader) : loadModelOBJWithMTL(objPath, shader);
 
                     if (!loadedModel) {
-                        std::cerr << "[Error] Failed to load model: " << objPath << std::endl;
-                        return false;
+                        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load model: " + objPath));
                     }
 
                     models.push_back(std::move(loadedModel));
@@ -554,13 +542,11 @@ bool Scene::loadSeno(const std::string& path) {
                         const int materialIndex = subData.value("material", -1);
 
                         if (meshIndex < 0 || meshIndex >= static_cast<int>(meshes.size())) {
-                            std::cerr << "[Error] Submesh mesh index " << meshIndex << " is out of range" << std::endl;
-                            return false;
+                            return std::unexpected(make_error(ErrorCode::ParseFailed, "Submesh mesh index out of range"));
                         }
 
                         if (materialIndex < 0 || materialIndex >= static_cast<int>(materials.size())) {
-                            std::cerr << "[Error] Submesh material index " << materialIndex << " is out of range" << std::endl;
-                            return false;
+                            return std::unexpected(make_error(ErrorCode::ParseFailed, "Submesh material index out of range"));
                         }
 
                         model->subMeshes.emplace_back(meshes[meshIndex], materials[materialIndex]);
@@ -579,13 +565,11 @@ bool Scene::loadSeno(const std::string& path) {
                 const int materialIndex = modelData.value("material", -1);
 
                 if (meshIndex < 0 || meshIndex >= static_cast<int>(meshes.size())) {
-                    std::cerr << "[Error] Model mesh index " << meshIndex << " is out of range" << std::endl;
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Model mesh index out of range"));
                 }
 
                 if (materialIndex < 0 || materialIndex >= static_cast<int>(materials.size())) {
-                    std::cerr << "[Error] Model material index " << materialIndex << " is out of range" << std::endl;
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Model material index out of range"));
                 }
 
                 models.push_back(std::make_shared<Model>(meshes[meshIndex], materials[materialIndex]));
@@ -603,8 +587,7 @@ bool Scene::loadSeno(const std::string& path) {
                 const int modelIndex = objectData.value("model", -1);
 
                 if (modelIndex < 0 || modelIndex >= static_cast<int>(models.size())) {
-                    std::cerr << "[Error] Object model index " << modelIndex << " is out of range" << std::endl;
-                    return false;
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Object model index out of range"));
                 }
 
                 auto object = std::make_shared<Object>();
@@ -771,8 +754,21 @@ bool Scene::loadSeno(const std::string& path) {
                 pendingCamera = movingCam;
             } else {
                 // This used to fall through with a null camera and crash on the next frame.
-                std::cerr << "[Error] Unknown camera type: " << type << std::endl;
-                return false;
+                return std::unexpected(make_error(ErrorCode::ParseFailed, "Unknown camera type: " + type));
+            }
+        }
+
+        // Reject invalid or duplicate explicit object IDs before clearing the current scene.
+        std::unordered_set<int> seenObjectIds;
+        for (const auto& [object, id] : pendingObjects) {
+            if (!object) {
+                return std::unexpected(make_error(ErrorCode::InvalidArgument, "Seno contains a null object"));
+            }
+            if (id < -1) {
+                return std::unexpected(make_error(ErrorCode::InvalidArgument, "Object ID must be -1 or non-negative"));
+            }
+            if (id != -1 && !seenObjectIds.insert(id).second) {
+                return std::unexpected(make_error(ErrorCode::AlreadyExists, "Duplicate object ID in Seno scene: " + std::to_string(id)));
             }
         }
 
@@ -780,52 +776,92 @@ bool Scene::loadSeno(const std::string& path) {
         // Commit
         // ------------------------------------------------------------
 
+        unsigned int newCubeMap = 0;
+        unsigned int newIrradianceMap = 0;
+        unsigned int newPrefilterMap = 0;
+        if (hasHDRSky) {
+            newCubeMap = createCubeMapFromHDR(skyPath);
+            if (newCubeMap == 0) {
+                return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create environment cubemap from HDR: " + skyPath));
+            }
+            newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
+            newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
+        }
+
         clear();
 
         if (hasHDRSky) {
-            loadHDRMap(skyPath);
+            cubeMap = newCubeMap;
+            irradianceMap = newIrradianceMap;
+            prefilterMap = newPrefilterMap;
         }
 
         for (auto& [object, id] : pendingObjects) {
-            objectManager.registerObject(std::move(object), id);
+            auto reg = objectManager.registerObject(std::move(object), id);
+            if (!reg) {
+                return std::unexpected(reg.error());
+            }
         }
 
         for (auto& light : pendingLights) {
-            lightManager.registerLight(std::move(light));
+            auto reg = lightManager.registerLight(std::move(light));
+            if (!reg) {
+                return std::unexpected(reg.error());
+            }
         }
 
         if (pendingCamera) {
             setCamera(std::move(pendingCamera));
         }
 
-        return true;
+        return {};
     } catch (const std::exception& e) {
-        std::cerr << "[Error] Failed to parse Seno scene: " << e.what() << std::endl;
-        return false;
+        return std::unexpected(make_error(ErrorCode::ParseFailed, std::string("Failed to parse Seno scene: ") + e.what()));
     }
 }
 
-bool Scene::loadGLTF(const std::string& path) {
+VoidResult Scene::loadGLTF(const std::string& path) {
     auto shader = ShaderManager::get().getShader("pbrShader");
     if (!shader) {
-        std::cerr << "[Error] GLTF: pbrShader not found in ShaderManager\n";
-        return false;
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "GLTF: pbrShader not found in ShaderManager"));
     }
 
     GLTFParseResult result = loadSceneGLTF(path, shader);
     if (result.objects.empty() && result.lights.empty()) {
-        std::cerr << "[Error] GLTF: No objects or lights loaded from: " << path << "\n";
-        return false;
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "GLTF: No objects or lights loaded from: " + path));
     }
 
+    std::vector<unsigned int> registeredObjects;
+    registeredObjects.reserve(result.objects.size());
+    std::vector<unsigned int> registeredLights;
+    registeredLights.reserve(result.lights.size());
+    auto rollback = [&]() {
+        for (unsigned int id : registeredObjects) {
+            objectManager.removeObject(id);
+        }
+        for (unsigned int id : registeredLights) {
+            lightManager.removeLight(id);
+        }
+    };
+
     for (auto& obj : result.objects) {
-        objectManager.registerObject(obj);
+        auto reg = objectManager.registerObject(obj);
+        if (!reg) {
+            rollback();
+            return std::unexpected(reg.error());
+        }
+        registeredObjects.push_back(*reg);
     }
 
     for (auto& light : result.lights) {
-        lightManager.registerLight(light);
+        auto reg = lightManager.registerLight(light);
+        if (!reg) {
+            rollback();
+            return std::unexpected(reg.error());
+        }
+        registeredLights.push_back(*reg);
     }
 
-    return true;
+    return {};
 }
 } // namespace knot
