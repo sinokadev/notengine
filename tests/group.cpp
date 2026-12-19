@@ -192,35 +192,51 @@ int main() {
             return 1;
         }
 
-        knot::Scene scene;
-        const std::string scenePath = knot::getSourceRoot() + "assets/scene.seno";
-        auto loaded = static_cast<bool>(scene.loadSeno(scenePath));
-        require(loaded, "Assertion failed: loaded");
+        int exitCode = 0;
+        try {
+            auto shaderInit = knot::ShaderManager::get().init();
+            require(static_cast<bool>(shaderInit), "Default shader initialization failed");
 
-        auto& om = scene.getObjectManager();
+            knot::Scene scene;
+            const std::string scenePath = knot::getSourceRoot() + "assets/scene.seno";
+            auto loadResult = scene.loadSeno(scenePath);
+            if (!loadResult) {
+                throw std::runtime_error("loadSeno failed: " + loadResult.error().message);
+            }
 
-        // In assets/scene.seno, we set:
-        // Object 100: "boxes"
-        // Object 2: "boxes"
-        // Object 3: "ground"
-        auto boxes = om.getObjectsByGroup("boxes");
-        require(boxes.size() == 2, "Assertion failed: boxes.size() == 2");
+            auto& om = scene.getObjectManager();
 
-        auto ground = om.getObjectsByGroup("ground");
-        require(ground.size() == 1, "Assertion failed: ground.size() == 1");
+            // In assets/scene.seno, we set:
+            // Object 100: "boxes"
+            // Object 2: "boxes"
+            // Object 3: "ground"
+            auto boxes = om.getObjectsByGroup("boxes");
+            require(boxes.size() == 2, "Assertion failed: boxes.size() == 2");
 
-        // Check ID 100 is in boxes
-        auto* obj100 = om.getObject(100);
-        require(obj100 != nullptr, "Assertion failed: obj100 != nullptr");
-        require(obj100->groups[0] == "boxes", "Assertion failed: obj100->groups[0] == \"boxes\"");
-        require(obj100->isInGroup("boxes"), "Assertion failed: obj100->isInGroup(\"boxes\")");
+            auto ground = om.getObjectsByGroup("ground");
+            require(ground.size() == 1, "Assertion failed: ground.size() == 1");
 
-        // Check ground object properties
-        require(ground[0]->groups[0] == "ground", "Assertion failed: ground[0]->groups[0] == \"ground\"");
-        require(ground[0]->scale.x == 200.0f, "Assertion failed: ground[0]->scale.x == 200.0f");
+            // Check ID 100 is in boxes
+            auto* obj100 = om.getObject(100);
+            require(obj100 != nullptr, "Assertion failed: obj100 != nullptr");
+            require(obj100->groups[0] == "boxes", "Assertion failed: obj100->groups[0] == \"boxes\"");
+            require(obj100->isInGroup("boxes"), "Assertion failed: obj100->isInGroup(\"boxes\")");
 
+            // Check ground object properties
+            require(ground[0]->groups[0] == "ground", "Assertion failed: ground[0]->groups[0] == \"ground\"");
+            require(ground[0]->scale.x == 200.0f, "Assertion failed: ground[0]->scale.x == 200.0f");
+        } catch (const std::exception& error) {
+            std::cerr << "[FAIL] " << error.what() << '\n';
+            exitCode = 1;
+        }
+
+        knot::ShaderManager::get().shutdown();
         glfwDestroyWindow(window);
         glfwTerminate();
+
+        if (exitCode != 0) {
+            return exitCode;
+        }
 
         std::cout << "[PASS] Scene loadSeno with group tests passed." << std::endl;
     }

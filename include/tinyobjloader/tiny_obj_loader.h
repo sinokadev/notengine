@@ -1355,7 +1355,7 @@ struct integral_constant {
   static const T value = V;
   typedef T value_type;
   typedef integral_constant type;
-  operator value_type() const { return value; }
+  constexpr operator value_type() const { return value; }
 };
 typedef integral_constant<bool, true>  true_type;
 typedef integral_constant<bool, false> false_type;
@@ -1403,31 +1403,31 @@ enum class ff_errc { ok = 0, invalid_argument = 22, result_out_of_range = 34 };
 
 // --- min_val (replaces std::min, avoids Windows min/max macro conflicts) ---
 template <typename T>
-inline T min_val(T a, T b) { return (b < a) ? b : a; }
+constexpr inline T min_val(T a, T b) { return (b < a) ? b : a; }
 
 // --- copy_n ---
 template <typename InputIt, typename Size, typename OutputIt>
-inline OutputIt copy_n(InputIt first, Size count, OutputIt result) {
+constexpr inline OutputIt copy_n(InputIt first, Size count, OutputIt result) {
   for (Size i = 0; i < count; ++i) *result++ = *first++;
   return result;
 }
 
 // --- copy_backward ---
 template <typename BidirIt1, typename BidirIt2>
-inline BidirIt2 copy_backward(BidirIt1 first, BidirIt1 last, BidirIt2 d_last) {
+constexpr inline BidirIt2 copy_backward(BidirIt1 first, BidirIt1 last, BidirIt2 d_last) {
   while (first != last) *(--d_last) = *(--last);
   return d_last;
 }
 
 // --- fill ---
 template <typename ForwardIt, typename T>
-inline void fill(ForwardIt first, ForwardIt last, const T &value) {
+constexpr inline void fill(ForwardIt first, ForwardIt last, const T &value) {
   for (; first != last; ++first) *first = value;
 }
 
 // --- distance ---
 template <typename It>
-inline typename conditional<true, long long, It>::type
+constexpr inline typename conditional<true, long long, It>::type
 distance(It first, It last) {
   return last - first;
 }

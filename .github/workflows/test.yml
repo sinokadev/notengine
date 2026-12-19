@@ -1,0 +1,93 @@
+name: Test Not Engine
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux / ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-14
+      CXX: g++-14
+
+    strategy:
+      fail-fast: false
+      matrix:
+        preset:
+          - ninja-debug
+          - ninja-release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y \
+            cmake \
+            ninja-build \
+            build-essential \
+            gcc-14 \
+            g++-14 \
+            libglfw3-dev \
+            xvfb \
+            libgl1-mesa-dri
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build Tests
+        run: cmake --build build/${{ matrix.preset }} --target notengine_tests
+
+      - name: Run Tests
+        run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+
+  windows-vs2022:
+    name: Windows / VS2022
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake --preset vs2022
+
+      - name: Build Tests (Debug)
+        run: cmake --build build/vs2022 --config Debug --target notengine_tests
+
+      - name: Run Tests (Debug)
+        run: ctest --test-dir build/vs2022 -C Debug -LE gl --output-on-failure
+
+      - name: Build Tests (Release)
+        run: cmake --build build/vs2022 --config Release --target notengine_tests
+
+      - name: Run Tests (Release)
+        run: ctest --test-dir build/vs2022 -C Release -LE gl --output-on-failure
+
+  windows-vs2026:
+    name: Windows / VS2026
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake --preset vs2026
+
+      - name: Build Tests (Debug)
+        run: cmake --build build/vs2026 --config Debug --target notengine_tests
+
+      - name: Run Tests (Debug)
+        run: ctest --test-dir build/vs2026 -C Debug -LE gl --output-on-failure
+
+      - name: Build Tests (Release)
+        run: cmake --build build/vs2026 --config Release --target notengine_tests
+
+      - name: Run Tests (Release)
+        run: ctest --test-dir build/vs2026 -C Release -LE gl --output-on-failure

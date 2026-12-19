@@ -36,9 +36,7 @@ jobs:
             build-essential \
             gcc-14 \
             g++-14 \
-            libglfw3-dev \
-            xvfb \
-            libgl1-mesa-dri
+            libglfw3-dev
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
@@ -75,16 +73,6 @@ jobs:
           cmake --build --preset make-release-notengine
           cmake --build --preset make-release-all
 
-      - name: Test
-        if: matrix.preset != 'ninja-multi'
-        run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/${{ matrix.preset }} --output-on-failure
-
-      - name: Test
-        if: matrix.preset == 'ninja-multi'
-        run: |
-          xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/ninja-multi -C Debug --output-on-failure
-          xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/ninja-multi -C Release --output-on-failure
-
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -113,12 +101,6 @@ jobs:
           cmake --build --preset vs2022-release-notengine
           cmake --build --preset vs2022-release-all
 
-      - name: Test Debug
-        run: ctest --test-dir build/vs2022 -C Debug -LE gl --output-on-failure
-
-      - name: Test Release
-        run: ctest --test-dir build/vs2022 -C Release -LE gl --output-on-failure
-
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -146,12 +128,6 @@ jobs:
         run: |
           cmake --build --preset vs2026-release-notengine
           cmake --build --preset vs2026-release-all
-
-      - name: Test Debug
-        run: ctest --test-dir build/vs2026 -C Debug -LE gl --output-on-failure
-
-      - name: Test Release
-        run: ctest --test-dir build/vs2026 -C Release -LE gl --output-on-failure
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
