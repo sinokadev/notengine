@@ -1,0 +1,573 @@
+#include <knot/renderer.h>
+#include <glad/gl.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include <knot/state.h>
+
+#include "renderer_internal.h"
+
+namespace knot {
+namespace {
+
+constexpr float directionalShadowNearPlane = 0.1f;
+constexpr float directionalShadowFarPlane = 30.0f;
+
+} // namespace
+
+using renderer_detail::restoreCullState;
+using renderer_detail::sanitizeAtLeast;
+using renderer_detail::sanitizeNonNegative;
+using renderer_detail::setMaterialCullState;
+
+void Renderer::processDirLights(const std::shared_ptr<Shader>& shader, const std::vector<const DirLight*>& dirLights) {
+    if (!shader)
+        return;
+
+    const DirLight* activeDirLight = nullptr;
+
+    for (const auto* dirLight : dirLights) {
+        if (dirLight && dirLight->intensity > 0.0f && glm::length(dirLight->diffuse) > 0.0001f) {
+            activeDirLight = dirLight;
+        }
+    }
+
+    // Upload the selected light, or clear the uniforms when none is usable.
+    if (activeDirLight) {
+        shader->set("dirLight.direction", activeDirLight->getDirection());
+        shader->set("dirLight.ambient", activeDirLight->ambient);
+        shader->set("dirLight.diffuse", activeDirLight->diffuse);
+        shader->set("dirLight.specular", activeDirLight->specular);
+    } else {
+        shader->set("dirLight.direction", glm::vec3(0.0f, -1.0f, 0.0f));
+
+        shader->set("dirLight.ambient", glm::vec3(0.0f));
+        shader->set("dirLight.diffuse", glm::vec3(0.0f));
+        shader->set("dirLight.specular", glm::vec3(0.0f));
+    }
+}
+
+void Renderer::processPointLights(const std::vector<const PbrPointLight*>& pointLights) {
+    gpuPointLights.clear();
+    gpuPointLights.reserve(pointLights.size());
+
+    // Map shadow-casting lights to their cube-array layer.
+    pointShadowLayerLookup.clear();
+    pointShadowLayerLookup.reserve(shadowedPointLights.size());
+
+    for (std::size_t i = 0; i < shadowedPointLights.size(); ++i) {
+        pointShadowLayerLookup.emplace(shadowedPointLights[i], static_cast<int>(i));
+    }
+
+    // Pack scene lights into the GPU buffer layout.
+    for (const auto* light : pointLights) {
+        GPUMovingPointLight gpuLight;
+
+        const auto layer = pointShadowLayerLookup.find(light);
+        const int shadowLayer = light->castsShadow && layer != pointShadowLayerLookup.end() ? layer->second : -1;
+
+        gpuLight.position = glm::vec4(light->position, static_cast<float>(shadowLayer));
+        gpuLight.color = glm::vec4(light->color, light->intensity);
+        gpuLight.radius = light->radius > 0.0f ? light->radius : 5.0f * std::sqrt(light->intensity);
+
+        gpuLight.constant = 1.0f;
+        gpuLight.linear = 0.09f;
+        gpuLight.quadratic = 0.032f;
+
+        gpuPointLights.push_back(gpuLight);
+    }
+
+    // Upload the packed light list to the shader storage buffer.
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, lightSSBO);
+
+    if (!gpuPointLights.empty()) {
+        glBufferData(GL_SHADER_STORAGE_BUFFER, gpuPointLights.size() * sizeof(GPUMovingPointLight), gpuPointLights.data(), GL_DYNAMIC_DRAW);
+    }
+
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, lightSSBO);
+
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+}
+
+void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::vector<VisibleInstance>& instances, const Camera& camera,
+                               float aspectRatio, bool captureRadiance) {
+    if (!model || model->subMeshes.empty() || instances.empty())
+        return;
+
+    std::vector<InstanceData> instanceData;
+    instanceData.reserve(instances.size());
+
+    for (const auto& inst : instances) {
+        instanceData.push_back({inst.worldMatrix});
+    }
+
+    // Upload transforms once, then draw each submesh as one instanced batch.
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+
+    glBufferData(GL_ARRAY_BUFFER, instanceData.size() * sizeof(InstanceData), instanceData.data(), GL_STREAM_DRAW);
+
+    for (const auto& subMesh : model->subMeshes) {
+        if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady())
+            continue;
+
+        auto shader = subMesh.material->getShader();
+
+        if (!shader || !shader->isValid())
+            continue;
+
+        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+        shader->use();
+        subMesh.material->bind();
+
+        // Set the per-draw mode and camera uniforms.
+        shader->set("isInstanced", true);
+        shader->set("reflectionProbeCapture", captureRadiance);
+
+        shader->set("view", camera.getViewMatrix());
+        shader->set("projection", camera.getProjectionMatrix(aspectRatio));
+        shader->set("cameraPos", camera.position);
+
+        subMesh.mesh->setupInstanceAttributes(instanceVBO);
+
+        // Draw this submesh for all instances in the group.
+        glBindVertexArray(subMesh.mesh->vao);
+
+        glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
+
+        glBindVertexArray(0);
+        restoreCullState(cullWasEnabled);
+    }
+}
+
+void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4& worldMatrix, const Camera& camera, float aspectRatio,
+                            bool captureRadiance) {
+    if (!model || model->subMeshes.empty())
+        return;
+
+    for (const auto& subMesh : model->subMeshes) {
+        if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady())
+            continue;
+
+        auto shader = subMesh.material->getShader();
+        if (!shader || !shader->isValid())
+            continue;
+
+        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+
+        shader->use();
+        subMesh.material->bind();
+
+        // Set the object transform and camera uniforms.
+        shader->set("isInstanced", false);
+        shader->set("reflectionProbeCapture", captureRadiance);
+
+        shader->set("model", worldMatrix);
+        shader->set("view", camera.getViewMatrix());
+        shader->set("projection", camera.getProjectionMatrix(aspectRatio));
+        shader->set("cameraPos", camera.position);
+
+        glBindVertexArray(subMesh.mesh->vao);
+
+        glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+
+        glBindVertexArray(0);
+        restoreCullState(cullWasEnabled);
+    }
+}
+
+VoidResult Renderer::renderObject(const VisibleInstance& instance, const Camera& camera, float aspectRatio, bool captureRadiance) {
+    if (!initialized) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
+    }
+
+    if (!instance.object) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Visible instance has no object"));
+    }
+
+    const auto& object = *instance.object;
+
+    if (!object.model)
+        return {};
+
+    if (object.model->subMeshes.empty()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Object model has no sub-meshes"));
+    }
+
+    renderSingle(object.model, instance.worldMatrix, camera, aspectRatio, captureRadiance);
+    return {};
+}
+
+VoidResult Renderer::renderObject(const Object& object, const Camera& camera, float aspectRatio, bool captureRadiance) {
+    return renderObject(VisibleInstance{&object, object.getWorldMatrix()}, camera, aspectRatio, captureRadiance);
+}
+
+void Renderer::renderSkybox(unsigned int cubemapID, const Camera& camera, float aspectRatio, bool captureRadiance) {
+    if (!runtime_settings.skymap)
+        return;
+
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_CULL_FACE);
+
+    // Remove camera translation so the skybox stays centered around the view.
+    skyboxShader->use();
+
+    glm::mat4 view = glm::mat4(glm::mat3(camera.getViewMatrix()));
+    glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+
+    skyboxShader->set("view", view);
+    skyboxShader->set("projection", projection);
+    skyboxShader->set("ambientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
+    skyboxShader->set("captureRadiance", captureRadiance);
+
+    // Bind the cubemap and draw the skybox cube.
+    glBindVertexArray(skyboxMesh->vao);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapID);
+    skyboxShader->set("skybox", 0);
+
+    glDrawElements(GL_TRIANGLES, skyboxMesh->indexCount, GL_UNSIGNED_INT, nullptr);
+
+    // Restore the depth and culling state used by the main scene pass.
+    glBindVertexArray(0);
+    glEnable(GL_CULL_FACE);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+}
+
+void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems, const Camera& camera, float aspectRatio) {
+    if (!initialized || !particleShader || !particleShader->isValid() || systems.empty())
+        return;
+
+    // Pack every live particle of every system into one contiguous instance list.
+    particleInstances.clear();
+
+    for (const ParticleSystem* system : systems) {
+        if (!system)
+            continue;
+
+        const auto& particles = system->particles();
+        const std::size_t alive = system->aliveCount();
+
+        for (std::size_t i = 0; i < alive && i < particles.size(); ++i) {
+            const Particle& particle = particles[i];
+
+            if (particle.size <= 0.0f || particle.color.a <= 0.0f)
+                continue;
+
+            particleInstances.push_back(
+                ParticleInstance{particle.position, particle.size, particle.velocity, particle.normalizedAge(), particle.color});
+        }
+    }
+
+    if (particleInstances.empty())
+        return;
+
+    glBindBuffer(GL_ARRAY_BUFFER, particleInstanceVBO);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(particleInstances.size() * sizeof(ParticleInstance)), particleInstances.data(),
+                 GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    // Save the pieces of state this pass borrows, then set up the translucent
+    // depth-tested / depth-write-off configuration it needs.
+    const GLboolean depthTestWasEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean cullFaceWasEnabled = glIsEnabled(GL_CULL_FACE);
+    const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
+
+    GLboolean depthWriteWasEnabled = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWriteWasEnabled);
+
+    GLint previousSrcAlpha = GL_SRC_ALPHA;
+    GLint previousDstAlpha = GL_ONE_MINUS_SRC_ALPHA;
+
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &previousSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &previousDstAlpha);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    particleShader->use();
+
+    particleShader->set("view", camera.getViewMatrix());
+    particleShader->set("projection", camera.getProjectionMatrix(aspectRatio));
+    particleShader->set("stretch", particleStretch);
+    particleShader->set("maxStretch", sanitizeAtLeast(getEngineConfig().renderer_particle_max_stretch, 1.0f, 24.0f));
+
+    glBindVertexArray(particleVAO);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(particleInstances.size()));
+    glBindVertexArray(0);
+
+    // Restore the forward-pass state so whatever runs next sees what it expects.
+    glBlendFunc(static_cast<GLenum>(previousSrcAlpha), static_cast<GLenum>(previousDstAlpha));
+
+    if (!blendWasEnabled)
+        glDisable(GL_BLEND);
+
+    glDepthMask(depthWriteWasEnabled);
+
+    if (cullFaceWasEnabled)
+        glEnable(GL_CULL_FACE);
+    else
+        glDisable(GL_CULL_FACE);
+
+    if (!depthTestWasEnabled)
+        glDisable(GL_DEPTH_TEST);
+}
+
+void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
+                             float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass) {
+    const auto dirLights = scene.getLightManager().getDirLights();
+    const auto pointLights = scene.getLightManager().getPointLights();
+
+    auto setupSceneUniforms = [&](const std::shared_ptr<Shader>& shader) {
+        if (!shader || !shader->isValid())
+            return;
+
+        shader->use();
+
+        // Upload the scene's directional and point-light data.
+        processDirLights(shader, dirLights);
+
+        shader->set("activePointLightCount", static_cast<int>(pointLights.size()));
+
+        // Bind image-based lighting resources.
+        // Irradiance Map
+        glActiveTexture(GL_TEXTURE8);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, scene.getIrradianceMap());
+        shader->set("irradianceMap", 8);
+
+        // Prefilter Map
+        glActiveTexture(GL_TEXTURE9);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, scene.getPrefilterMap());
+        shader->set("prefilterMap", 9);
+
+        // BRDF LUT
+        glActiveTexture(GL_TEXTURE10);
+        glBindTexture(GL_TEXTURE_2D, brdfLUTTexture);
+        shader->set("brdfLUT", 10);
+
+        // Bind the directional and point-shadow samplers.
+        glActiveTexture(GL_TEXTURE11);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, depthMap);
+        shader->set("csmShadowMap", 11);
+
+        glActiveTexture(GL_TEXTURE6);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapRaw);
+        shader->set("csmShadowMapRaw", 6);
+
+        glActiveTexture(GL_TEXTURE16);
+        glBindTexture(GL_TEXTURE_2D, legacyDepthMap);
+        shader->set("legacyShadowMap", 16);
+
+        glActiveTexture(GL_TEXTURE17);
+        glBindTexture(GL_TEXTURE_2D, legacyDepthMapRaw);
+        shader->set("legacyShadowMapRaw", 17);
+
+        glActiveTexture(GL_TEXTURE12);
+        glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
+        shader->set("pointShadowMap", 12);
+
+        // Upload shadow filtering options and cascade transforms.
+        shader->set("pointShadowCount", pointShadowCount);
+        shader->set("shadowsEnabled", runtime_settings.shadow);
+        shader->set("dirShadowBias", sanitizeNonNegative(runtime_settings.dir_shadow_bias, 0.0005f));
+        shader->set("dirShadowSlopeBias", sanitizeNonNegative(runtime_settings.dir_shadow_slope_bias, 0.0025f));
+        shader->set("pointShadowBias", sanitizeNonNegative(runtime_settings.point_shadow_bias, 0.008f));
+        shader->set("pointShadowSlopeBias", sanitizeNonNegative(runtime_settings.point_shadow_slope_bias, 0.03f));
+        shader->set("shadowPCFSteps", std::clamp(runtime_settings.shadow_pcf_steps, 0, 4));
+
+        shader->set("pcssEnabled", runtime_settings.pcss);
+
+        const float shadowFrustumWidth = sanitizeAtLeast(runtime_settings.dir_shadow_frustum_width, 0.1f, 30.0f);
+
+        shader->set("pcssLightWorldSize", sanitizeNonNegative(runtime_settings.pcss_light_size, 0.005f) * shadowFrustumWidth);
+        shader->set("pcssBlockerSamples", std::clamp(runtime_settings.pcss_blocker_samples, 4, 64));
+        shader->set("pcssPCFSamples", std::clamp(runtime_settings.pcss_pcf_samples, 4, 64));
+
+        shader->set("dirShadowNearPlane", runtime_settings.csm ? directionalShadowNearPlane : legacyDirShadowNearPlane);
+        shader->set("dirShadowFarPlane", runtime_settings.csm ? directionalShadowFarPlane : legacyDirShadowFarPlane);
+        shader->set("dirShadowFrustumWidth", runtime_settings.csm ? shadowFrustumWidth : legacyDirShadowFrustumWidth);
+        shader->set("csmEnabled", runtime_settings.csm);
+        shader->set("dirShadowCascadeCount", runtime_settings.csm ? static_cast<int>(dirShadowCascadeCount) : 1);
+        shader->set("csmViewMatrix", scene.getCamera().getViewMatrix());
+        shader->set("legacyDirLightSpaceMatrix", dirLightSpaceMatrices[0]);
+
+        for (unsigned int cascade = 0; cascade < EngineConfig::renderer_max_dir_shadow_cascades; ++cascade) {
+            shader->set("dirLightSpaceMatrix[" + std::to_string(cascade) + "]", dirLightSpaceMatrices[cascade]);
+            shader->set("dirShadowCascadeSplits[" + std::to_string(cascade) + "]", dirShadowCascadeSplits[cascade]);
+            shader->set("dirShadowCascadeNear[" + std::to_string(cascade) + "]", dirShadowCascadeNear[cascade]);
+            shader->set("dirShadowCascadeFar[" + std::to_string(cascade) + "]", dirShadowCascadeFar[cascade]);
+            shader->set("dirShadowCascadeWidth[" + std::to_string(cascade) + "]", dirShadowCascadeWidth[cascade]);
+        }
+
+        // Bind screen-space occlusion and indirect-light inputs.
+        glActiveTexture(GL_TEXTURE13);
+        glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
+        shader->set("ssaoMap", 13);
+        shader->set("ssaoEnabled", useSSAO && runtime_settings.ssao);
+
+        glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
+        shader->set("ssgiMap", 5);
+
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, prePassTexture);
+        shader->set("ssgiNormalDepth", 7);
+
+        shader->set("ssgiEnabled", runtime_settings.ssgi && !captureRadiance && !ssgiRadiancePass);
+        shader->set("ssgiRadiancePass", ssgiRadiancePass);
+        shader->set("ssgiIntensity", sanitizeNonNegative(runtime_settings.ssgi_intensity, 0.35f));
+
+        glActiveTexture(GL_TEXTURE18);
+        glBindTexture(GL_TEXTURE_2D, ssrBlurTexture);
+        shader->set("ssrMap", 18);
+        shader->set("ssrEnabled", runtime_settings.ssr && ssrTargetsReady && !captureRadiance && !ssgiRadiancePass);
+        shader->set("ssrIntensity", sanitizeNonNegative(runtime_settings.ssr_intensity, 1.0f));
+
+        // Select local probe maps when available, otherwise use global IBL.
+        const auto* probe = scene.getReflectionProbe();
+        const bool probeReady =
+            runtime_settings.reflection_probe && useReflectionProbe && probe && probe->irradianceMap != 0 && probe->prefilterMap != 0;
+
+        glActiveTexture(GL_TEXTURE14);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, probeReady ? probe->irradianceMap : scene.getIrradianceMap());
+        shader->set("reflectionProbeIrradianceMap", 14);
+
+        glActiveTexture(GL_TEXTURE15);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, probeReady ? probe->prefilterMap : scene.getPrefilterMap());
+        shader->set("reflectionProbePrefilterMap", 15);
+
+        shader->set("reflectionProbeEnabled", probeReady);
+        shader->set("reflectionProbeIntensity", sanitizeNonNegative(runtime_settings.reflection_probe_intensity, 1.0f));
+
+        if (probeReady) {
+            shader->set("reflectionProbePosition", probe->position);
+            shader->set("reflectionProbeBoundsMin", probe->boundsMin);
+            shader->set("reflectionProbeBoundsMax", probe->boundsMax);
+        }
+
+        shader->set("skyIblIntensity", sanitizeNonNegative(runtime_settings.sky_ibl_intensity, 1.0f));
+
+        // Set the remaining global lighting uniforms.
+        shader->set("maxReflectionLOD", 4.0f);
+
+        shader->set("ambientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
+    };
+
+    struct TranslucentDraw {
+        const SubMesh* subMesh;
+        glm::mat4 worldMatrix;
+        float depth;
+    };
+
+    std::vector<TranslucentDraw> translucentDraws;
+    std::unordered_map<unsigned int, bool> alphaShaders;
+    const auto view = camera.getViewMatrix();
+
+    // Establish the opaque depth buffer before blending any translucent pixels.
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+    // Draw opaque fragments first and collect translucent submesh instances.
+    for (const auto& [modelKey, instances] : instanceGroups) {
+        if (instances.empty())
+            continue;
+
+        const auto& model = instances.front().object->model;
+        if (!model || model->subMeshes.empty())
+            continue;
+
+        // Prepare shader state and find submeshes that support the alpha pass.
+        std::unordered_set<unsigned int> preparedShaders;
+
+        for (const auto& subMesh : model->subMeshes) {
+            if (!subMesh.material)
+                continue;
+
+            auto shader = subMesh.material->getShader();
+            if (!shader || !shader->isValid())
+                continue;
+
+            if (preparedShaders.insert(shader->getShaderProgram()).second) {
+                setupSceneUniforms(shader);
+
+                const bool supportsAlphaPass = glGetUniformLocation(shader->getShaderProgram(), "alphaPass") >= 0;
+                alphaShaders[shader->getShaderProgram()] = supportsAlphaPass;
+                shader->set("alphaPass", 1);
+            }
+
+            // Custom shaders without the pass uniform are drawn only once.
+            if (subMesh.mesh && subMesh.mesh->isReady() && alphaShaders[shader->getShaderProgram()]) {
+                for (const auto& inst : instances) {
+                    const auto center = view * inst.worldMatrix * glm::vec4(subMesh.mesh->boundsCenter, 1.0f);
+                    translucentDraws.push_back({&subMesh, inst.worldMatrix, -center.z});
+                }
+            }
+        }
+
+        // Use instancing for larger groups; draw smaller groups individually.
+        if (instances.size() >= getEngineConfig().renderer_instance_threshold) {
+            renderInstanced(model, instances, camera, aspectRatio, captureRadiance);
+        } else {
+            for (const auto& inst : instances) {
+                renderObject(inst, camera, aspectRatio, captureRadiance);
+            }
+        }
+    }
+
+    if (ssgiRadiancePass) {
+        glBindVertexArray(0);
+        glDepthMask(GL_TRUE);
+        return;
+    }
+
+    // Sort globally across models and instances. Depth testing remains enabled,
+    // but blended fragments must not prevent farther surfaces from contributing.
+    std::stable_sort(translucentDraws.begin(), translucentDraws.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });
+
+    // Blend translucent fragments from far to near without writing depth.
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+
+    for (const auto& draw : translucentDraws) {
+        const auto& subMesh = *draw.subMesh;
+
+        auto shader = subMesh.material->getShader();
+        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+        subMesh.material->bind();
+
+        shader->set("alphaPass", 2);
+        shader->set("reflectionProbeCapture", captureRadiance);
+        shader->set("isInstanced", false);
+        shader->set("model", draw.worldMatrix);
+        shader->set("view", view);
+        shader->set("projection", camera.getProjectionMatrix(aspectRatio));
+        shader->set("cameraPos", camera.position);
+
+        glBindVertexArray(subMesh.mesh->vao);
+        glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+
+        restoreCullState(cullWasEnabled);
+
+        // Preserve the default behavior of subsequent direct renderSingle calls.
+        shader->set("alphaPass", 0);
+    }
+
+    glBindVertexArray(0);
+    glDepthMask(GL_TRUE);
+}
+
+} // namespace knot

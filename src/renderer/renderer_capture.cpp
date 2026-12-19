@@ -1,0 +1,455 @@
+#include <knot/renderer.h>
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <filesystem>
+#include <limits>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <knot/utility/cubemap_baker.h>
+
+#ifdef _WIN32
+#define STBIW_WINDOWS_UTF8
+#endif
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb/stb_image_write.h>
+
+namespace knot {
+namespace {
+
+class ProbeCaptureCamera final : public Camera {
+public:
+    ProbeCaptureCamera(const glm::vec3& position, const glm::vec3& direction, const glm::vec3& up) : Camera(position) {
+        this->direction = direction;
+        this->up = up;
+    }
+
+    glm::mat4 getViewMatrix() const override {
+        return glm::lookAt(position, position + direction, up);
+    }
+
+    glm::mat4 getProjectionMatrix(float) const override {
+        return glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
+    }
+
+private:
+    glm::vec3 direction;
+    glm::vec3 up;
+};
+
+bool writePng(const std::string& path, int width, int height, std::vector<unsigned char>& pixels) {
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4u;
+
+    if (rowBytes > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return false;
+    }
+
+    for (int row = 0; row < height / 2; ++row) {
+        auto* topRow = pixels.data() + static_cast<std::size_t>(row) * rowBytes;
+        auto* bottomRow = pixels.data() + static_cast<std::size_t>(height - row - 1) * rowBytes;
+        std::swap_ranges(topRow, topRow + rowBytes, bottomRow);
+    }
+
+    return stbi_write_png(path.c_str(), width, height, 4, pixels.data(), static_cast<int>(rowBytes)) != 0;
+}
+
+} // namespace
+
+VoidResult Renderer::saveScreenshot(const std::string& path, int width, int height) {
+    if (!initialized) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
+    }
+
+    if (path.empty() || width <= 0 || height <= 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid screenshot parameters"));
+    }
+
+    GLint maxTextureSize = 0;
+    GLint maxRenderbufferSize = 0;
+
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRenderbufferSize);
+
+    const GLint maxCaptureSize = std::min(maxTextureSize, maxRenderbufferSize);
+
+    if (width > maxCaptureSize || height > maxCaptureSize) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Screenshot dimensions exceed the GPU capture limit (" +
+                                                                          std::to_string(maxCaptureSize) + "): " + std::to_string(width) + "x" +
+                                                                          std::to_string(height)));
+    }
+
+    const bool rerenderAtTargetResolution = width != framebufferWidth || height != framebufferHeight;
+
+    if (rerenderAtTargetResolution && !activeScene) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot render a high-resolution screenshot without an active scene"));
+    }
+
+    const std::filesystem::path outputPath(path);
+
+    if (!outputPath.parent_path().empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(outputPath.parent_path(), error);
+
+        if (error) {
+            return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to create screenshot directory: " + outputPath.parent_path().string() +
+                                                                       ": " + error.message()));
+        }
+    }
+
+    const std::size_t captureWidth = static_cast<std::size_t>(width);
+    const std::size_t captureHeight = static_cast<std::size_t>(height);
+
+    if (captureWidth > std::numeric_limits<std::size_t>::max() / 4u / captureHeight) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Screenshot dimensions overflow"));
+    }
+
+    GLint previousReadFramebuffer = 0;
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadBuffer = 0;
+    GLint previousDrawBuffer = 0;
+    GLint previousTexture = 0;
+    GLint previousRenderbuffer = 0;
+    GLint previousPixelPackBuffer = 0;
+    GLint previousPackAlignment = 0;
+    GLint previousActiveTexture = 0;
+    GLint previousViewport[4] = {};
+    GLfloat clearColor[4] = {};
+
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_BUFFER, &previousReadBuffer);
+    glGetIntegerv(GL_DRAW_BUFFER0, &previousDrawBuffer);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPixelPackBuffer);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &previousPackAlignment);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+
+    std::vector<unsigned char> pixels(captureWidth * captureHeight * 4u);
+    bool captureSucceeded = true;
+    Error captureError{ErrorCode::InternalError, "Screenshot capture failed"};
+
+    GLuint captureFBO = 0;
+    GLuint captureTexture = 0;
+    GLuint captureDepth = 0;
+
+    const int oldFramebufferWidth = framebufferWidth;
+    const int oldFramebufferHeight = framebufferHeight;
+
+    if (rerenderAtTargetResolution) {
+        glGenFramebuffers(1, &captureFBO);
+        glGenTextures(1, &captureTexture);
+        glGenRenderbuffers(1, &captureDepth);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+
+        glBindTexture(GL_TEXTURE_2D, captureTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, captureTexture, 0);
+
+        glBindRenderbuffer(GL_RENDERBUFFER, captureDepth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureDepth);
+
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        captureSucceeded = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+        if (!captureSucceeded) {
+            captureError = make_error(ErrorCode::OpenGLError, "Screenshot capture framebuffer is not complete");
+        }
+
+        if (captureSucceeded) {
+            framebufferWidth = width;
+            framebufferHeight = height;
+
+            resizeSSAOTargets(width, height);
+            captureSucceeded = resizePostProcessTargets(width, height);
+
+            if (!captureSucceeded) {
+                captureError = make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for screenshot");
+            }
+
+            glViewport(0, 0, width, height);
+            glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+            if (captureSucceeded) {
+                capturingScreenshot = true;
+                auto sceneResult = renderScene(*activeScene, static_cast<float>(width) / static_cast<float>(height));
+                capturingScreenshot = false;
+
+                captureSucceeded = static_cast<bool>(sceneResult);
+
+                if (!sceneResult) {
+                    captureError = sceneResult.error();
+                }
+            }
+        }
+
+        if (captureSucceeded) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, captureFBO);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+        }
+    } else {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+    }
+
+    if (captureSucceeded) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    }
+
+    if (captureFBO != 0)
+        glDeleteFramebuffers(1, &captureFBO);
+    if (captureTexture != 0)
+        glDeleteTextures(1, &captureTexture);
+    if (captureDepth != 0)
+        glDeleteRenderbuffers(1, &captureDepth);
+
+    if (rerenderAtTargetResolution) {
+        framebufferWidth = oldFramebufferWidth;
+        framebufferHeight = oldFramebufferHeight;
+        resizeSSAOTargets(oldFramebufferWidth, oldFramebufferHeight);
+        resizePostProcessTargets(oldFramebufferWidth, oldFramebufferHeight);
+    }
+
+    glActiveTexture(previousActiveTexture);
+    glBindTexture(GL_TEXTURE_2D, previousTexture);
+    glBindRenderbuffer(GL_RENDERBUFFER, previousRenderbuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, previousReadFramebuffer);
+    glReadBuffer(previousReadBuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
+    glDrawBuffer(previousDrawBuffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, previousPixelPackBuffer);
+    glPixelStorei(GL_PACK_ALIGNMENT, previousPackAlignment);
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+
+    if (!captureSucceeded) {
+        return std::unexpected(captureError);
+    }
+
+    if (!writePng(path, width, height, pixels)) {
+        return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to write screenshot: " + path));
+    }
+
+    return {};
+}
+
+VoidResult Renderer::captureReflectionProbe(Scene& scene) {
+    if (!initialized) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
+    }
+
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+
+    if (!scene.reflectionProbe) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Scene has no reflection probe configured"));
+    }
+
+    auto& probe = *scene.reflectionProbe;
+    const int size = probe.resolution;
+
+    const glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const glm::vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+
+    // Save the GL state this capture temporarily changes.
+    GLint originalDrawFramebuffer = 0;
+    GLint originalReadFramebuffer = 0;
+    GLint originalViewport[4];
+    GLint originalDepthFunction = GL_LESS;
+    GLint originalCullFaceMode = GL_BACK;
+    GLint originalRenderbuffer = 0;
+    GLint originalActiveTexture = GL_TEXTURE0;
+    GLint originalCubeMapBinding = 0;
+    GLint originalBlendFunctions[4];
+    GLint originalBlendEquations[2];
+    GLfloat originalClearColor[4];
+    GLboolean originalDepthMask = GL_TRUE;
+
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &originalDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &originalReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, originalViewport);
+    glGetIntegerv(GL_DEPTH_FUNC, &originalDepthFunction);
+    glGetIntegerv(GL_CULL_FACE_MODE, &originalCullFaceMode);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &originalRenderbuffer);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &originalActiveTexture);
+    glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &originalCubeMapBinding);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &originalBlendFunctions[0]);
+    glGetIntegerv(GL_BLEND_DST_RGB, &originalBlendFunctions[1]);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &originalBlendFunctions[2]);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &originalBlendFunctions[3]);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &originalBlendEquations[0]);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &originalBlendEquations[1]);
+
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, originalClearColor);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &originalDepthMask);
+
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+
+    GLuint restoreCubeMapBinding = static_cast<GLuint>(originalCubeMapBinding);
+
+    const unsigned int oldProbeCubeMap = probe.cubeMap;
+    const unsigned int oldProbeIrradianceMap = probe.irradianceMap;
+    const unsigned int oldProbePrefilterMap = probe.prefilterMap;
+
+    // Restore the saved bindings and fixed-function state after capture.
+    auto restoreGLState = [&]() {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(originalDrawFramebuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(originalReadFramebuffer));
+        glViewport(originalViewport[0], originalViewport[1], originalViewport[2], originalViewport[3]);
+
+        glDepthFunc(static_cast<GLenum>(originalDepthFunction));
+        glCullFace(static_cast<GLenum>(originalCullFaceMode));
+        glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(originalRenderbuffer));
+
+        glBlendFuncSeparate(static_cast<GLenum>(originalBlendFunctions[0]), static_cast<GLenum>(originalBlendFunctions[1]),
+                            static_cast<GLenum>(originalBlendFunctions[2]), static_cast<GLenum>(originalBlendFunctions[3]));
+        glBlendEquationSeparate(static_cast<GLenum>(originalBlendEquations[0]), static_cast<GLenum>(originalBlendEquations[1]));
+
+        glActiveTexture(static_cast<GLenum>(originalActiveTexture));
+        glBindTexture(GL_TEXTURE_CUBE_MAP, restoreCubeMapBinding);
+        glDepthMask(originalDepthMask);
+        glClearColor(originalClearColor[0], originalClearColor[1], originalClearColor[2], originalClearColor[3]);
+
+        if (depthTestEnabled)
+            glEnable(GL_DEPTH_TEST);
+        else
+            glDisable(GL_DEPTH_TEST);
+
+        if (blendEnabled)
+            glEnable(GL_BLEND);
+        else
+            glDisable(GL_BLEND);
+
+        if (cullFaceEnabled)
+            glEnable(GL_CULL_FACE);
+        else
+            glDisable(GL_CULL_FACE);
+    };
+
+    // Allocate the radiance cubemap and its framebuffer attachments.
+    GLuint captureCubeMap = 0;
+    GLuint captureFramebuffer = 0;
+    GLuint captureDepth = 0;
+
+    glGenTextures(1, &captureCubeMap);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, captureCubeMap);
+
+    for (unsigned int face = 0; face < 6; ++face)
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGB16F, size, size, 0, GL_RGB, GL_FLOAT, nullptr);
+
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+    // Attach a depth buffer for rendering each cubemap face.
+    glGenFramebuffers(1, &captureFramebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFramebuffer);
+
+    glGenRenderbuffers(1, &captureDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, captureDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size, size);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureDepth);
+
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+    // Gather scene instances and update shadow data before capturing the probe.
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> instances;
+
+    for (const auto& object : scene.getObjectManager().getObjects()) {
+        if (object->model && !object->model->subMeshes.empty())
+            instances[object->model.get()].push_back({object.get(), object->getWorldMatrix()});
+    }
+
+    renderShadow(scene, instances);
+    processPointLights(scene.getLightManager().getPointLights());
+
+    // Render the scene into each face using linear HDR output.
+    bool complete = true;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFramebuffer);
+    glViewport(0, 0, size, size);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+
+    for (unsigned int face = 0; face < 6; ++face) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, captureCubeMap, 0);
+
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            complete = false;
+            break;
+        }
+
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        ProbeCaptureCamera camera(probe.position, directions[face], up[face]);
+        renderSkybox(scene.getProbeCubeMap(), camera, 1.0f, true);
+        renderObjects(scene, instances, camera, 1.0f, false, false, true);
+    }
+
+    glDeleteRenderbuffers(1, &captureDepth);
+    glDeleteFramebuffers(1, &captureFramebuffer);
+
+    // Discard the incomplete capture and restore GL state on failure.
+    if (!complete) {
+        glDeleteTextures(1, &captureCubeMap);
+        restoreGLState();
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Reflection probe capture framebuffer is not complete"));
+    }
+
+    // Bake diffuse and specular IBL from the captured radiance map.
+    const unsigned int irradiance = bakeCubemapToIrradianceMap(captureCubeMap, 32);
+    const unsigned int prefilter = bakeCubemapToPrefilterMap(captureCubeMap, size);
+
+    if (irradiance == 0 || prefilter == 0) {
+        glDeleteTextures(1, &captureCubeMap);
+
+        if (irradiance != 0)
+            glDeleteTextures(1, &irradiance);
+
+        if (prefilter != 0)
+            glDeleteTextures(1, &prefilter);
+
+        restoreGLState();
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake reflection probe irradiance or prefilter maps"));
+    }
+
+    // Replace the previous probe maps only after both bakes succeed.
+    scene.releaseReflectionProbeMaps();
+
+    probe.cubeMap = captureCubeMap;
+    probe.irradianceMap = irradiance;
+    probe.prefilterMap = prefilter;
+
+    if (oldProbeCubeMap != 0 && restoreCubeMapBinding == oldProbeCubeMap)
+        restoreCubeMapBinding = probe.cubeMap;
+    else if (oldProbeIrradianceMap != 0 && restoreCubeMapBinding == oldProbeIrradianceMap)
+        restoreCubeMapBinding = probe.irradianceMap;
+    else if (oldProbePrefilterMap != 0 && restoreCubeMapBinding == oldProbePrefilterMap)
+        restoreCubeMapBinding = probe.prefilterMap;
+
+    restoreGLState();
+    return {};
+}
+
+} // namespace knot

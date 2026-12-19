@@ -1,0 +1,840 @@
+#include <knot/renderer.h>
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+#include <glm/gtc/matrix_inverse.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <utility>
+
+#include <knot/state.h>
+
+#include "GeneratedShaders.h"
+#include "renderer_internal.h"
+
+namespace knot {
+using renderer_detail::sanitizeAtLeast;
+using renderer_detail::sanitizeNonNegative;
+
+void Renderer::notifyPostProcessResize(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    for (PostProcessPass& pass : postProcessPasses) {
+        if (pass.customPass) {
+            pass.customPass->onResize(width, height);
+        }
+    }
+
+    for (PostProcessPass& pass : postTonemapPasses) {
+        if (pass.customPass) {
+            pass.customPass->onResize(width, height);
+        }
+    }
+}
+
+void Renderer::shutdownPostProcessPasses() {
+    for (PostProcessPass& pass : postProcessPasses) {
+        if (pass.customPass) {
+            pass.customPass->onShutdown();
+        }
+    }
+
+    for (PostProcessPass& pass : postTonemapPasses) {
+        if (pass.customPass) {
+            pass.customPass->onShutdown();
+        }
+    }
+
+    postProcessPasses.clear();
+    postTonemapPasses.clear();
+}
+
+Renderer::AutoExposureDebugInfo Renderer::getAutoExposureDebugInfo() const {
+    return autoExposureDebug;
+}
+
+float Renderer::getAdaptedExposure() const {
+    return autoExposureDebug.adaptedExposure;
+}
+
+float Renderer::getTargetExposure() const {
+    return autoExposureDebug.targetExposure;
+}
+
+namespace {
+GLuint compileComputeProgram(const char* source, const char* label) {
+    GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
+    if (shader == 0) {
+        return 0;
+    }
+
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint success = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+
+    if (!success) {
+        GLint logLen = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLen);
+        std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
+        glGetShaderInfoLog(shader, logLen, nullptr, infoLog.data());
+
+        std::cerr << "[Error] Compute shader compile failed (" << label << "): " << infoLog << '\n';
+        glDeleteShader(shader);
+        return 0;
+    }
+
+    GLuint program = glCreateProgram();
+    glAttachShader(program, shader);
+    glLinkProgram(program);
+    glDeleteShader(shader);
+
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+
+    if (!linked) {
+        GLint logLen = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLen);
+        std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
+        glGetProgramInfoLog(program, logLen, nullptr, infoLog.data());
+
+        std::cerr << "[Error] Compute program link failed (" << label << "): " << infoLog << '\n';
+        glDeleteProgram(program);
+        return 0;
+    }
+
+    return program;
+}
+
+constexpr float kAutoExposureMinLogLum = -10.0f;
+constexpr float kAutoExposureLogLumRange = 16.0f; // [-10, +6] EV
+constexpr float kAutoExposureLowPercent = 0.08f;  // Trim bottom 8%
+constexpr float kAutoExposureHighPercent = 0.92f; // Trim top 8%
+} // namespace
+
+bool Renderer::initAutoExposure() {
+    shutdownAutoExposure();
+
+    autoExposureHistogramProgram = compileComputeProgram(Shaders::auto_exposure_histogram_comp, "auto_exposure_histogram.comp");
+    autoExposureAdaptProgram = compileComputeProgram(Shaders::auto_exposure_adapt_comp, "auto_exposure_adapt.comp");
+
+    if (autoExposureHistogramProgram == 0 || autoExposureAdaptProgram == 0) {
+        shutdownAutoExposure();
+        return false;
+    }
+
+    std::array<uint32_t, 256> zeros{};
+
+    glGenBuffers(1, &autoExposureHistogramSSBO);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureHistogramSSBO);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(zeros.size() * sizeof(uint32_t)), zeros.data(), GL_DYNAMIC_COPY);
+
+    autoExposureDebug = AutoExposureDebugInfo{};
+
+    glGenBuffers(1, &autoExposureStateSSBO);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug, GL_DYNAMIC_COPY);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+
+    autoExposureReady = true;
+    autoExposureHasHistory = false;
+    autoExposureWasEnabled = false;
+
+    return true;
+}
+
+void Renderer::shutdownAutoExposure() {
+    const bool hasContext = (glfwGetCurrentContext() != nullptr);
+
+    if (autoExposureHistogramProgram != 0) {
+        if (hasContext) {
+            glDeleteProgram(autoExposureHistogramProgram);
+        }
+
+        autoExposureHistogramProgram = 0;
+    }
+
+    if (autoExposureAdaptProgram != 0) {
+        if (hasContext) {
+            glDeleteProgram(autoExposureAdaptProgram);
+        }
+
+        autoExposureAdaptProgram = 0;
+    }
+
+    if (autoExposureHistogramSSBO != 0) {
+        if (hasContext) {
+            glDeleteBuffers(1, &autoExposureHistogramSSBO);
+        }
+
+        autoExposureHistogramSSBO = 0;
+    }
+
+    if (autoExposureStateSSBO != 0) {
+        if (hasContext) {
+            glDeleteBuffers(1, &autoExposureStateSSBO);
+        }
+
+        autoExposureStateSSBO = 0;
+    }
+
+    autoExposureReady = false;
+    autoExposureHasHistory = false;
+    autoExposureWasEnabled = false;
+    hasFrameTimestamp = false;
+    autoExposureDebug = AutoExposureDebugInfo{};
+}
+
+void Renderer::runAutoExposure(GLuint inputHdrTexture) {
+    if (!autoExposureReady || inputHdrTexture == 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return;
+    }
+
+    // Read back previous completed frame's exposure state without stalling the current dispatch.
+    if (autoExposureHasHistory) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    const float manualExp = sanitizeNonNegative(runtime_settings.exposure, 1.0f);
+    const float minExp = sanitizeNonNegative(runtime_settings.auto_exposure_min, 0.25f);
+    const float maxExp = std::max(minExp, sanitizeNonNegative(runtime_settings.auto_exposure_max, 4.0f));
+    const float adaptSpeed = sanitizeNonNegative(runtime_settings.auto_exposure_speed, 2.0f);
+    const float compensation = sanitizeNonNegative(runtime_settings.exposure_compensation, 1.0f);
+
+    // When transitioning from manual back to auto, seed adapted exposure from manual exposure.
+    const bool resetAdaptation = !autoExposureHasHistory;
+
+    if (!autoExposureWasEnabled && autoExposureHasHistory) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(float)), &manualExp);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    // Clear the 256-bin histogram buffer on the GPU.
+    const GLuint zero = 0u;
+
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureHistogramSSBO);
+    glClearBufferData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, autoExposureHistogramSSBO);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
+
+    // Pass 1: Build log2-luminance 256-bin histogram from linear HDR input.
+    glUseProgram(autoExposureHistogramProgram);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, inputHdrTexture);
+
+    glUniform1i(glGetUniformLocation(autoExposureHistogramProgram, "u_InputTex"), 0);
+    glUniform2i(glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution"), framebufferWidth, framebufferHeight);
+    glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
+    glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_InvLogLumRange"), 1.0f / kAutoExposureLogLumRange);
+
+    const GLuint groupsX = static_cast<GLuint>((framebufferWidth + 15) / 16);
+    const GLuint groupsY = static_cast<GLuint>((framebufferHeight + 15) / 16);
+
+    glDispatchCompute(groupsX, groupsY, 1u);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    // Pass 2: Trimmed weighted log-luminance average & exponential temporal adaptation.
+    glUseProgram(autoExposureAdaptProgram);
+
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LogLumRange"), kAutoExposureLogLumRange);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_DeltaTime"), frameDeltaTime);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinExposure"), minExp);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MaxExposure"), maxExp);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_AdaptSpeed"), adaptSpeed);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_Compensation"), compensation);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LowPercent"), kAutoExposureLowPercent);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_HighPercent"), kAutoExposureHighPercent);
+    glUniform1i(glGetUniformLocation(autoExposureAdaptProgram, "u_ResetAdaptation"), resetAdaptation ? 1 : 0);
+
+    glDispatchCompute(1u, 1u, 1u);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    autoExposureHasHistory = true;
+    autoExposureWasEnabled = true;
+}
+
+bool Renderer::resizePostProcessTargets(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return false;
+    }
+
+    if (width == postProcessWidth && height == postProcessHeight && postProcessTargetsReady) {
+        return true;
+    }
+
+    sceneColorHistoryValid = false;
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousTexture = 0;
+
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+
+    // Resize the scene color and depth attachments.
+    glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+
+    glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+
+    glBindTexture(GL_TEXTURE_2D, heightFogTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+
+    // Resize each intermediate color target.
+    for (GLuint texture : postProcessTextures) {
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+    }
+
+    // Validate all framebuffers before restoring the caller's bindings.
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sceneColorFBO);
+    bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, heightFogFBO);
+    heightFogTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    complete = heightFogTargetsReady && complete;
+
+    for (GLuint framebuffer : postProcessFBOs) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+        complete = (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) && complete;
+    }
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+
+    // Publish the new dimensions only after validation.
+    postProcessWidth = width;
+    postProcessHeight = height;
+    postProcessTargetsReady = complete;
+
+    // Rebuild any registered custom pass targets for the new resolution.
+    notifyPostProcessResize(width, height);
+
+    if (!complete) {
+        std::cerr << "[Error] Post-processing framebuffer targets are incomplete at " << width << "x" << height << ".\n";
+    }
+
+    return complete;
+}
+
+VoidResult Renderer::addPostProcessShader(std::shared_ptr<Shader> shader, PostProcessSetup setup) {
+    if (!shader || !shader->isValid()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process shader is null or invalid"));
+    }
+
+    postProcessPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr, {}});
+    return {};
+}
+
+VoidResult Renderer::addPostTonemapShader(std::shared_ptr<Shader> shader, PostProcessSetup setup) {
+    if (!shader || !shader->isValid()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-tonemap shader is null or invalid"));
+    }
+
+    postTonemapPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr, {}});
+    return {};
+}
+
+VoidResult Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, PostProcessStage stage, const std::string& key) {
+    if (!pass) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process pass is null"));
+    }
+
+    // Initialise the pass immediately when the current frame size is known so
+    // passes registered after the first frame allocate their targets correctly.
+    const int resizeWidth = postProcessTargetsReady ? postProcessWidth : framebufferWidth;
+    const int resizeHeight = postProcessTargetsReady ? postProcessHeight : framebufferHeight;
+
+    if (initialized && resizeWidth > 0 && resizeHeight > 0) {
+        pass->onResize(resizeWidth, resizeHeight);
+    }
+
+    PostProcessPass entry;
+    entry.customPass = std::move(pass);
+    entry.key = key;
+
+    if (stage == PostProcessStage::PostTonemap) {
+        postTonemapPasses.push_back(std::move(entry));
+    } else {
+        postProcessPasses.push_back(std::move(entry));
+    }
+
+    return {};
+}
+
+IPostProcessPass* Renderer::findPostProcessPass(const std::string& key) {
+    if (key.empty()) {
+        return nullptr;
+    }
+
+    const auto findKeyedPass = [&key](std::vector<PostProcessPass>& passes) -> IPostProcessPass* {
+        for (PostProcessPass& pass : passes) {
+            if (pass.customPass && pass.key == key) {
+                return pass.customPass.get();
+            }
+        }
+
+        return nullptr;
+    };
+
+    if (IPostProcessPass* pass = findKeyedPass(postProcessPasses)) {
+        return pass;
+    }
+
+    return findKeyedPass(postTonemapPasses);
+}
+
+VoidResult Renderer::removePostProcessPass(const IPostProcessPass* pass) {
+    if (!pass) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process pass is null"));
+    }
+
+    const auto removePass = [pass](std::vector<PostProcessPass>& passes) {
+        const auto entry =
+            std::find_if(passes.begin(), passes.end(), [pass](const PostProcessPass& registered) { return registered.customPass.get() == pass; });
+
+        if (entry == passes.end()) {
+            return false;
+        }
+
+        entry->customPass->onShutdown();
+        passes.erase(entry);
+        return true;
+    };
+
+    if (removePass(postProcessPasses) || removePass(postTonemapPasses)) {
+        return {};
+    }
+
+    return std::unexpected(make_error(ErrorCode::NotFound, "Post-process pass is not registered"));
+}
+
+VoidResult Renderer::removePostProcessShader(const std::shared_ptr<Shader>& shader) {
+    if (!shader) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process shader is null"));
+    }
+
+    const auto removePass = [&shader](std::vector<PostProcessPass>& passes) {
+        const auto pass = std::find_if(passes.begin(), passes.end(), [&shader](const PostProcessPass& registered) {
+            return !registered.customPass && registered.shader == shader;
+        });
+
+        if (pass == passes.end()) {
+            return false;
+        }
+
+        passes.erase(pass);
+        return true;
+    };
+
+    if (removePass(postProcessPasses) || removePass(postTonemapPasses)) {
+        return {};
+    }
+
+    return std::unexpected(make_error(ErrorCode::NotFound, "Post-process shader is not registered"));
+}
+
+void Renderer::clearPostProcessShaders() {
+    const auto removeShaders = [](std::vector<PostProcessPass>& passes) {
+        passes.erase(std::remove_if(passes.begin(), passes.end(), [](const PostProcessPass& registered) { return !registered.customPass; }),
+                     passes.end());
+    };
+
+    removeShaders(postProcessPasses);
+    removeShaders(postTonemapPasses);
+}
+
+void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
+    if (!heightFogTargetsReady || !heightFogShader || !heightFogShader->isValid()) {
+        return;
+    }
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousViewport[4] = {};
+    GLint previousActiveTexture = GL_TEXTURE0;
+    std::array<GLint, 2> previousTextureBindings{};
+
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean depthMask = GL_TRUE;
+
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+
+    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextureBindings[i]);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, prePassTexture);
+
+    const Camera& camera = scene.getCamera();
+    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+    const glm::mat4 inverseView = glm::inverse(camera.getViewMatrix());
+    glm::vec3 sunDirection(0.0f, 1.0f, 0.0f);
+
+    for (const DirLight* light : scene.getLightManager().getDirLights()) {
+        if (light && glm::length(light->getDirection()) > 0.0001f) {
+            sunDirection = glm::normalize(-light->getDirection());
+            break;
+        }
+    }
+
+    heightFogShader->use();
+    heightFogShader->set("u_SceneColorTex", 0);
+    heightFogShader->set("gNormalDepth", 1);
+    heightFogShader->set("inverseProjection", glm::inverse(projection));
+    heightFogShader->set("inverseView", inverseView);
+    heightFogShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+    heightFogShader->set("cameraPosition", camera.position);
+    heightFogShader->set("sunDirection", sunDirection);
+    heightFogShader->set("fogColor", runtime_settings.fog_color);
+    heightFogShader->set("fogSunColor", runtime_settings.fog_sun_color);
+    heightFogShader->set("fogDensity", sanitizeNonNegative(runtime_settings.fog_density, 0.035f));
+    heightFogShader->set("fogHeight", std::isfinite(runtime_settings.fog_height) ? runtime_settings.fog_height : 2.0f);
+    heightFogShader->set("fogHeightFalloff", sanitizeNonNegative(runtime_settings.fog_height_falloff, 0.25f));
+    heightFogShader->set("maxFogDistance", sanitizeAtLeast(runtime_settings.fog_max_distance, 0.01f, 300.0f));
+
+    renderQuad();
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    glDepthMask(depthMask);
+
+    if (depthTestEnabled) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+
+    if (blendEnabled) {
+        glEnable(GL_BLEND);
+    } else {
+        glDisable(GL_BLEND);
+    }
+
+    if (cullFaceEnabled) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+
+    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
+    }
+
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture) {
+    if (!postProcessTargetsReady || !inputTexture || !sceneColorTexture || !sceneDepthTexture || !toneMapShader || !toneMapShader->isValid()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Post-processing targets are unavailable"));
+    }
+
+    // Snapshot the GL state this full-screen pass chain temporarily changes.
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    const GLboolean framebufferSrgbEnabled = glIsEnabled(GL_FRAMEBUFFER_SRGB);
+
+    GLboolean depthMask = GL_TRUE;
+    GLint previousActiveTexture = GL_TEXTURE0;
+    std::array<GLint, 3> previousTextureBindings{};
+
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+
+    for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextureBindings[i]);
+    }
+
+    GLint previousReadFramebuffer = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+
+    GLuint currentInputTexture = inputTexture;
+    std::size_t nextTarget = 0;
+
+    const glm::ivec2 resolution(framebufferWidth, framebufferHeight);
+    const glm::vec2 texelSize(1.0f / static_cast<float>(std::max(1, framebufferWidth)), 1.0f / static_cast<float>(std::max(1, framebufferHeight)));
+
+    // Snapshot active camera and primary directional-light data for passes that
+    // need scene-space information, such as screen-space god rays.
+    glm::mat4 passViewMatrix(1.0f);
+    glm::mat4 passProjectionMatrix(1.0f);
+    glm::vec3 passCameraPosition(0.0f);
+    glm::vec3 passSunDirection(0.0f, 1.0f, 0.0f);
+    glm::vec3 passSunColor(1.0f, 0.9f, 0.7f);
+    float passFarPlane = 100.0f;
+
+    if (activeScene) {
+        const Camera& camera = activeScene->getCamera();
+        const float aspectRatio = framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
+
+        passViewMatrix = camera.getViewMatrix();
+        passProjectionMatrix = camera.getProjectionMatrix(aspectRatio);
+        passCameraPosition = camera.position;
+        passFarPlane = camera.farPlane;
+
+        for (const DirLight* light : activeScene->getLightManager().getDirLights()) {
+            if (!light || light->intensity <= 0.0f) {
+                continue;
+            }
+
+            const glm::vec3 direction = light->getDirection();
+            if (glm::length(direction) <= 0.0001f) {
+                continue;
+            }
+
+            passSunDirection = glm::normalize(-direction);
+            passSunColor = glm::clamp(light->diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
+            break;
+        }
+    }
+
+    // Every full-screen pass starts and ends from this known baseline so passes
+    // cannot leak their viewport, blend, depth, cull, or sRGB state.
+    const auto prepareFullscreenPass = [&](GLuint targetFramebuffer) {
+        glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+
+        glBindVertexArray(0);
+        glActiveTexture(GL_TEXTURE0);
+    };
+
+    const auto drawShaderPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
+        prepareFullscreenPass(targetFramebuffer);
+
+        const std::shared_ptr<Shader>& shader = pass.shader;
+        shader->use();
+
+        // Allow custom setup to populate pass-specific uniforms and textures.
+        if (pass.setup) {
+            pass.setup(*shader, sceneColorTexture, sceneDepthTexture, resolution);
+        }
+
+        // Supply the common input, scene, and resolution uniforms.
+        shader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
+        shader->set("u_SceneColorTex", EngineConfig::post_process_scene_color_texture_unit);
+        shader->set("u_SceneDepthTex", EngineConfig::post_process_scene_depth_texture_unit);
+        shader->set("u_Resolution", glm::vec2(static_cast<float>(framebufferWidth), static_cast<float>(framebufferHeight)));
+        shader->set("u_TexelSize", texelSize);
+
+        // Bind the source color, scene buffers, and draw the pass.
+        glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
+        glBindTexture(GL_TEXTURE_2D, sourceTexture);
+
+        glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_scene_color_texture_unit);
+        glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
+
+        glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_scene_depth_texture_unit);
+        glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
+
+        glActiveTexture(GL_TEXTURE0);
+        renderQuad();
+
+        prepareFullscreenPass(targetFramebuffer);
+    };
+
+    const auto restoreState = [&]() {
+        // Restore the framebuffer, viewport, and GL state saved above.
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+        glDepthMask(depthMask);
+
+        if (depthTestEnabled) {
+            glEnable(GL_DEPTH_TEST);
+        } else {
+            glDisable(GL_DEPTH_TEST);
+        }
+
+        if (blendEnabled) {
+            glEnable(GL_BLEND);
+        } else {
+            glDisable(GL_BLEND);
+        }
+
+        if (cullFaceEnabled) {
+            glEnable(GL_CULL_FACE);
+        } else {
+            glDisable(GL_CULL_FACE);
+        }
+
+        if (framebufferSrgbEnabled) {
+            glEnable(GL_FRAMEBUFFER_SRGB);
+        } else {
+            glDisable(GL_FRAMEBUFFER_SRGB);
+        }
+
+        for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
+            glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
+        }
+
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
+        glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+    };
+
+    const auto executeCustomPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) -> VoidResult {
+        prepareFullscreenPass(targetFramebuffer);
+        ensureQuad();
+
+        PostProcessContext ctx;
+
+        ctx.inputColorTex = sourceTexture;
+        ctx.sceneColorTex = sceneColorTexture;
+        ctx.sceneDepthTex = sceneDepthTexture;
+        ctx.gNormalDepthTex = prePassTexture;
+        ctx.gAlbedoTex = 0;
+
+        ctx.resolution = resolution;
+        ctx.texelSize = texelSize;
+
+        ctx.viewMatrix = passViewMatrix;
+        ctx.projectionMatrix = passProjectionMatrix;
+        ctx.cameraPosition = passCameraPosition;
+        ctx.sunDirection = passSunDirection;
+        ctx.sunColor = passSunColor;
+        ctx.farPlane = passFarPlane;
+
+        ctx.targetFBO = targetFramebuffer;
+        ctx.quadVAO = quadVAO;
+        ctx.drawFullscreenQuad = [this]() { renderQuad(); };
+
+        auto result = pass.customPass->execute(ctx);
+
+        // Isolate the next pass from whatever state the custom pass left behind.
+        prepareFullscreenPass(targetFramebuffer);
+        return result;
+    };
+
+    const auto runPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) -> VoidResult {
+        if (pass.customPass) {
+            return executeCustomPass(pass, targetFramebuffer, sourceTexture);
+        }
+
+        drawShaderPass(pass, targetFramebuffer, sourceTexture);
+        return {};
+    };
+
+    for (const PostProcessPass& pass : postProcessPasses) {
+        const GLuint targetFramebuffer = postProcessFBOs[nextTarget];
+
+        if (auto passResult = runPass(pass, targetFramebuffer, currentInputTexture); !passResult) {
+            restoreState();
+            return passResult;
+        }
+
+        currentInputTexture = postProcessTextures[nextTarget];
+        nextTarget = 1 - nextTarget;
+    }
+
+    const bool useAutoExposure = runtime_settings.auto_exposure && autoExposureReady;
+
+    if (useAutoExposure) {
+        if (!capturingScreenshot) {
+            runAutoExposure(currentInputTexture);
+        }
+    } else {
+        autoExposureWasEnabled = false;
+
+        const float manualExp = sanitizeNonNegative(runtime_settings.exposure, 1.0f);
+        autoExposureDebug.adaptedExposure = manualExp;
+        autoExposureDebug.targetExposure = manualExp;
+    }
+
+    const auto drawToneMap = [&](GLuint targetFramebuffer) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+        if (autoExposureReady) {
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
+        }
+
+        toneMapShader->use();
+        toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
+        toneMapShader->set("u_Exposure", sanitizeNonNegative(runtime_settings.exposure, 1.0f));
+        toneMapShader->set("u_AutoExposure", useAutoExposure ? 1 : 0);
+        toneMapShader->set("u_TonemapMode", static_cast<int>(runtime_settings.tonemap_mode));
+
+        glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
+        glBindTexture(GL_TEXTURE_2D, currentInputTexture);
+
+        glActiveTexture(GL_TEXTURE0);
+        renderQuad();
+    };
+
+    if (postTonemapPasses.empty()) {
+        drawToneMap(outputFramebuffer);
+    } else {
+        drawToneMap(postProcessFBOs[nextTarget]);
+
+        currentInputTexture = postProcessTextures[nextTarget];
+        nextTarget = 1 - nextTarget;
+
+        for (std::size_t i = 0; i < postTonemapPasses.size(); ++i) {
+            const bool isLastPass = i + 1 == postTonemapPasses.size();
+            const GLuint targetFramebuffer = isLastPass ? outputFramebuffer : postProcessFBOs[nextTarget];
+
+            if (auto passResult = runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture); !passResult) {
+                restoreState();
+                return passResult;
+            }
+
+            if (!isLastPass) {
+                currentInputTexture = postProcessTextures[nextTarget];
+                nextTarget = 1 - nextTarget;
+            }
+        }
+    }
+
+    restoreState();
+    return {};
+}
+
+} // namespace knot

@@ -1,0 +1,499 @@
+#include <knot/renderer.h>
+#include <glad/gl.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+#include <knot/state.h>
+
+#include "renderer_internal.h"
+
+namespace knot {
+using renderer_detail::sanitizeAtLeast;
+
+void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
+    if (!dirShadowShader || !dirShadowShader->isValid() || dirShadowRes == 0 || dirShadowCascadeCount == 0)
+        return;
+
+    const auto dirLights = scene.getLightManager().getDirLights();
+    glm::vec3 lightDir(0.0f, -1.0f, 0.0f);
+
+    // Use the first directional light, or a stable default when none is present.
+    if (!dirLights.empty()) {
+        lightDir = dirLights.front()->getDirection();
+    }
+
+    // Normalize the direction and choose a non-parallel up vector.
+    if (glm::length(lightDir) < 0.0001f) { // is 0 vector?
+        lightDir = glm::vec3(0.0f, -1.0f, 0.0f);
+    } else {
+        lightDir = glm::normalize(lightDir);
+    }
+
+    if (!runtime_settings.csm) {
+        glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
+
+        if (std::abs(glm::dot(lightDir, lightUpHint)) > 0.99f) {
+            lightUpHint = glm::vec3(1.0f, 0.0f, 0.0f);
+        }
+
+        const glm::vec3 lightRight = glm::normalize(glm::cross(lightDir, lightUpHint));
+        const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
+
+        const float frustumWidth = sanitizeAtLeast(runtime_settings.dir_shadow_frustum_width, 0.1f, 30.0f);
+        const float halfFrustumWidth = frustumWidth * 0.5f;
+        const float texelWorldSize = frustumWidth / static_cast<float>(dirShadowRes);
+
+        const glm::vec3 cameraTarget = scene.getCamera().position;
+        const float centerX = std::floor(glm::dot(cameraTarget, lightRight) / texelWorldSize + 0.5f) * texelWorldSize;
+        const float centerY = std::floor(glm::dot(cameraTarget, lightUp) / texelWorldSize + 0.5f) * texelWorldSize;
+
+        float minZ = std::numeric_limits<float>::max();
+        float maxZ = std::numeric_limits<float>::lowest();
+        bool hasCasters = false;
+
+        for (const auto& [model, instances] : instanceGroups) {
+            if (!model)
+                continue;
+
+            for (const VisibleInstance& instance : instances) {
+                if (!instance.object)
+                    continue;
+
+                const glm::vec3 center = glm::vec3(instance.worldMatrix * glm::vec4(model->boundsCenter, 1.0f));
+                const glm::mat3 linear(instance.worldMatrix);
+                const glm::mat3 gram = glm::transpose(linear) * linear;
+
+                float maxRowSum = 0.0f;
+
+                for (int row = 0; row < 3; ++row) {
+                    float rowSum = 0.0f;
+
+                    for (int col = 0; col < 3; ++col) {
+                        rowSum += std::abs(gram[col][row]);
+                    }
+
+                    maxRowSum = std::max(maxRowSum, rowSum);
+                }
+
+                const float radius = model->boundsRadius * std::sqrt(maxRowSum);
+                const float centerZ = glm::dot(center, lightDir);
+
+                minZ = std::min(minZ, centerZ - radius);
+                maxZ = std::max(maxZ, centerZ + radius);
+                hasCasters = true;
+            }
+        }
+
+        if (!hasCasters) {
+            const float targetZ = glm::dot(cameraTarget, lightDir);
+            minZ = targetZ - 50.0f;
+            maxZ = targetZ + 50.0f;
+        }
+
+        const float depthRange = std::max(maxZ - minZ, 0.001f);
+        constexpr float depthPadding = 50.0f;
+
+        const glm::vec3 eye = lightRight * centerX + lightUp * centerY + lightDir * (minZ - depthPadding);
+        const glm::mat4 lightView = glm::lookAt(eye, eye + lightDir, lightUp);
+
+        legacyDirShadowNearPlane = 0.1f;
+        legacyDirShadowFarPlane = depthRange + 2.0f * depthPadding;
+        legacyDirShadowFrustumWidth = frustumWidth;
+
+        const glm::mat4 lightProjection =
+            glm::ortho(-halfFrustumWidth, halfFrustumWidth, -halfFrustumWidth, halfFrustumWidth, legacyDirShadowNearPlane, legacyDirShadowFarPlane);
+
+        dirLightSpaceMatrices[0] = lightProjection * lightView;
+
+        glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
+        glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, 0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_CLAMP);
+
+        dirShadowShader->use();
+        dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[0]);
+
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1.1f, 1.0f);
+
+        renderShadowObjects(instanceGroups, dirShadowShader);
+
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_DEPTH_CLAMP);
+
+        glBindVertexArray(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+        return;
+    }
+
+    const Camera& camera = scene.getCamera();
+    const float nearPlane = std::max(camera.nearPlane, 0.0001f);
+    const float farPlane = std::max(camera.farPlane, nearPlane + 0.0001f);
+    const float splitLambda = std::clamp(runtime_settings.dir_shadow_cascade_split_lambda, 0.0f, 1.0f);
+    const unsigned int cascadeCount = std::min(runtime_settings.csm ? dirShadowCascadeCount : 1u, EngineConfig::renderer_max_dir_shadow_cascades);
+
+    dirShadowCascadeSplits.fill(farPlane);
+    dirShadowCascadeSplits[cascadeCount - 1] = farPlane;
+
+    for (unsigned int i = 1; i < cascadeCount; ++i) {
+        const float fraction = static_cast<float>(i) / static_cast<float>(cascadeCount);
+        const float uniformSplit = nearPlane + (farPlane - nearPlane) * fraction;
+        const float logarithmicSplit = nearPlane * std::pow(farPlane / nearPlane, fraction);
+        dirShadowCascadeSplits[i - 1] = std::clamp(splitLambda * logarithmicSplit + (1.0f - splitLambda) * uniformSplit, nearPlane, farPlane);
+    }
+
+    const float aspectRatio =
+        framebufferWidth > 0 && framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
+    const glm::mat4 inverseCamera = glm::inverse(camera.getProjectionMatrix(aspectRatio) * camera.getViewMatrix());
+
+    const std::array<glm::vec4, 8> ndcCorners = {{
+        {-1.0f, -1.0f, -1.0f, 1.0f},
+        {1.0f, -1.0f, -1.0f, 1.0f},
+        {1.0f, 1.0f, -1.0f, 1.0f},
+        {-1.0f, 1.0f, -1.0f, 1.0f},
+        {-1.0f, -1.0f, 1.0f, 1.0f},
+        {1.0f, -1.0f, 1.0f, 1.0f},
+        {1.0f, 1.0f, 1.0f, 1.0f},
+        {-1.0f, 1.0f, 1.0f, 1.0f},
+    }};
+
+    std::array<glm::vec3, 8> fullCorners;
+
+    for (unsigned int i = 0; i < fullCorners.size(); ++i) {
+        glm::vec4 world = inverseCamera * ndcCorners[i];
+        fullCorners[i] = glm::vec3(world) / world.w;
+    }
+
+    glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
+
+    if (std::abs(glm::dot(lightDir, lightUpHint)) > 0.99f) {
+        lightUpHint = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+
+    const glm::vec3 lightRight = glm::normalize(glm::cross(lightDir, lightUpHint));
+    const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
+
+    // Casters sitting between the light and the camera slice still need to land in the map.
+    // The eye is pulled back by the camera far distance; the ortho range itself stays on the slice
+    // so depth precision is not spent on that empty gap. GL_DEPTH_CLAMP keeps the nearer casters.
+    const float casterReach = std::max(farPlane, 1.0f);
+
+    glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glEnable(GL_DEPTH_CLAMP);
+
+    dirShadowShader->use();
+
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.1f, 1.0f);
+
+    float previousSplit = nearPlane;
+
+    for (unsigned int cascade = 0; cascade < cascadeCount; ++cascade) {
+        const float farSplit = dirShadowCascadeSplits[cascade];
+        const float nearRatio = (previousSplit - nearPlane) / (farPlane - nearPlane);
+        const float farRatio = (farSplit - nearPlane) / (farPlane - nearPlane);
+
+        std::array<glm::vec3, 8> cascadeCorners;
+
+        for (unsigned int corner = 0; corner < 4; ++corner) {
+            const glm::vec3 nearCorner = glm::mix(fullCorners[corner], fullCorners[corner + 4], nearRatio);
+            cascadeCorners[corner] = nearCorner;
+            cascadeCorners[corner + 4] = glm::mix(fullCorners[corner], fullCorners[corner + 4], farRatio);
+        }
+
+        glm::vec3 center(0.0f);
+
+        for (const glm::vec3& corner : cascadeCorners) {
+            center += corner;
+        }
+
+        center /= static_cast<float>(cascadeCorners.size());
+
+        float minX = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float minY = std::numeric_limits<float>::max();
+        float maxY = std::numeric_limits<float>::lowest();
+        float minZ = std::numeric_limits<float>::max();
+        float maxZ = std::numeric_limits<float>::lowest();
+
+        for (const glm::vec3& corner : cascadeCorners) {
+            const glm::vec3 relative = corner - center;
+
+            minX = std::min(minX, glm::dot(relative, lightRight));
+            maxX = std::max(maxX, glm::dot(relative, lightRight));
+            minY = std::min(minY, glm::dot(relative, lightUp));
+            maxY = std::max(maxY, glm::dot(relative, lightUp));
+
+            const float lightZ = -glm::dot(relative, lightDir);
+            minZ = std::min(minZ, lightZ);
+            maxZ = std::max(maxZ, lightZ);
+        }
+
+        const float zRange = std::max(maxZ - minZ, 0.001f);
+        const float receiverPad = std::min(std::max(zRange * 0.1f, 0.5f), casterReach * 0.5f);
+
+        float extent = std::max(maxX - minX, maxY - minY);
+        extent = std::max(extent, 0.001f);
+
+        const float shadowMapSize = static_cast<float>(dirShadowRes);
+        extent += extent / shadowMapSize * 2.0f;
+
+        const float texelWorld = extent / shadowMapSize;
+        float centerX = std::floor(((minX + maxX) * 0.5f) / texelWorld) * texelWorld;
+        float centerY = std::floor(((minY + maxY) * 0.5f) / texelWorld) * texelWorld;
+        const float halfExtent = extent * 0.5f;
+
+        // glm::ortho takes positive distances. Light-view z is negative in front of the eye,
+        // so the old path (passing that z through as near/far) projected every receiver outside [0, 1].
+        const float pullback = maxZ + casterReach;
+        const glm::vec3 eye = center - lightDir * pullback;
+        const glm::mat4 lightView = glm::lookAt(eye, eye + lightDir, lightUp);
+
+        const float zNear = std::max(casterReach - receiverPad, 0.05f);
+        const float zFar = std::max(pullback - minZ + receiverPad, zNear + 0.1f);
+        const glm::mat4 lightProjection =
+            glm::ortho(centerX - halfExtent, centerX + halfExtent, centerY - halfExtent, centerY + halfExtent, zNear, zFar);
+
+        dirLightSpaceMatrices[cascade] = lightProjection * lightView;
+        dirShadowCascadeNear[cascade] = zNear;
+        dirShadowCascadeFar[cascade] = zFar;
+        dirShadowCascadeWidth[cascade] = extent;
+
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
+        glClear(GL_DEPTH_BUFFER_BIT);
+
+        dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[cascade]);
+        renderShadowObjects(instanceGroups, dirShadowShader);
+
+        previousSplit = farSplit;
+    }
+
+    for (unsigned int cascade = cascadeCount; cascade < EngineConfig::renderer_max_dir_shadow_cascades; ++cascade) {
+        dirLightSpaceMatrices[cascade] = dirLightSpaceMatrices[cascadeCount - 1];
+        dirShadowCascadeNear[cascade] = dirShadowCascadeNear[cascadeCount - 1];
+        dirShadowCascadeFar[cascade] = dirShadowCascadeFar[cascadeCount - 1];
+        dirShadowCascadeWidth[cascade] = dirShadowCascadeWidth[cascadeCount - 1];
+    }
+
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDisable(GL_DEPTH_CLAMP);
+
+    glBindVertexArray(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+}
+
+void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                                   const std::shared_ptr<Shader>& shader) {
+    for (const auto& [model, instances] : instanceGroups) {
+        if (instances.empty() || !model || model->subMeshes.empty())
+            continue;
+
+        const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
+
+        if (useInstancing) {
+            // Upload model transforms once for the instanced shadow draw.
+            std::vector<InstanceData> instanceData;
+            instanceData.reserve(instances.size());
+
+            for (const auto& inst : instances) {
+                instanceData.push_back({inst.worldMatrix});
+            }
+
+            glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+            glBufferData(GL_ARRAY_BUFFER, instanceData.size() * sizeof(InstanceData), instanceData.data(), GL_STREAM_DRAW);
+
+            shader->set("isInstanced", true);
+
+            // Draw all submeshes with the shared instance transform buffer.
+            for (const auto& subMesh : model->subMeshes) {
+                if (!subMesh.mesh || !subMesh.mesh->isReady())
+                    continue;
+
+                subMesh.mesh->setupInstanceAttributes(instanceVBO);
+
+                glBindVertexArray(subMesh.mesh->vao);
+                glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
+            }
+        } else {
+            shader->set("isInstanced", false);
+
+            // Draw each instance with its own model matrix.
+            for (const auto& instance : instances) {
+                shader->set("model", instance.worldMatrix);
+
+                for (const auto& subMesh : model->subMeshes) {
+                    if (!subMesh.mesh || !subMesh.mesh->isReady())
+                        continue;
+
+                    glBindVertexArray(subMesh.mesh->vao);
+                    glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+                }
+            }
+        }
+    }
+
+    glBindVertexArray(0);
+}
+
+void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
+    if (!runtime_settings.shadow) {
+        shadowedPointLights.clear();
+        pointShadowCount = 0;
+
+        if (depthMapFBO != 0) {
+            glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+
+            for (unsigned int cascade = 0; cascade < dirShadowCascadeCount; ++cascade) {
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
+                glClear(GL_DEPTH_BUFFER_BIT);
+            }
+
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        }
+
+        return;
+    }
+
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    renderDirShadow(scene, instanceGroups);
+    renderPointShadow(scene, instanceGroups);
+}
+
+void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
+    shadowedPointLights.clear();
+
+    if (!pointShadowShader || !pointShadowShader->isValid()) {
+        pointShadowCount = 0;
+        return;
+    }
+
+    const auto lights = scene.getLightManager().getPointLights();
+
+    GLint maxLayers = 0;
+    glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxLayers);
+
+    for (const auto* light : lights) {
+        if (light->castsShadow && shadowedPointLights.size() < static_cast<std::size_t>(maxLayers / 6)) {
+            shadowedPointLights.push_back(light);
+        }
+    }
+
+    const int count = static_cast<int>(shadowedPointLights.size());
+
+    glActiveTexture(GL_TEXTURE12);
+    glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
+
+    // Grow cube-array storage only when the number of shadowed lights increases.
+    if (count > pointShadowCapacity) {
+        pointShadowCapacity = std::max(count, std::max(1, pointShadowCapacity * 2));
+
+        glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_DEPTH_COMPONENT32F, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes),
+                     pointShadowCapacity * 6, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+
+        // Configure sampling once when the texture storage grows.
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+        // The PBR shader samples this texture through samplerCubeArrayShadow.
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    }
+
+    pointShadowCount = count;
+
+    if (count == 0)
+        return;
+
+    const glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const glm::vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+
+    // Prepare the layered framebuffer and point-shadow shader.
+    glViewport(0, 0, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes));
+    glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBO);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+
+    pointShadowShader->use();
+
+    const float pointShadowNear = std::max(getEngineConfig().camera_near_plane, 0.15f);
+
+    // Model keys belong to this shadow pass. Reuse the groups only across its lights.
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> culledPointShadowGroups;
+
+    // Render all six cube faces for each shadow-casting light.
+    for (int light = 0; light < count; ++light) {
+        const auto& position = shadowedPointLights[light]->position;
+        const auto* pointLight = shadowedPointLights[light];
+        const float farPlane = std::max(pointShadowNear * 2.0f,
+                                        pointLight->radius > 0.0f ? pointLight->radius : 5.0f * std::sqrt(std::max(0.0f, pointLight->intensity)));
+
+        const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, pointShadowNear, farPlane);
+
+        // Reuse the same grouping storage while culling for each light.
+        for (auto& [model, groupedInstances] : culledPointShadowGroups) {
+            (void)model;
+            groupedInstances.clear();
+        }
+
+        for (const auto& [model, instances] : instanceGroups) {
+            for (const auto& inst : instances) {
+                glm::vec3 objPos = glm::vec3(inst.worldMatrix[3]);
+
+                const float dist = glm::distance(position, objPos);
+                if (dist <= farPlane + 2.0f) {
+                    culledPointShadowGroups[model].push_back(inst);
+                }
+            }
+        }
+
+        // Clear all six layers when this light has no nearby geometry.
+        bool hasVisibleInstances = false;
+
+        for (const auto& [model, groupedInstances] : culledPointShadowGroups) {
+            (void)model;
+            hasVisibleInstances |= !groupedInstances.empty();
+        }
+
+        if (!hasVisibleInstances) {
+            for (int face = 0; face < 6; ++face) {
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
+                glClear(GL_DEPTH_BUFFER_BIT);
+            }
+
+            continue;
+        }
+
+        pointShadowShader->set("lightPos", position);
+        pointShadowShader->set("farPlane", farPlane);
+
+        // Attach and render each cubemap face in turn.
+        for (int face = 0; face < 6; ++face) {
+            glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
+            glClear(GL_DEPTH_BUFFER_BIT);
+
+            pointShadowShader->set("lightSpaceMatrix", projection * glm::lookAt(position, position + directions[face], up[face]));
+
+            renderShadowObjects(culledPointShadowGroups, pointShadowShader);
+        }
+    }
+
+    glBindVertexArray(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+}
+
+} // namespace knot
