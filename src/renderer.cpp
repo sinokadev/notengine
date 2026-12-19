@@ -61,11 +61,13 @@ float sanitizeAtLeast(float value, float minimum, float fallback) {
 bool setMaterialCullState(const std::shared_ptr<Material>& material) {
     const bool wasEnabled = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
     const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(material);
+
     if (pbrMaterial && pbrMaterial->doubleSided) {
         glDisable(GL_CULL_FACE);
     } else {
         glEnable(GL_CULL_FACE);
     }
+
     return wasEnabled;
 }
 
@@ -112,6 +114,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     const EngineConfig& config = getEngineConfig();
     std::string configError;
+
     if (!validateEngineConfig(config, &configError)) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid EngineConfig for Renderer::init(): " + configError));
     }
@@ -124,6 +127,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     GLint maxTextureSize = 0;
     GLint maxCubeMapSize = 0;
     GLint maxFragmentTextureUnits = 0;
+
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
     glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &maxCubeMapSize);
     glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxFragmentTextureUnits);
@@ -158,9 +162,11 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
         dirShadowCascadeFar.fill(0.0f);
         dirShadowCascadeWidth.fill(0.0f);
         pointShadowRes = 0;
+
         ShaderManager::get().shutdown();
         return shaderInit;
     }
+
     initialized = true;
 
     // Set the baseline OpenGL state for scene rendering.
@@ -178,10 +184,12 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     skyboxMesh = createCube();
     auto skyboxSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/skybox.vert", getEngineRoot() + "shaders/skybox.frag");
     auto skyboxShaderResult = ShaderManager::get().createInternalShader(skyboxSource, "internal.skybox");
+
     if (!skyboxShaderResult) {
         shutdown();
         return std::unexpected(skyboxShaderResult.error());
     }
+
     skyboxShader = *skyboxShaderResult;
 
     if (!generateBRDFLUT()) {
@@ -214,6 +222,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glGenTextures(1, &legacyDepthMap);
     glTextureView(legacyDepthMap, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
     glBindTexture(GL_TEXTURE_2D, legacyDepthMap);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
@@ -225,6 +234,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glGenTextures(1, &legacyDepthMapRaw);
     glTextureView(legacyDepthMapRaw, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
     glBindTexture(GL_TEXTURE_2D, legacyDepthMapRaw);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
@@ -236,6 +246,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glGenTextures(1, &depthMapRaw);
     glTextureView(depthMapRaw, GL_TEXTURE_2D_ARRAY, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, dirShadowCascadeCount);
     glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapRaw);
+
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
@@ -262,110 +273,134 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     // Create the shadow, pre-pass, and screen-space effect shaders.
     auto dirShadowSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/dir_shadow.vert", getEngineRoot() + "shaders/dir_shadow.frag");
-
     auto dirShadowShaderResult = ShaderManager::get().createInternalShader(dirShadowSource, "internal.dirShadow");
+
     if (!dirShadowShaderResult) {
         shutdown();
         return std::unexpected(dirShadowShaderResult.error());
     }
+
     dirShadowShader = *dirShadowShaderResult;
 
     auto pointShadowSource =
         std::make_shared<ShaderSource>(getEngineRoot() + "shaders/point_shadow.vert", getEngineRoot() + "shaders/point_shadow.frag");
-
     auto pointShadowShaderResult = ShaderManager::get().createInternalShader(pointShadowSource, "internal.pointShadow");
+
     if (!pointShadowShaderResult) {
         shutdown();
         return std::unexpected(pointShadowShaderResult.error());
     }
+
     pointShadowShader = *pointShadowShaderResult;
 
     auto prePassSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/prepass.vert", getEngineRoot() + "shaders/prepass.frag");
     auto prePassShaderResult = ShaderManager::get().createInternalShader(prePassSource, "internal.prePass");
+
     if (!prePassShaderResult) {
         shutdown();
         return std::unexpected(prePassShaderResult.error());
     }
+
     prePassShader = *prePassShaderResult;
 
     auto ssaoSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssao.frag");
     auto ssaoShaderResult = ShaderManager::get().createInternalShader(ssaoSource, "internal.ssao");
+
     if (!ssaoShaderResult) {
         shutdown();
         return std::unexpected(ssaoShaderResult.error());
     }
+
     ssaoShader = *ssaoShaderResult;
 
     auto ssaoBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssao_blur.frag");
     auto ssaoBlurShaderResult = ShaderManager::get().createInternalShader(ssaoBlurSource, "internal.ssaoBlur");
+
     if (!ssaoBlurShaderResult) {
         shutdown();
         return std::unexpected(ssaoBlurShaderResult.error());
     }
+
     ssaoBlurShader = *ssaoBlurShaderResult;
 
     auto ssgiSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssgi.frag");
     auto ssgiShaderResult = ShaderManager::get().createInternalShader(ssgiSource, "internal.ssgi");
+
     if (!ssgiShaderResult) {
         shutdown();
         return std::unexpected(ssgiShaderResult.error());
     }
+
     ssgiShader = *ssgiShaderResult;
 
     auto ssgiBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssgi_blur.frag");
     auto ssgiBlurShaderResult = ShaderManager::get().createInternalShader(ssgiBlurSource, "internal.ssgiBlur");
+
     if (!ssgiBlurShaderResult) {
         shutdown();
         return std::unexpected(ssgiBlurShaderResult.error());
     }
+
     ssgiBlurShader = *ssgiBlurShaderResult;
 
     auto ssgiDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssgi_debug.frag");
     auto ssgiDebugShaderResult = ShaderManager::get().createInternalShader(ssgiDebugSource, "internal.ssgiDebug");
+
     if (!ssgiDebugShaderResult) {
         shutdown();
         return std::unexpected(ssgiDebugShaderResult.error());
     }
+
     ssgiDebugShader = *ssgiDebugShaderResult;
 
     auto ssrSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssr.vert", getEngineRoot() + "shaders/ssr.frag");
     auto ssrShaderResult = ShaderManager::get().createInternalShader(ssrSource, "internal.ssr");
+
     if (!ssrShaderResult) {
         shutdown();
         return std::unexpected(ssrShaderResult.error());
     }
+
     ssrShader = *ssrShaderResult;
 
     auto ssrBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssr.vert", getEngineRoot() + "shaders/ssr_blur.frag");
     auto ssrBlurShaderResult = ShaderManager::get().createInternalShader(ssrBlurSource, "internal.ssrBlur");
+
     if (!ssrBlurShaderResult) {
         shutdown();
         return std::unexpected(ssrBlurShaderResult.error());
     }
+
     ssrBlurShader = *ssrBlurShaderResult;
 
     auto ssrDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssr_debug.frag");
     auto ssrDebugShaderResult = ShaderManager::get().createInternalShader(ssrDebugSource, "internal.ssrDebug");
+
     if (!ssrDebugShaderResult) {
         shutdown();
         return std::unexpected(ssrDebugShaderResult.error());
     }
+
     ssrDebugShader = *ssrDebugShaderResult;
 
     auto heightFogSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/height_fog.frag");
     auto heightFogShaderResult = ShaderManager::get().createInternalShader(heightFogSource, "internal.heightFog");
+
     if (!heightFogShaderResult) {
         shutdown();
         return std::unexpected(heightFogShaderResult.error());
     }
+
     heightFogShader = *heightFogShaderResult;
 
     auto toneMapSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/tonemap.frag");
     auto toneMapShaderResult = ShaderManager::get().createInternalShader(toneMapSource, "internal.toneMap");
+
     if (!toneMapShaderResult) {
         shutdown();
         return std::unexpected(toneMapShaderResult.error());
     }
+
     toneMapShader = *toneMapShaderResult;
 
     if (!initParticlePass()) {
@@ -391,10 +426,12 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     glBindTexture(GL_TEXTURE_2D, prePassRoughnessTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, 1, 1, 0, GL_RED, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, prePassRoughnessTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, prePassDepth);
@@ -452,16 +489,20 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssgiRadianceTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceDepth);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, ssgiRadianceDepth, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
@@ -476,10 +517,12 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     glBindTexture(GL_TEXTURE_2D, ssgiTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssgiTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
@@ -494,10 +537,12 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssgiBlurTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
@@ -509,24 +554,30 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glGenFramebuffers(1, &ssrFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssrFBO);
     glGenTextures(1, &ssrTexture);
+
     glBindTexture(GL_TEXTURE_2D, ssrTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssrTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
     glGenFramebuffers(1, &ssrBlurFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssrBlurFBO);
     glGenTextures(1, &ssrBlurTexture);
+
     glBindTexture(GL_TEXTURE_2D, ssrBlurTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssrBlurTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
@@ -538,32 +589,41 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glGenFramebuffers(1, &sceneColorFBO);
     glGenTextures(1, &sceneColorTexture);
     glGenTextures(1, &sceneDepthTexture);
+
     glBindFramebuffer(GL_FRAMEBUFFER, sceneColorFBO);
+
     glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColorTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, sceneDepthTexture, 0);
 
     glGenFramebuffers(1, &heightFogFBO);
     glGenTextures(1, &heightFogTexture);
     glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
+
     glBindTexture(GL_TEXTURE_2D, heightFogTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, heightFogTexture, 0);
 
     glGenFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
@@ -574,10 +634,12 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
         glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBOs[i]);
         glBindTexture(GL_TEXTURE_2D, postProcessTextures[i]);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, postProcessTextures[i], 0);
     }
 
@@ -611,7 +673,9 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
     resizeSSAOTargets(framebufferWidth, framebufferHeight);
+
     if (!resizePostProcessTargets(framebufferWidth, framebufferHeight)) {
         shutdown();
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create post-process targets"));
@@ -622,6 +686,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     ssaoShader->set("gNormalDepth", 0);
     ssaoShader->set("noiseTexture", 1);
     ssaoShader->set("sampleCount", static_cast<int>(ssaoKernel.size()));
+
     for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
         ssaoShader->set("samples[" + std::to_string(i) + "]", ssaoKernel[i]);
     }
@@ -633,6 +698,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     heightFogShader->use();
     heightFogShader->set("u_SceneColorTex", 0);
     heightFogShader->set("gNormalDepth", 1);
+
     toneMapShader->use();
     toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
 
@@ -649,6 +715,7 @@ void Renderer::shutdown() {
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
     shutdownAutoExposure();
+
     instanceGroups.clear();
     shadowGroups.clear();
 
@@ -658,10 +725,12 @@ void Renderer::shutdown() {
     }
 
     const bool hasContext = (glfwGetCurrentContext() != nullptr);
+
     if (lightSSBO != 0) {
         if (hasContext) {
             glDeleteBuffers(1, &lightSSBO);
         }
+
         lightSSBO = 0;
     }
 
@@ -669,6 +738,7 @@ void Renderer::shutdown() {
         if (hasContext) {
             glDeleteBuffers(1, &instanceVBO);
         }
+
         instanceVBO = 0;
     }
 
@@ -676,6 +746,7 @@ void Renderer::shutdown() {
         if (hasContext) {
             glDeleteTextures(1, &brdfLUTTexture);
         }
+
         brdfLUTTexture = 0;
     }
 
@@ -736,6 +807,7 @@ void Renderer::shutdown() {
             glDeleteVertexArrays(1, &quadVAO);
             glDeleteBuffers(1, &quadVBO);
         }
+
         quadVAO = 0;
         quadVBO = 0;
     }
@@ -743,17 +815,20 @@ void Renderer::shutdown() {
     if (hasContext) {
         glDeleteFramebuffers(1, &depthMapFBO);
         glDeleteFramebuffers(1, &pointDepthFBO);
+
         glDeleteTextures(1, &legacyDepthMapRaw);
         glDeleteTextures(1, &legacyDepthMap);
         glDeleteTextures(1, &depthMapRaw);
         glDeleteTextures(1, &depthMap);
         glDeleteTextures(1, &pointDepthMap);
     }
+
     depthMapFBO = depthMap = depthMapRaw = legacyDepthMap = legacyDepthMapRaw = pointDepthFBO = pointDepthMap = 0;
     dirShadowRes = 0;
     pointShadowRes = 0;
     pointShadowCount = 0;
     pointShadowCapacity = 0;
+
     shadowedPointLights.clear();
     pointShadowLayerLookup.clear();
     gpuPointLights.clear();
@@ -782,6 +857,7 @@ void Renderer::shutdown() {
             glDeleteBuffers(1, &particleQuadVBO);
             glDeleteBuffers(1, &particleInstanceVBO);
         }
+
         particleVAO = 0;
         particleQuadVBO = 0;
         particleInstanceVBO = 0;
@@ -796,6 +872,7 @@ void Renderer::shutdown() {
 
 bool Renderer::initParticlePass() {
     particleShader = ShaderManager::get().getShader("particleShader");
+
     if (!particleShader) {
         std::cerr << "[Error] Failed to create particle shader" << std::endl;
         return false;
@@ -814,6 +891,7 @@ bool Renderer::initParticlePass() {
 
     glBindBuffer(GL_ARRAY_BUFFER, particleQuadVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
     glVertexAttribDivisor(0, 0);
@@ -849,21 +927,26 @@ void Renderer::ensureQuad() {
     float quadVertices[] = {
         -1.0f, 1.0f, 0.0f, 0.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
     };
+
     glGenVertexArrays(1, &quadVAO);
     glGenBuffers(1, &quadVBO);
+
     glBindVertexArray(quadVAO);
     glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), &quadVertices, GL_STATIC_DRAW);
+
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 void Renderer::renderQuad() {
     ensureQuad();
+
     glBindVertexArray(quadVAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
@@ -873,11 +956,13 @@ void Renderer::notifyPostProcessResize(int width, int height) {
     if (width <= 0 || height <= 0) {
         return;
     }
+
     for (PostProcessPass& pass : postProcessPasses) {
         if (pass.customPass) {
             pass.customPass->onResize(width, height);
         }
     }
+
     for (PostProcessPass& pass : postTonemapPasses) {
         if (pass.customPass) {
             pass.customPass->onResize(width, height);
@@ -891,21 +976,23 @@ void Renderer::shutdownPostProcessPasses() {
             pass.customPass->onShutdown();
         }
     }
+
     for (PostProcessPass& pass : postTonemapPasses) {
         if (pass.customPass) {
             pass.customPass->onShutdown();
         }
     }
+
     postProcessPasses.clear();
     postTonemapPasses.clear();
 }
 
 bool Renderer::generateBRDFLUT() {
-
     // Allocate and configure the BRDF lookup texture.
     glGenTextures(1, &brdfLUTTexture);
     glBindTexture(GL_TEXTURE_2D, brdfLUTTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, 512, 512, 0, GL_RG, GL_FLOAT, nullptr);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -920,10 +1007,12 @@ bool Renderer::generateBRDFLUT() {
     // Load the BRDF integration shader.
     auto brdfSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/brdf.vert", getEngineRoot() + "shaders/brdf.frag");
     auto brdfShaderResult = ShaderManager::get().createInternalShader(brdfSource, "internal.brdf");
+
     if (!brdfShaderResult) {
         glDeleteFramebuffers(1, &captureFBO);
         return false;
     }
+
     auto brdfShader = *brdfShaderResult;
 
     // Save the viewport so it can be restored after the bake.
@@ -934,6 +1023,7 @@ bool Renderer::generateBRDFLUT() {
     const GLboolean wasBlendEnabled = glIsEnabled(GL_BLEND);
     glDisable(GL_BLEND);
     glViewport(0, 0, 512, 512);
+
     brdfShader->use();
     glClear(GL_COLOR_BUFFER_BIT);
     renderQuad();
@@ -942,9 +1032,11 @@ bool Renderer::generateBRDFLUT() {
     if (wasBlendEnabled) {
         glEnable(GL_BLEND);
     }
+
     glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &captureFBO);
+
     return true;
 }
 
@@ -953,6 +1045,7 @@ void Renderer::beginFrame(int fbWidth, int fbHeight, float deltaTime) {
         return;
 
     const auto now = std::chrono::steady_clock::now();
+
     if (deltaTime >= 0.0f && std::isfinite(deltaTime)) {
         frameDeltaTime = std::clamp(deltaTime, 0.0f, 0.25f);
     } else if (hasFrameTimestamp) {
@@ -961,6 +1054,7 @@ void Renderer::beginFrame(int fbWidth, int fbHeight, float deltaTime) {
     } else {
         frameDeltaTime = 0.016f;
     }
+
     lastFrameTimestamp = now;
     hasFrameTimestamp = true;
 
@@ -990,16 +1084,19 @@ GLuint compileComputeProgram(const char* source, const char* label) {
     if (shader == 0) {
         return 0;
     }
+
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
 
     GLint success = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+
     if (!success) {
         GLint logLen = 0;
         glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLen);
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetShaderInfoLog(shader, logLen, nullptr, infoLog.data());
+
         std::cerr << "[Error] Compute shader compile failed (" << label << "): " << infoLog << '\n';
         glDeleteShader(shader);
         return 0;
@@ -1012,15 +1109,18 @@ GLuint compileComputeProgram(const char* source, const char* label) {
 
     GLint linked = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
+
     if (!linked) {
         GLint logLen = 0;
         glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLen);
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetProgramInfoLog(program, logLen, nullptr, infoLog.data());
+
         std::cerr << "[Error] Compute program link failed (" << label << "): " << infoLog << '\n';
         glDeleteProgram(program);
         return 0;
     }
+
     return program;
 }
 
@@ -1035,17 +1135,20 @@ bool Renderer::initAutoExposure() {
 
     autoExposureHistogramProgram = compileComputeProgram(Shaders::auto_exposure_histogram_comp, "auto_exposure_histogram.comp");
     autoExposureAdaptProgram = compileComputeProgram(Shaders::auto_exposure_adapt_comp, "auto_exposure_adapt.comp");
+
     if (autoExposureHistogramProgram == 0 || autoExposureAdaptProgram == 0) {
         shutdownAutoExposure();
         return false;
     }
 
     std::array<uint32_t, 256> zeros{};
+
     glGenBuffers(1, &autoExposureHistogramSSBO);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureHistogramSSBO);
     glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(zeros.size() * sizeof(uint32_t)), zeros.data(), GL_DYNAMIC_COPY);
 
     autoExposureDebug = AutoExposureDebugInfo{};
+
     glGenBuffers(1, &autoExposureStateSSBO);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
     glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug, GL_DYNAMIC_COPY);
@@ -1054,35 +1157,45 @@ bool Renderer::initAutoExposure() {
     autoExposureReady = true;
     autoExposureHasHistory = false;
     autoExposureWasEnabled = false;
+
     return true;
 }
 
 void Renderer::shutdownAutoExposure() {
     const bool hasContext = (glfwGetCurrentContext() != nullptr);
+
     if (autoExposureHistogramProgram != 0) {
         if (hasContext) {
             glDeleteProgram(autoExposureHistogramProgram);
         }
+
         autoExposureHistogramProgram = 0;
     }
+
     if (autoExposureAdaptProgram != 0) {
         if (hasContext) {
             glDeleteProgram(autoExposureAdaptProgram);
         }
+
         autoExposureAdaptProgram = 0;
     }
+
     if (autoExposureHistogramSSBO != 0) {
         if (hasContext) {
             glDeleteBuffers(1, &autoExposureHistogramSSBO);
         }
+
         autoExposureHistogramSSBO = 0;
     }
+
     if (autoExposureStateSSBO != 0) {
         if (hasContext) {
             glDeleteBuffers(1, &autoExposureStateSSBO);
         }
+
         autoExposureStateSSBO = 0;
     }
+
     autoExposureReady = false;
     autoExposureHasHistory = false;
     autoExposureWasEnabled = false;
@@ -1110,6 +1223,7 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
 
     // When transitioning from manual back to auto, seed adapted exposure from manual exposure.
     const bool resetAdaptation = !autoExposureHasHistory;
+
     if (!autoExposureWasEnabled && autoExposureHasHistory) {
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(float)), &manualExp);
@@ -1118,6 +1232,7 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
 
     // Clear the 256-bin histogram buffer on the GPU.
     const GLuint zero = 0u;
+
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureHistogramSSBO);
     glClearBufferData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
     glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
@@ -1127,8 +1242,10 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
 
     // Pass 1: Build log2-luminance 256-bin histogram from linear HDR input.
     glUseProgram(autoExposureHistogramProgram);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, inputHdrTexture);
+
     glUniform1i(glGetUniformLocation(autoExposureHistogramProgram, "u_InputTex"), 0);
     glUniform2i(glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution"), framebufferWidth, framebufferHeight);
     glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
@@ -1136,11 +1253,13 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
 
     const GLuint groupsX = static_cast<GLuint>((framebufferWidth + 15) / 16);
     const GLuint groupsY = static_cast<GLuint>((framebufferHeight + 15) / 16);
+
     glDispatchCompute(groupsX, groupsY, 1u);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 
     // Pass 2: Trimmed weighted log-luminance average & exponential temporal adaptation.
     glUseProgram(autoExposureAdaptProgram);
+
     glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
     glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LogLumRange"), kAutoExposureLogLumRange);
     glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_DeltaTime"), frameDeltaTime);
@@ -1163,15 +1282,19 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
     if (!initialized) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
+
     if (path.empty() || width <= 0 || height <= 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid screenshot parameters"));
     }
 
     GLint maxTextureSize = 0;
     GLint maxRenderbufferSize = 0;
+
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRenderbufferSize);
+
     const GLint maxCaptureSize = std::min(maxTextureSize, maxRenderbufferSize);
+
     if (width > maxCaptureSize || height > maxCaptureSize) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Screenshot dimensions exceed the GPU capture limit (" +
                                                                           std::to_string(maxCaptureSize) + "): " + std::to_string(width) + "x" +
@@ -1179,14 +1302,17 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
     }
 
     const bool rerenderAtTargetResolution = width != framebufferWidth || height != framebufferHeight;
+
     if (rerenderAtTargetResolution && !activeScene) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot render a high-resolution screenshot without an active scene"));
     }
 
     const std::filesystem::path outputPath(path);
+
     if (!outputPath.parent_path().empty()) {
         std::error_code error;
         std::filesystem::create_directories(outputPath.parent_path(), error);
+
         if (error) {
             return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to create screenshot directory: " + outputPath.parent_path().string() +
                                                                        ": " + error.message()));
@@ -1195,6 +1321,7 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
 
     const std::size_t captureWidth = static_cast<std::size_t>(width);
     const std::size_t captureHeight = static_cast<std::size_t>(height);
+
     if (captureWidth > std::numeric_limits<std::size_t>::max() / 4u / captureHeight) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Screenshot dimensions overflow"));
     }
@@ -1226,9 +1353,11 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
     std::vector<unsigned char> pixels(captureWidth * captureHeight * 4u);
     bool captureSucceeded = true;
     Error captureError{ErrorCode::InternalError, "Screenshot capture failed"};
+
     GLuint captureFBO = 0;
     GLuint captureTexture = 0;
     GLuint captureDepth = 0;
+
     const int oldFramebufferWidth = framebufferWidth;
     const int oldFramebufferHeight = framebufferHeight;
 
@@ -1238,14 +1367,18 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
         glGenRenderbuffers(1, &captureDepth);
 
         glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+
         glBindTexture(GL_TEXTURE_2D, captureTexture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, captureTexture, 0);
+
         glBindRenderbuffer(GL_RENDERBUFFER, captureDepth);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureDepth);
+
         glDrawBuffer(GL_COLOR_ATTACHMENT0);
         captureSucceeded = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
         if (!captureSucceeded) {
             captureError = make_error(ErrorCode::OpenGLError, "Screenshot capture framebuffer is not complete");
         }
@@ -1253,19 +1386,25 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
         if (captureSucceeded) {
             framebufferWidth = width;
             framebufferHeight = height;
+
             resizeSSAOTargets(width, height);
             captureSucceeded = resizePostProcessTargets(width, height);
+
             if (!captureSucceeded) {
                 captureError = make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for screenshot");
             }
+
             glViewport(0, 0, width, height);
             glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
             if (captureSucceeded) {
                 capturingScreenshot = true;
                 auto sceneResult = renderScene(*activeScene, static_cast<float>(width) / static_cast<float>(height));
                 capturingScreenshot = false;
+
                 captureSucceeded = static_cast<bool>(sceneResult);
+
                 if (!sceneResult) {
                     captureError = sceneResult.error();
                 }
@@ -1325,6 +1464,7 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
 
 void Renderer::resizeSSAOTargets(int width, int height) {
     const bool fullResolutionSSR = runtime_settings.ssr_full_resolution;
+
     if (width <= 0 || height <= 0 || (width == ssaoWidth && height == ssaoHeight && fullResolutionSSR == ssrFullResolutionTargets)) {
         return;
     }
@@ -1336,14 +1476,17 @@ void Renderer::resizeSSAOTargets(int width, int height) {
     // Resize the pre-pass attachments to match the active framebuffer.
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glBindTexture(GL_TEXTURE_2D, prePassRoughnessTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, nullptr);
+
     glBindTexture(GL_TEXTURE_2D, prePassDepth);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
 
     // Keep a fully-lit fallback until the next SSAO pass completes.
     glBindTexture(GL_TEXTURE_2D, ssaoTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, nullptr);
+
     glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
     std::vector<float> fullyLit(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 1.0f);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, fullyLit.data());
@@ -1354,8 +1497,10 @@ void Renderer::resizeSSAOTargets(int width, int height) {
     ssgiHeight = std::max(1, (height + 1) / 2);
     ssrWidth = fullResolutionSSR ? width : ssgiWidth;
     ssrHeight = fullResolutionSSR ? height : ssgiHeight;
+
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, ssgiWidth, ssgiHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceDepth);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ssgiWidth, ssgiHeight, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
 
@@ -1363,6 +1508,7 @@ void Renderer::resizeSSAOTargets(int width, int height) {
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, ssgiWidth, ssgiHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
     }
+
     for (GLuint texture : {ssrTexture, ssrBlurTexture}) {
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, ssrWidth, ssrHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
@@ -1370,6 +1516,7 @@ void Renderer::resizeSSAOTargets(int width, int height) {
 
     GLint previousDrawFramebuffer = 0;
     GLint previousReadFramebuffer = 0;
+
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
 
@@ -1377,6 +1524,7 @@ void Renderer::resizeSSAOTargets(int width, int height) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
         return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     };
+
     ssgiTargetsReady = isFramebufferComplete(ssgiRadianceFBO) && isFramebufferComplete(ssgiFBO) && isFramebufferComplete(ssgiBlurFBO);
     ssrTargetsReady = isFramebufferComplete(ssrFBO) && isFramebufferComplete(ssrBlurFBO);
 
@@ -1386,6 +1534,7 @@ void Renderer::resizeSSAOTargets(int width, int height) {
     if (!ssgiTargetsReady) {
         std::cerr << "[Error] SSGI framebuffer targets are incomplete at " << width << "x" << height << ".\n";
     }
+
     if (!ssrTargetsReady) {
         std::cerr << "[Error] SSR framebuffer targets are incomplete at " << width << "x" << height << ".\n";
     }
@@ -1395,14 +1544,17 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     if (width <= 0 || height <= 0) {
         return false;
     }
+
     if (width == postProcessWidth && height == postProcessHeight && postProcessTargetsReady) {
         return true;
     }
+
     sceneColorHistoryValid = false;
 
     GLint previousDrawFramebuffer = 0;
     GLint previousReadFramebuffer = 0;
     GLint previousTexture = 0;
+
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
@@ -1426,13 +1578,16 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     // Validate all framebuffers before restoring the caller's bindings.
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sceneColorFBO);
     bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, heightFogFBO);
     heightFogTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     complete = heightFogTargetsReady && complete;
+
     for (GLuint framebuffer : postProcessFBOs) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
         complete = (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) && complete;
     }
+
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
@@ -1448,6 +1603,7 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     if (!complete) {
         std::cerr << "[Error] Post-processing framebuffer targets are incomplete at " << width << "x" << height << ".\n";
     }
+
     return complete;
 }
 
@@ -1456,6 +1612,7 @@ void Renderer::processDirLights(const std::shared_ptr<Shader>& shader, const std
         return;
 
     const DirLight* activeDirLight = nullptr;
+
     for (const auto* dirLight : dirLights) {
         if (dirLight && dirLight->intensity > 0.0f && glm::length(dirLight->diffuse) > 0.0001f) {
             activeDirLight = dirLight;
@@ -1495,10 +1652,9 @@ void Renderer::processPointLights(const std::vector<const PbrPointLight*>& point
 
         const auto layer = pointShadowLayerLookup.find(light);
         const int shadowLayer = light->castsShadow && layer != pointShadowLayerLookup.end() ? layer->second : -1;
+
         gpuLight.position = glm::vec4(light->position, static_cast<float>(shadowLayer));
-
         gpuLight.color = glm::vec4(light->color, light->intensity);
-
         gpuLight.radius = light->radius > 0.0f ? light->radius : 5.0f * std::sqrt(light->intensity);
 
         gpuLight.constant = 1.0f;
@@ -1584,6 +1740,7 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
             continue;
 
         const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+
         shader->use();
         subMesh.material->bind();
 
@@ -1609,6 +1766,7 @@ VoidResult Renderer::renderObject(const VisibleInstance& instance, const Camera&
     if (!initialized) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
+
     if (!instance.object) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Visible instance has no object"));
     }
@@ -1651,6 +1809,7 @@ void Renderer::renderSkybox(unsigned int cubemapID, const Camera& camera, float 
 
     // Bind the cubemap and draw the skybox cube.
     glBindVertexArray(skyboxMesh->vao);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapID);
     skyboxShader->set("skybox", 0);
@@ -1708,6 +1867,7 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
 
     GLint previousSrcAlpha = GL_SRC_ALPHA;
     GLint previousDstAlpha = GL_ONE_MINUS_SRC_ALPHA;
+
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &previousSrcAlpha);
     glGetIntegerv(GL_BLEND_DST_ALPHA, &previousDstAlpha);
 
@@ -1718,6 +1878,7 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     particleShader->use();
+
     particleShader->set("view", camera.getViewMatrix());
     particleShader->set("projection", camera.getProjectionMatrix(aspectRatio));
     particleShader->set("stretch", particleStretch);
@@ -1754,6 +1915,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             return;
 
         shader->use();
+
         // Upload the scene's directional and point-light data.
         processDirLights(shader, dirLights);
 
@@ -1806,7 +1968,9 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         shader->set("shadowPCFSteps", std::clamp(runtime_settings.shadow_pcf_steps, 0, 4));
 
         shader->set("pcssEnabled", runtime_settings.pcss);
+
         const float shadowFrustumWidth = sanitizeAtLeast(runtime_settings.dir_shadow_frustum_width, 0.1f, 30.0f);
+
         shader->set("pcssLightWorldSize", sanitizeNonNegative(runtime_settings.pcss_light_size, 0.005f) * shadowFrustumWidth);
         shader->set("pcssBlockerSamples", std::clamp(runtime_settings.pcss_blocker_samples, 4, 64));
         shader->set("pcssPCFSamples", std::clamp(runtime_settings.pcss_pcf_samples, 4, 64));
@@ -1832,15 +1996,19 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
         shader->set("ssaoMap", 13);
         shader->set("ssaoEnabled", useSSAO && runtime_settings.ssao);
+
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
         shader->set("ssgiMap", 5);
+
         glActiveTexture(GL_TEXTURE7);
         glBindTexture(GL_TEXTURE_2D, prePassTexture);
         shader->set("ssgiNormalDepth", 7);
+
         shader->set("ssgiEnabled", runtime_settings.ssgi && !captureRadiance && !ssgiRadiancePass);
         shader->set("ssgiRadiancePass", ssgiRadiancePass);
         shader->set("ssgiIntensity", sanitizeNonNegative(runtime_settings.ssgi_intensity, 0.35f));
+
         glActiveTexture(GL_TEXTURE18);
         glBindTexture(GL_TEXTURE_2D, ssrBlurTexture);
         shader->set("ssrMap", 18);
@@ -1851,14 +2019,18 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         const auto* probe = scene.getReflectionProbe();
         const bool probeReady =
             runtime_settings.reflection_probe && useReflectionProbe && probe && probe->irradianceMap != 0 && probe->prefilterMap != 0;
+
         glActiveTexture(GL_TEXTURE14);
         glBindTexture(GL_TEXTURE_CUBE_MAP, probeReady ? probe->irradianceMap : scene.getIrradianceMap());
         shader->set("reflectionProbeIrradianceMap", 14);
+
         glActiveTexture(GL_TEXTURE15);
         glBindTexture(GL_TEXTURE_CUBE_MAP, probeReady ? probe->prefilterMap : scene.getPrefilterMap());
         shader->set("reflectionProbePrefilterMap", 15);
+
         shader->set("reflectionProbeEnabled", probeReady);
         shader->set("reflectionProbeIntensity", sanitizeNonNegative(runtime_settings.reflection_probe_intensity, 1.0f));
+
         if (probeReady) {
             shader->set("reflectionProbePosition", probe->position);
             shader->set("reflectionProbeBoundsMin", probe->boundsMin);
@@ -1878,6 +2050,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         glm::mat4 worldMatrix;
         float depth;
     };
+
     std::vector<TranslucentDraw> translucentDraws;
     std::unordered_map<unsigned int, bool> alphaShaders;
     const auto view = camera.getViewMatrix();
@@ -1910,6 +2083,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
             if (preparedShaders.insert(shader->getShaderProgram()).second) {
                 setupSceneUniforms(shader);
+
                 const bool supportsAlphaPass = glGetUniformLocation(shader->getShaderProgram(), "alphaPass") >= 0;
                 alphaShaders[shader->getShaderProgram()] = supportsAlphaPass;
                 shader->set("alphaPass", 1);
@@ -1966,6 +2140,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         glBindVertexArray(subMesh.mesh->vao);
         glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+
         restoreCullState(cullWasEnabled);
 
         // Preserve the default behavior of subsequent direct renderSingle calls.
@@ -1987,10 +2162,13 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
 
     glViewport(0, 0, ssaoWidth, ssaoHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, prePassFBO);
+
     const GLfloat emptyColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     glClearBufferfv(GL_COLOR, 0, emptyColor);
+
     const GLfloat defaultRoughness[4] = {1.0f, 0.0f, 0.0f, 0.0f};
     glClearBufferfv(GL_COLOR, 1, defaultRoughness);
+
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
@@ -2004,6 +2182,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
     // Draw each visible model with the same instancing threshold as the main pass.
     for (const auto& [modelKey, instances] : instanceGroups) {
         (void)modelKey;
+
         if (instances.empty() || !instances.front().object || !instances.front().object->model) {
             continue;
         }
@@ -2014,6 +2193,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
         if (useInstancing) {
             std::vector<InstanceData> instanceData;
             instanceData.reserve(instances.size());
+
             for (const auto& instance : instances) {
                 instanceData.push_back({instance.worldMatrix});
             }
@@ -2033,8 +2213,10 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
             subMesh.material->bind();
             prePassShader->use();
             prePassShader->set("material.albedoMap", 0);
+
             const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
             prePassShader->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
+
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, pbrMaterial ? pbrMaterial->roughnessMap : 0);
             prePassShader->set("material.roughnessMap", 1);
@@ -2042,8 +2224,10 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
             prePassShader->set("hasRoughnessMap", pbrMaterial && pbrMaterial->hasRoughnessMap());
 
             const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+
             if (useInstancing) {
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
+
                 glBindVertexArray(subMesh.mesh->vao);
                 glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instances.size()));
             } else {
@@ -2054,6 +2238,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
                     glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
                 }
             }
+
             restoreCullState(cullWasEnabled);
         }
     }
@@ -2061,6 +2246,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
     glBindVertexArray(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glEnable(GL_BLEND);
@@ -2068,6 +2254,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
 
 void Renderer::renderSSAO(Scene& scene, float aspectRatio) {
     const bool runSSAO = runtime_settings.ssao && ssaoShader && ssaoShader->isValid() && ssaoBlurShader && ssaoBlurShader->isValid();
+
     if (!runSSAO || !prePassShader || !prePassShader->isValid()) {
         return;
     }
@@ -2079,30 +2266,37 @@ void Renderer::renderSSAO(Scene& scene, float aspectRatio) {
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
     glClear(GL_COLOR_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, ssaoNoiseTexture);
+
     ssaoShader->use();
     ssaoShader->set("projection", projection);
     ssaoShader->set("inverseProjection", glm::inverse(projection));
     ssaoShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
     ssaoShader->set("screenSize", glm::vec2(static_cast<float>(ssaoWidth), static_cast<float>(ssaoHeight)));
+
     renderQuad();
 
     // Blur the raw estimate while preserving depth and normal edges.
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoBlurFBO);
     glClear(GL_COLOR_BUFFER_BIT);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, ssaoTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
+
     ssaoBlurShader->use();
     ssaoBlurShader->set("screenSize", glm::vec2(static_cast<float>(ssaoWidth), static_cast<float>(ssaoHeight)));
+
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glEnable(GL_BLEND);
@@ -2119,23 +2313,29 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
 
     glViewport(0, 0, ssgiWidth, ssgiHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiRadianceFBO);
+
     const GLfloat emptyColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     glClearBufferfv(GL_COLOR, 0, emptyColor);
     glClear(GL_DEPTH_BUFFER_BIT);
+
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+
     renderObjects(scene, instanceGroups, camera, aspectRatio, false, false, false, true);
 
     glViewport(0, 0, ssgiWidth, ssgiHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiFBO);
     glClear(GL_COLOR_BUFFER_BIT);
+
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
+
     ssgiShader->use();
     ssgiShader->set("gNormalDepth", 0);
     ssgiShader->set("radianceMap", 1);
@@ -2143,25 +2343,29 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
     ssgiShader->set("inverseProjection", glm::inverse(projection));
     ssgiShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
     ssgiShader->set("radius", sanitizeAtLeast(runtime_settings.ssgi_radius, 0.01f, 2.0f));
+
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiBlurFBO);
     glClear(GL_COLOR_BUFFER_BIT);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, ssgiTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
+
     ssgiBlurShader->use();
     ssgiBlurShader->set("ssgiInput", 0);
     ssgiBlurShader->set("gNormalDepth", 1);
     ssgiBlurShader->set("inverseProjection", glm::inverse(projection));
     ssgiBlurShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
-
     ssgiBlurShader->set("screenSize", glm::vec2(static_cast<float>(ssgiWidth), static_cast<float>(ssgiHeight)));
+
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glEnable(GL_BLEND);
@@ -2181,12 +2385,15 @@ void Renderer::renderSSR(Scene& scene, float aspectRatio, bool ssgiRadianceAvail
     glViewport(0, 0, ssrWidth, ssrHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, ssrFBO);
     glClear(GL_COLOR_BUFFER_BIT);
+
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, radianceTexture);
+
     ssrShader->use();
     ssrShader->set("gNormalDepth", 0);
     ssrShader->set("radianceMap", 1);
@@ -2196,24 +2403,29 @@ void Renderer::renderSSR(Scene& scene, float aspectRatio, bool ssgiRadianceAvail
     ssrShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
     ssrShader->set("maxDistance", sanitizeAtLeast(runtime_settings.ssr_max_distance, 0.01f, 30.0f));
     ssrShader->set("radianceAvailable", radianceAvailable);
+
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, ssrBlurFBO);
     glClear(GL_COLOR_BUFFER_BIT);
+
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, ssrTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, prePassRoughnessTexture);
+
     ssrBlurShader->use();
     ssrBlurShader->set("ssrInput", 0);
     ssrBlurShader->set("gNormalDepth", 1);
     ssrBlurShader->set("gRoughness", 2);
+
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glEnable(GL_BLEND);
@@ -2226,6 +2438,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
 
     resizeSSAOTargets(framebufferWidth, framebufferHeight);
     activeScene = &scene;
+
     GLint outputFramebuffer = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &outputFramebuffer);
 
@@ -2277,6 +2490,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         runtime_settings.ssgi && ssgiTargetsReady && ssgiShader && ssgiShader->isValid() && ssgiBlurShader && ssgiBlurShader->isValid();
     const bool runSSR = runtime_settings.ssr && ssrTargetsReady && ssrShader && ssrShader->isValid() && ssrBlurShader && ssrBlurShader->isValid();
     const bool runHeightFog = runtime_settings.height_fog && heightFogTargetsReady && heightFogShader && heightFogShader->isValid();
+
     if ((runSSAO || runSSGI || runSSR || runHeightFog) && prePassShader && prePassShader->isValid()) {
         renderPrePass(scene, instanceGroups, aspectRatio);
     }
@@ -2299,10 +2513,13 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
+
         ssgiDebugShader->use();
         ssgiDebugShader->set("ssgiInput", 0);
         ssgiDebugShader->set("displayIntensity", sanitizeAtLeast(runtime_settings.ssgi_intensity, 0.01f, 0.35f));
+
         renderQuad();
+
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         return {};
@@ -2311,11 +2528,15 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     if (runtime_settings.ssr_debug_view && runtime_settings.ssr && ssrDebugShader && ssrDebugShader->isValid()) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
+
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, ssrBlurTexture);
+
         ssrDebugShader->use();
         ssrDebugShader->set("ssrInput", 0);
+
         renderQuad();
+
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         return {};
@@ -2337,6 +2558,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     sceneColorHistoryValid = true;
 
     GLuint postProcessInput = sceneColorTexture;
+
     if (runHeightFog) {
         renderHeightFog(scene, aspectRatio);
         postProcessInput = heightFogTexture;
@@ -2353,6 +2575,7 @@ VoidResult Renderer::addPostProcessShader(std::shared_ptr<Shader> shader, PostPr
     if (!shader || !shader->isValid()) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process shader is null or invalid"));
     }
+
     postProcessPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr, {}});
     return {};
 }
@@ -2361,6 +2584,7 @@ VoidResult Renderer::addPostTonemapShader(std::shared_ptr<Shader> shader, PostPr
     if (!shader || !shader->isValid()) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-tonemap shader is null or invalid"));
     }
+
     postTonemapPasses.push_back(PostProcessPass{std::move(shader), std::move(setup), nullptr, {}});
     return {};
 }
@@ -2374,6 +2598,7 @@ VoidResult Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, 
     // passes registered after the first frame allocate their targets correctly.
     const int resizeWidth = postProcessTargetsReady ? postProcessWidth : framebufferWidth;
     const int resizeHeight = postProcessTargetsReady ? postProcessHeight : framebufferHeight;
+
     if (initialized && resizeWidth > 0 && resizeHeight > 0) {
         pass->onResize(resizeWidth, resizeHeight);
     }
@@ -2387,6 +2612,7 @@ VoidResult Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, 
     } else {
         postProcessPasses.push_back(std::move(entry));
     }
+
     return {};
 }
 
@@ -2401,12 +2627,14 @@ IPostProcessPass* Renderer::findPostProcessPass(const std::string& key) {
                 return pass.customPass.get();
             }
         }
+
         return nullptr;
     };
 
     if (IPostProcessPass* pass = findKeyedPass(postProcessPasses)) {
         return pass;
     }
+
     return findKeyedPass(postTonemapPasses);
 }
 
@@ -2418,9 +2646,11 @@ VoidResult Renderer::removePostProcessPass(const IPostProcessPass* pass) {
     const auto removePass = [pass](std::vector<PostProcessPass>& passes) {
         const auto entry =
             std::find_if(passes.begin(), passes.end(), [pass](const PostProcessPass& registered) { return registered.customPass.get() == pass; });
+
         if (entry == passes.end()) {
             return false;
         }
+
         entry->customPass->onShutdown();
         passes.erase(entry);
         return true;
@@ -2429,6 +2659,7 @@ VoidResult Renderer::removePostProcessPass(const IPostProcessPass* pass) {
     if (removePass(postProcessPasses) || removePass(postTonemapPasses)) {
         return {};
     }
+
     return std::unexpected(make_error(ErrorCode::NotFound, "Post-process pass is not registered"));
 }
 
@@ -2441,9 +2672,11 @@ VoidResult Renderer::removePostProcessShader(const std::shared_ptr<Shader>& shad
         const auto pass = std::find_if(passes.begin(), passes.end(), [&shader](const PostProcessPass& registered) {
             return !registered.customPass && registered.shader == shader;
         });
+
         if (pass == passes.end()) {
             return false;
         }
+
         passes.erase(pass);
         return true;
     };
@@ -2451,6 +2684,7 @@ VoidResult Renderer::removePostProcessShader(const std::shared_ptr<Shader>& shad
     if (removePass(postProcessPasses) || removePass(postTonemapPasses)) {
         return {};
     }
+
     return std::unexpected(make_error(ErrorCode::NotFound, "Post-process shader is not registered"));
 }
 
@@ -2459,6 +2693,7 @@ void Renderer::clearPostProcessShaders() {
         passes.erase(std::remove_if(passes.begin(), passes.end(), [](const PostProcessPass& registered) { return !registered.customPass; }),
                      passes.end());
     };
+
     removeShaders(postProcessPasses);
     removeShaders(postTonemapPasses);
 }
@@ -2473,15 +2708,18 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     GLint previousViewport[4] = {};
     GLint previousActiveTexture = GL_TEXTURE0;
     std::array<GLint, 2> previousTextureBindings{};
+
     const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
     const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
     GLboolean depthMask = GL_TRUE;
+
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
     glGetIntegerv(GL_VIEWPORT, previousViewport);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
     glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+
     for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
         glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextureBindings[i]);
@@ -2489,6 +2727,7 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
 
     glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_BLEND);
@@ -2503,6 +2742,7 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
     const glm::mat4 inverseView = glm::inverse(camera.getViewMatrix());
     glm::vec3 sunDirection(0.0f, 1.0f, 0.0f);
+
     for (const DirLight* light : scene.getLightManager().getDirLights()) {
         if (light && glm::length(light->getDirection()) > 0.0001f) {
             sunDirection = glm::normalize(-light->getDirection());
@@ -2524,31 +2764,37 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     heightFogShader->set("fogHeight", std::isfinite(runtime_settings.fog_height) ? runtime_settings.fog_height : 2.0f);
     heightFogShader->set("fogHeightFalloff", sanitizeNonNegative(runtime_settings.fog_height_falloff, 0.25f));
     heightFogShader->set("maxFogDistance", sanitizeAtLeast(runtime_settings.fog_max_distance, 0.01f, 300.0f));
+
     renderQuad();
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
     glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
     glDepthMask(depthMask);
+
     if (depthTestEnabled) {
         glEnable(GL_DEPTH_TEST);
     } else {
         glDisable(GL_DEPTH_TEST);
     }
+
     if (blendEnabled) {
         glEnable(GL_BLEND);
     } else {
         glDisable(GL_BLEND);
     }
+
     if (cullFaceEnabled) {
         glEnable(GL_CULL_FACE);
     } else {
         glDisable(GL_CULL_FACE);
     }
+
     for (std::size_t i = 0; i < previousTextureBindings.size(); ++i) {
         glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
     }
+
     glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 }
 
@@ -2562,9 +2808,11 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
     const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
     const GLboolean framebufferSrgbEnabled = glIsEnabled(GL_FRAMEBUFFER_SRGB);
+
     GLboolean depthMask = GL_TRUE;
     GLint previousActiveTexture = GL_TEXTURE0;
     std::array<GLint, 3> previousTextureBindings{};
+
     glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
 
@@ -2578,6 +2826,7 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
 
     GLuint currentInputTexture = inputTexture;
     std::size_t nextTarget = 0;
+
     const glm::ivec2 resolution(framebufferWidth, framebufferHeight);
     const glm::vec2 texelSize(1.0f / static_cast<float>(std::max(1, framebufferWidth)), 1.0f / static_cast<float>(std::max(1, framebufferHeight)));
 
@@ -2589,21 +2838,26 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     glm::vec3 passSunDirection(0.0f, 1.0f, 0.0f);
     glm::vec3 passSunColor(1.0f, 0.9f, 0.7f);
     float passFarPlane = 100.0f;
+
     if (activeScene) {
         const Camera& camera = activeScene->getCamera();
         const float aspectRatio = framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
+
         passViewMatrix = camera.getViewMatrix();
         passProjectionMatrix = camera.getProjectionMatrix(aspectRatio);
         passCameraPosition = camera.position;
         passFarPlane = camera.farPlane;
+
         for (const DirLight* light : activeScene->getLightManager().getDirLights()) {
             if (!light || light->intensity <= 0.0f) {
                 continue;
             }
+
             const glm::vec3 direction = light->getDirection();
             if (glm::length(direction) <= 0.0001f) {
                 continue;
             }
+
             passSunDirection = glm::normalize(-direction);
             passSunColor = glm::clamp(light->diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
             break;
@@ -2615,11 +2869,13 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     const auto prepareFullscreenPass = [&](GLuint targetFramebuffer) {
         glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
         glViewport(0, 0, framebufferWidth, framebufferHeight);
+
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
         glDisable(GL_BLEND);
         glDisable(GL_CULL_FACE);
         glDisable(GL_FRAMEBUFFER_SRGB);
+
         glBindVertexArray(0);
         glActiveTexture(GL_TEXTURE0);
     };
@@ -2645,8 +2901,10 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         // Bind the source color, scene buffers, and draw the pass.
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
         glBindTexture(GL_TEXTURE_2D, sourceTexture);
+
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_scene_color_texture_unit);
         glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
+
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_scene_depth_texture_unit);
         glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
 
@@ -2663,21 +2921,25 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         glViewport(0, 0, framebufferWidth, framebufferHeight);
 
         glDepthMask(depthMask);
+
         if (depthTestEnabled) {
             glEnable(GL_DEPTH_TEST);
         } else {
             glDisable(GL_DEPTH_TEST);
         }
+
         if (blendEnabled) {
             glEnable(GL_BLEND);
         } else {
             glDisable(GL_BLEND);
         }
+
         if (cullFaceEnabled) {
             glEnable(GL_CULL_FACE);
         } else {
             glDisable(GL_CULL_FACE);
         }
+
         if (framebufferSrgbEnabled) {
             glEnable(GL_FRAMEBUFFER_SRGB);
         } else {
@@ -2688,6 +2950,7 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
             glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
             glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
         }
+
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
         glActiveTexture(static_cast<GLenum>(previousActiveTexture));
@@ -2698,19 +2961,23 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         ensureQuad();
 
         PostProcessContext ctx;
+
         ctx.inputColorTex = sourceTexture;
         ctx.sceneColorTex = sceneColorTexture;
         ctx.sceneDepthTex = sceneDepthTexture;
         ctx.gNormalDepthTex = prePassTexture;
         ctx.gAlbedoTex = 0;
+
         ctx.resolution = resolution;
         ctx.texelSize = texelSize;
+
         ctx.viewMatrix = passViewMatrix;
         ctx.projectionMatrix = passProjectionMatrix;
         ctx.cameraPosition = passCameraPosition;
         ctx.sunDirection = passSunDirection;
         ctx.sunColor = passSunColor;
         ctx.farPlane = passFarPlane;
+
         ctx.targetFBO = targetFramebuffer;
         ctx.quadVAO = quadVAO;
         ctx.drawFullscreenQuad = [this]() { renderQuad(); };
@@ -2726,27 +2993,32 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         if (pass.customPass) {
             return executeCustomPass(pass, targetFramebuffer, sourceTexture);
         }
+
         drawShaderPass(pass, targetFramebuffer, sourceTexture);
         return {};
     };
 
     for (const PostProcessPass& pass : postProcessPasses) {
         const GLuint targetFramebuffer = postProcessFBOs[nextTarget];
+
         if (auto passResult = runPass(pass, targetFramebuffer, currentInputTexture); !passResult) {
             restoreState();
             return passResult;
         }
+
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
     }
 
     const bool useAutoExposure = runtime_settings.auto_exposure && autoExposureReady;
+
     if (useAutoExposure) {
         if (!capturingScreenshot) {
             runAutoExposure(currentInputTexture);
         }
     } else {
         autoExposureWasEnabled = false;
+
         const float manualExp = sanitizeNonNegative(runtime_settings.exposure, 1.0f);
         autoExposureDebug.adaptedExposure = manualExp;
         autoExposureDebug.targetExposure = manualExp;
@@ -2755,16 +3027,20 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     const auto drawToneMap = [&](GLuint targetFramebuffer) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
         glViewport(0, 0, framebufferWidth, framebufferHeight);
+
         if (autoExposureReady) {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
         }
+
         toneMapShader->use();
         toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
         toneMapShader->set("u_Exposure", sanitizeNonNegative(runtime_settings.exposure, 1.0f));
         toneMapShader->set("u_AutoExposure", useAutoExposure ? 1 : 0);
         toneMapShader->set("u_TonemapMode", static_cast<int>(runtime_settings.tonemap_mode));
+
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
         glBindTexture(GL_TEXTURE_2D, currentInputTexture);
+
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
     };
@@ -2773,16 +3049,19 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         drawToneMap(outputFramebuffer);
     } else {
         drawToneMap(postProcessFBOs[nextTarget]);
+
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
 
         for (std::size_t i = 0; i < postTonemapPasses.size(); ++i) {
             const bool isLastPass = i + 1 == postTonemapPasses.size();
             const GLuint targetFramebuffer = isLastPass ? outputFramebuffer : postProcessFBOs[nextTarget];
+
             if (auto passResult = runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture); !passResult) {
                 restoreState();
                 return passResult;
             }
+
             if (!isLastPass) {
                 currentInputTexture = postProcessTextures[nextTarget];
                 nextTarget = 1 - nextTarget;
@@ -2798,15 +3077,18 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
     if (!initialized) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
+
     if (glfwGetCurrentContext() == nullptr) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
+
     if (!scene.reflectionProbe) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Scene has no reflection probe configured"));
     }
 
     auto& probe = *scene.reflectionProbe;
     const int size = probe.resolution;
+
     const glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     const glm::vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
 
@@ -2857,6 +3139,7 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(originalDrawFramebuffer));
         glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(originalReadFramebuffer));
         glViewport(originalViewport[0], originalViewport[1], originalViewport[2], originalViewport[3]);
+
         glDepthFunc(static_cast<GLenum>(originalDepthFunction));
         glCullFace(static_cast<GLenum>(originalCullFaceMode));
         glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(originalRenderbuffer));
@@ -2917,6 +3200,7 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
 
     // Gather scene instances and update shadow data before capturing the probe.
     std::unordered_map<const Model*, std::vector<VisibleInstance>> instances;
+
     for (const auto& object : scene.getObjectManager().getObjects()) {
         if (object->model && !object->model->subMeshes.empty())
             instances[object->model.get()].push_back({object.get(), object->getWorldMatrix()});
@@ -2927,9 +3211,11 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
 
     // Render the scene into each face using linear HDR output.
     bool complete = true;
+
     glBindFramebuffer(GL_FRAMEBUFFER, captureFramebuffer);
     glViewport(0, 0, size, size);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
@@ -2937,12 +3223,14 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
 
     for (unsigned int face = 0; face < 6; ++face) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, captureCubeMap, 0);
+
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             complete = false;
             break;
         }
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
         ProbeCaptureCamera camera(probe.position, directions[face], up[face]);
         renderSkybox(scene.getProbeCubeMap(), camera, 1.0f, true);
         renderObjects(scene, instances, camera, 1.0f, false, false, true);
@@ -2964,16 +3252,20 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
 
     if (irradiance == 0 || prefilter == 0) {
         glDeleteTextures(1, &captureCubeMap);
+
         if (irradiance != 0)
             glDeleteTextures(1, &irradiance);
+
         if (prefilter != 0)
             glDeleteTextures(1, &prefilter);
+
         restoreGLState();
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake reflection probe irradiance or prefilter maps"));
     }
 
     // Replace the previous probe maps only after both bakes succeed.
     scene.releaseReflectionProbeMaps();
+
     probe.cubeMap = captureCubeMap;
     probe.irradianceMap = irradiance;
     probe.prefilterMap = prefilter;
@@ -3010,14 +3302,18 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
     if (!runtime_settings.csm) {
         glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
+
         if (std::abs(glm::dot(lightDir, lightUpHint)) > 0.99f) {
             lightUpHint = glm::vec3(1.0f, 0.0f, 0.0f);
         }
+
         const glm::vec3 lightRight = glm::normalize(glm::cross(lightDir, lightUpHint));
         const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
+
         const float frustumWidth = sanitizeAtLeast(runtime_settings.dir_shadow_frustum_width, 0.1f, 30.0f);
         const float halfFrustumWidth = frustumWidth * 0.5f;
         const float texelWorldSize = frustumWidth / static_cast<float>(dirShadowRes);
+
         const glm::vec3 cameraTarget = scene.getCamera().position;
         const float centerX = std::floor(glm::dot(cameraTarget, lightRight) / texelWorldSize + 0.5f) * texelWorldSize;
         const float centerY = std::floor(glm::dot(cameraTarget, lightUp) / texelWorldSize + 0.5f) * texelWorldSize;
@@ -3029,6 +3325,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         for (const auto& [model, instances] : instanceGroups) {
             if (!model)
                 continue;
+
             for (const VisibleInstance& instance : instances) {
                 if (!instance.object)
                     continue;
@@ -3038,16 +3335,20 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
                 const glm::mat3 gram = glm::transpose(linear) * linear;
 
                 float maxRowSum = 0.0f;
+
                 for (int row = 0; row < 3; ++row) {
                     float rowSum = 0.0f;
+
                     for (int col = 0; col < 3; ++col) {
                         rowSum += std::abs(gram[col][row]);
                     }
+
                     maxRowSum = std::max(maxRowSum, rowSum);
                 }
 
                 const float radius = model->boundsRadius * std::sqrt(maxRowSum);
                 const float centerZ = glm::dot(center, lightDir);
+
                 minZ = std::min(minZ, centerZ - radius);
                 maxZ = std::max(maxZ, centerZ + radius);
                 hasCasters = true;
@@ -3062,11 +3363,14 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
         const float depthRange = std::max(maxZ - minZ, 0.001f);
         constexpr float depthPadding = 50.0f;
+
         const glm::vec3 eye = lightRight * centerX + lightUp * centerY + lightDir * (minZ - depthPadding);
         const glm::mat4 lightView = glm::lookAt(eye, eye + lightDir, lightUp);
+
         legacyDirShadowNearPlane = 0.1f;
         legacyDirShadowFarPlane = depthRange + 2.0f * depthPadding;
         legacyDirShadowFrustumWidth = frustumWidth;
+
         const glm::mat4 lightProjection =
             glm::ortho(-halfFrustumWidth, halfFrustumWidth, -halfFrustumWidth, halfFrustumWidth, legacyDirShadowNearPlane, legacyDirShadowFarPlane);
 
@@ -3083,7 +3387,9 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.1f, 1.0f);
+
         renderShadowObjects(instanceGroups, dirShadowShader);
+
         glDisable(GL_POLYGON_OFFSET_FILL);
         glDisable(GL_DEPTH_CLAMP);
 
@@ -3101,6 +3407,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
     dirShadowCascadeSplits.fill(farPlane);
     dirShadowCascadeSplits[cascadeCount - 1] = farPlane;
+
     for (unsigned int i = 1; i < cascadeCount; ++i) {
         const float fraction = static_cast<float>(i) / static_cast<float>(cascadeCount);
         const float uniformSplit = nearPlane + (farPlane - nearPlane) * fraction;
@@ -3124,15 +3431,18 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     }};
 
     std::array<glm::vec3, 8> fullCorners;
+
     for (unsigned int i = 0; i < fullCorners.size(); ++i) {
         glm::vec4 world = inverseCamera * ndcCorners[i];
         fullCorners[i] = glm::vec3(world) / world.w;
     }
 
     glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
+
     if (std::abs(glm::dot(lightDir, lightUpHint)) > 0.99f) {
         lightUpHint = glm::vec3(1.0f, 0.0f, 0.0f);
     }
+
     const glm::vec3 lightRight = glm::normalize(glm::cross(lightDir, lightUpHint));
     const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
 
@@ -3144,17 +3454,21 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
     glEnable(GL_DEPTH_CLAMP);
+
     dirShadowShader->use();
+
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.1f, 1.0f);
 
     float previousSplit = nearPlane;
+
     for (unsigned int cascade = 0; cascade < cascadeCount; ++cascade) {
         const float farSplit = dirShadowCascadeSplits[cascade];
         const float nearRatio = (previousSplit - nearPlane) / (farPlane - nearPlane);
         const float farRatio = (farSplit - nearPlane) / (farPlane - nearPlane);
 
         std::array<glm::vec3, 8> cascadeCorners;
+
         for (unsigned int corner = 0; corner < 4; ++corner) {
             const glm::vec3 nearCorner = glm::mix(fullCorners[corner], fullCorners[corner + 4], nearRatio);
             cascadeCorners[corner] = nearCorner;
@@ -3162,9 +3476,11 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         }
 
         glm::vec3 center(0.0f);
+
         for (const glm::vec3& corner : cascadeCorners) {
             center += corner;
         }
+
         center /= static_cast<float>(cascadeCorners.size());
 
         float minX = std::numeric_limits<float>::max();
@@ -3173,12 +3489,15 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         float maxY = std::numeric_limits<float>::lowest();
         float minZ = std::numeric_limits<float>::max();
         float maxZ = std::numeric_limits<float>::lowest();
+
         for (const glm::vec3& corner : cascadeCorners) {
             const glm::vec3 relative = corner - center;
+
             minX = std::min(minX, glm::dot(relative, lightRight));
             maxX = std::max(maxX, glm::dot(relative, lightRight));
             minY = std::min(minY, glm::dot(relative, lightUp));
             maxY = std::max(maxY, glm::dot(relative, lightUp));
+
             const float lightZ = -glm::dot(relative, lightDir);
             minZ = std::min(minZ, lightZ);
             maxZ = std::max(maxZ, lightZ);
@@ -3186,8 +3505,10 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
         const float zRange = std::max(maxZ - minZ, 0.001f);
         const float receiverPad = std::min(std::max(zRange * 0.1f, 0.5f), casterReach * 0.5f);
+
         float extent = std::max(maxX - minX, maxY - minY);
         extent = std::max(extent, 0.001f);
+
         const float shadowMapSize = static_cast<float>(dirShadowRes);
         extent += extent / shadowMapSize * 2.0f;
 
@@ -3201,10 +3522,12 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         const float pullback = maxZ + casterReach;
         const glm::vec3 eye = center - lightDir * pullback;
         const glm::mat4 lightView = glm::lookAt(eye, eye + lightDir, lightUp);
+
         const float zNear = std::max(casterReach - receiverPad, 0.05f);
         const float zFar = std::max(pullback - minZ + receiverPad, zNear + 0.1f);
         const glm::mat4 lightProjection =
             glm::ortho(centerX - halfExtent, centerX + halfExtent, centerY - halfExtent, centerY + halfExtent, zNear, zFar);
+
         dirLightSpaceMatrices[cascade] = lightProjection * lightView;
         dirShadowCascadeNear[cascade] = zNear;
         dirShadowCascadeFar[cascade] = zFar;
@@ -3212,8 +3535,10 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
         glClear(GL_DEPTH_BUFFER_BIT);
+
         dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[cascade]);
         renderShadowObjects(instanceGroups, dirShadowShader);
+
         previousSplit = farSplit;
     }
 
@@ -3241,10 +3566,10 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
         const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
 
         if (useInstancing) {
-
             // Upload model transforms once for the instanced shadow draw.
             std::vector<InstanceData> instanceData;
             instanceData.reserve(instances.size());
+
             for (const auto& inst : instances) {
                 instanceData.push_back({inst.worldMatrix});
             }
@@ -3260,6 +3585,7 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
                     continue;
 
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
+
                 glBindVertexArray(subMesh.mesh->vao);
                 glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
             }
@@ -3269,6 +3595,7 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
             // Draw each instance with its own model matrix.
             for (const auto& instance : instances) {
                 shader->set("model", instance.worldMatrix);
+
                 for (const auto& subMesh : model->subMeshes) {
                     if (!subMesh.mesh || !subMesh.mesh->isReady())
                         continue;
@@ -3279,6 +3606,7 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
             }
         }
     }
+
     glBindVertexArray(0);
 }
 
@@ -3286,14 +3614,18 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
     if (!runtime_settings.shadow) {
         shadowedPointLights.clear();
         pointShadowCount = 0;
+
         if (depthMapFBO != 0) {
             glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+
             for (unsigned int cascade = 0; cascade < dirShadowCascadeCount; ++cascade) {
                 glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
                 glClear(GL_DEPTH_BUFFER_BIT);
             }
+
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
+
         return;
     }
 
@@ -3313,6 +3645,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     }
 
     const auto lights = scene.getLightManager().getPointLights();
+
     GLint maxLayers = 0;
     glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxLayers);
 
@@ -3321,6 +3654,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
             shadowedPointLights.push_back(light);
         }
     }
+
     const int count = static_cast<int>(shadowedPointLights.size());
 
     glActiveTexture(GL_TEXTURE12);
@@ -3329,6 +3663,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     // Grow cube-array storage only when the number of shadowed lights increases.
     if (count > pointShadowCapacity) {
         pointShadowCapacity = std::max(count, std::max(1, pointShadowCapacity * 2));
+
         glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_DEPTH_COMPONENT32F, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes),
                      pointShadowCapacity * 6, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
 
@@ -3345,6 +3680,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     }
 
     pointShadowCount = count;
+
     if (count == 0)
         return;
 
@@ -3392,15 +3728,18 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
 
         // Clear all six layers when this light has no nearby geometry.
         bool hasVisibleInstances = false;
+
         for (const auto& [model, groupedInstances] : culledPointShadowGroups) {
             (void)model;
             hasVisibleInstances |= !groupedInstances.empty();
         }
+
         if (!hasVisibleInstances) {
             for (int face = 0; face < 6; ++face) {
                 glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
                 glClear(GL_DEPTH_BUFFER_BIT);
             }
+
             continue;
         }
 
@@ -3411,6 +3750,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
         for (int face = 0; face < 6; ++face) {
             glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
             glClear(GL_DEPTH_BUFFER_BIT);
+
             pointShadowShader->set("lightSpaceMatrix", projection * glm::lookAt(position, position + directions[face], up[face]));
 
             renderShadowObjects(culledPointShadowGroups, pointShadowShader);
