@@ -8,6 +8,7 @@
 
 #include <knot/camera.h>
 #include <knot/error.h>
+#include <knot/gpu_particle.h>
 #include <knot/manager.h>
 #include <knot/particle.h>
 
@@ -78,6 +79,30 @@ public:
 
     /** @brief Removes every registered particle system. */
     void clearParticleSystems();
+
+    /**
+     * @brief Registers a GPU particle system that the scene advances and draws.
+     *
+     * The scene keeps a shared reference to the system. Registered systems are
+     * updated by update() before the update callback runs and are drawn by
+     * Renderer::renderScene() after the CPU particle pass.
+     *
+     * @param system GPU particle system to take ownership of; null is ignored.
+     */
+    void addGpuParticleSystem(std::shared_ptr<GpuParticleSystem> system);
+
+    /**
+     * @brief Returns the registered GPU particle systems.
+     *
+     * The pointers stay valid until the next addGpuParticleSystem(), clear(),
+     * clearGpuParticleSystems(), or destruction of the scene.
+     */
+    const std::vector<const GpuParticleSystem*>& getGpuParticleSystems() const {
+        return gpuParticleSystemView;
+    }
+
+    /** @brief Removes every registered GPU particle system. */
+    void clearGpuParticleSystems();
 
     /** @brief Invokes the update callback when one is registered.
      *  Registered particle systems are advanced first.
@@ -166,6 +191,15 @@ private:
 
     /** @brief Rebuilds particleSystemView after the owning list changes. */
     void rebuildParticleSystemView();
+
+    /** @brief GPU particle systems owned by the scene. */
+    std::vector<std::shared_ptr<GpuParticleSystem>> gpuParticleSystems;
+
+    /** @brief Non-owning view of gpuParticleSystems handed to the renderer. */
+    std::vector<const GpuParticleSystem*> gpuParticleSystemView;
+
+    /** @brief Rebuilds gpuParticleSystemView after the owning list changes. */
+    void rebuildGpuParticleSystemView();
 
     std::shared_ptr<Camera> camera;
 

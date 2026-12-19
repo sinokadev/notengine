@@ -1,0 +1,53 @@
+#version 430 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct GpuParticle {
+    vec4 positionSize;  // xyz = world position, w = billboard size
+    vec4 velocityAge;   // xyz = world velocity, w = elapsed age (seconds)
+    vec4 color;         // rgba = base color & opacity
+    vec4 lifetimeAlive; // x = lifetime (seconds), y = alive flag (1.0 alive / 0.0 dead), zw = padding
+};
+
+layout(std430, binding = 3) buffer ParticleBuffer {
+    GpuParticle particles[];
+};
+
+uniform uint u_MaxParticles;
+uniform float u_DeltaTime;
+uniform vec3 u_Gravity;
+uniform vec3 u_Wind;
+uniform float u_Drag;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= u_MaxParticles) {
+        return;
+    }
+
+    GpuParticle p = particles[idx];
+    if (p.lifetimeAlive.y < 0.5) {
+        return;
+    }
+
+    float lifetime = p.lifetimeAlive.x;
+    float age = p.velocityAge.w + u_DeltaTime;
+
+    if (lifetime <= 0.0 || age >= lifetime) {
+        p.velocityAge.w = max(lifetime, 0.0);
+        p.lifetimeAlive.y = 0.0;
+        particles[idx] = p;
+        return;
+    }
+
+    vec3 accel = u_Gravity + u_Wind;
+    float damping = u_Drag > 0.0 ? (1.0 / (1.0 + u_Drag * u_DeltaTime)) : 1.0;
+
+    vec3 velocity = (p.velocityAge.xyz + accel * u_DeltaTime) * damping;
+    vec3 position = p.positionSize.xyz + velocity * u_DeltaTime;
+
+    p.positionSize.xyz = position;
+    p.velocityAge = vec4(velocity, age);
+
+    particles[idx] = p;
+}

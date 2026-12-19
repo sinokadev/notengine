@@ -2555,6 +2555,13 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     // Particles go last: they are translucent, depth-test against the scene and
     // blend over both the skybox and the geometry without writing depth.
     renderParticles(scene.getParticleSystems(), camera, aspectRatio);
+
+    for (const GpuParticleSystem* gpuParticles : scene.getGpuParticleSystems()) {
+        if (gpuParticles) {
+            gpuParticles->draw(camera, aspectRatio);
+        }
+    }
+
     sceneColorHistoryValid = true;
 
     GLuint postProcessInput = sceneColorTexture;

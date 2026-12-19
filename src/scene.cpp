@@ -115,6 +115,7 @@ void Scene::clear() {
     updateCallback = nullptr;
 
     clearParticleSystems();
+    clearGpuParticleSystems();
 }
 
 void Scene::releaseReflectionProbeMaps() {
@@ -239,6 +240,11 @@ void Scene::update(float dt) {
             system->update(dt);
     }
 
+    for (const auto& system : gpuParticleSystems) {
+        if (system)
+            system->update(dt);
+    }
+
     if (updateCallback) {
         updateCallback(*this, dt);
     }
@@ -263,6 +269,27 @@ void Scene::rebuildParticleSystemView() {
 
     for (const auto& system : particleSystems)
         particleSystemView.push_back(system.get());
+}
+
+void Scene::addGpuParticleSystem(std::shared_ptr<GpuParticleSystem> system) {
+    if (!system)
+        return;
+
+    gpuParticleSystems.push_back(std::move(system));
+    rebuildGpuParticleSystemView();
+}
+
+void Scene::clearGpuParticleSystems() {
+    gpuParticleSystems.clear();
+    gpuParticleSystemView.clear();
+}
+
+void Scene::rebuildGpuParticleSystemView() {
+    gpuParticleSystemView.clear();
+    gpuParticleSystemView.reserve(gpuParticleSystems.size());
+
+    for (const auto& system : gpuParticleSystems)
+        gpuParticleSystemView.push_back(system.get());
 }
 
 VoidResult Scene::loadSeno(const std::string& path) {
