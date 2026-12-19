@@ -3,13 +3,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <glm/gtc/matrix_transform.hpp>
 #include <knot/engine.h>
+#include <knot/event.h>
+#include <knot/key.h>
 #include <knot/post.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
-#include <GLFW/glfw3.h>
+#include <unordered_map>
 
 int main() {
     knot::Engine engine;
@@ -74,52 +77,64 @@ int main() {
     float yaw = 0.0f;
     float pitch = 20.0f;
     float distance = 6.0f;
+    float lag = 0.15f;
+    bool movingCameraMode = false;
     bool firstMouse = true;
-    double lastX = 0.0;
-    double lastY = 0.0;
+    double lastMouseX = 0.0;
+    double lastMouseY = 0.0;
+    std::unordered_map<knot::ScanCode, bool> keys;
 
     GLFWwindow* windowHandle = engine.getWindow().getHandle();
-    glfwSetInputMode(windowHandle, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
-    engine.getWindow().setMousePositionCallback([&](double xpos, double ypos) {
-        if (firstMouse) {
-            lastX = xpos;
-            lastY = ypos;
-            firstMouse = false;
-            return;
+    engine.setEventCallback([&](knot::Event& event) {
+        if (event.type == knot::KeyInput) {
+            if (event.action == knot::KeyState::PRESS) {
+                if (event.key == knot::ScanCode::ESCAPE) {
+                    movingCameraMode = !movingCameraMode;
+                    firstMouse = true;
+                    glfwSetInputMode(windowHandle, GLFW_CURSOR, movingCameraMode ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+                    event.handled = true;
+                    return;
+                }
+                keys[event.key] = true;
+            } else if (event.action == knot::KeyState::RELEASE) {
+                keys[event.key] = false;
+            }
+        } else if (event.type == knot::MouseMoved && movingCameraMode) {
+            if (firstMouse) {
+                lastMouseX = event.x;
+                lastMouseY = event.y;
+                firstMouse = false;
+            } else {
+                const float sensitivity = 0.15f;
+                const float dx = static_cast<float>(event.x - lastMouseX) * sensitivity;
+                const float dy = static_cast<float>(event.y - lastMouseY) * sensitivity;
+                lastMouseX = event.x;
+                lastMouseY = event.y;
+
+                yaw -= dx;
+                pitch = std::clamp(pitch + dy, -80.0f, 80.0f);
+            }
+            event.handled = true;
         }
-
-        const float sensitivity = 0.15f;
-        const float dx = static_cast<float>(xpos - lastX) * sensitivity;
-        const float dy = static_cast<float>(ypos - lastY) * sensitivity;
-        lastX = xpos;
-        lastY = ypos;
-
-        yaw -= dx;
-        pitch = std::clamp(pitch + dy, -80.0f, 80.0f);
     });
 
     scene.setUpdateCallback([&](knot::Scene&, float deltaTime) {
-        if (glfwGetKey(windowHandle, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(windowHandle, GLFW_TRUE);
-            return;
-        }
-
         const float yawRad = glm::radians(yaw);
         const glm::vec3 forward(-std::sin(yawRad), 0.0f, -std::cos(yawRad));
         const glm::vec3 right(std::cos(yawRad), 0.0f, -std::sin(yawRad));
 
         glm::vec3 moveDir(0.0f);
-        if (glfwGetKey(windowHandle, GLFW_KEY_W) == GLFW_PRESS) {
+        if (keys[knot::ScanCode::W]) {
             moveDir += forward;
         }
-        if (glfwGetKey(windowHandle, GLFW_KEY_S) == GLFW_PRESS) {
+        if (keys[knot::ScanCode::S]) {
             moveDir -= forward;
         }
-        if (glfwGetKey(windowHandle, GLFW_KEY_D) == GLFW_PRESS) {
+        if (keys[knot::ScanCode::D]) {
             moveDir += right;
         }
-        if (glfwGetKey(windowHandle, GLFW_KEY_A) == GLFW_PRESS) {
+        if (keys[knot::ScanCode::A]) {
             moveDir -= right;
         }
 
@@ -130,7 +145,14 @@ int main() {
         player->rotation = glm::quat(glm::vec3(0.0f, yawRad, 0.0f));
 
         const glm::vec3 camDir = knot::utility::getDirectionFromAngles(yaw, pitch);
-        knot::utility::cameraObjectTracking(camera.get(), player.get(), distance, camDir, glm::vec3(0.0f, 0.5f, 0.0f));
+        knot::utility::cameraObjectTracking(camera.get(), player.get(), distance, camDir, glm::vec3(0.0f, 0.5f, 0.0f), lag, deltaTime);
+    });
+
+    engine.setRenderLoopCallback([&](float) {
+        char lagLabel[64];
+        std::snprintf(lagLabel, sizeof(lagLabel), "Follow Lag: %.2f s | ESC: camera %s", lag, movingCameraMode ? "ON" : "OFF");
+        knot::utility::drawText(16, 16, lagLabel);
+        knot::utility::drawSlider(windowHandle, 16, 40, 220, lag, 0.0f, 2.0f);
     });
 
     engine.setScene(scene);
