@@ -142,6 +142,10 @@ target_link_libraries(notengine PUBLIC
     ${CMAKE_DL_LIBS}
 )
 
+target_link_libraries(notengine PRIVATE
+    $<BUILD_INTERFACE:OpenEXR::OpenEXR>
+)
+
 if(UNIX AND NOT APPLE)
     target_link_libraries(notengine PUBLIC Threads::Threads m)
 endif()

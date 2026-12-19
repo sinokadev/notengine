@@ -119,6 +119,36 @@ if(NOT TARGET OpenAL::OpenAL)
     FetchContent_MakeAvailable(openal)
 endif()
 
+## OpenEXR
+find_package(OpenEXR CONFIG QUIET)
+
+if(NOT TARGET OpenEXR::OpenEXR)
+    if(NOT NOTENGINE_FETCH_DEPENDENCIES)
+        message(FATAL_ERROR
+            "OpenEXR was not found and NOTENGINE_FETCH_DEPENDENCIES is OFF."
+        )
+    endif()
+
+    message(STATUS "OpenEXR not found. Fetching OpenEXR...")
+
+    set(OPENEXR_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(OPENEXR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(OPENEXR_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
+    set(OPENEXR_INSTALL OFF CACHE BOOL "" FORCE)
+    set(OPENEXR_INSTALL_PKG_CONFIG OFF CACHE BOOL "" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(
+        OpenEXR
+        GIT_REPOSITORY https://github.com/AcademySoftwareFoundation/openexr.git
+        GIT_TAG        v3.3.2
+        GIT_SHALLOW    TRUE
+    )
+
+    FetchContent_MakeAvailable(OpenEXR)
+endif()
+
 ## Platform dependencies
 
 if(UNIX AND NOT APPLE)

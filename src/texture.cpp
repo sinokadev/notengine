@@ -1,6 +1,12 @@
+#include <algorithm>
+#include <cctype>
+#include <exception>
 #include <iostream>
 #include <string>
-#include <algorithm>
+#include <vector>
+
+#include <ImfArray.h>
+#include <ImfRgbaFile.h>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
@@ -76,26 +82,72 @@ unsigned int loadTextureFromFile(const std::string& path) {
     return textureID;
 }
 
+namespace {
+bool hasEXRExtension(const std::string& path) {
+    if (path.size() < 4) {
+        return false;
+    }
+    std::string ext = path.substr(path.size() - 4);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext == ".exr";
+}
+
+unsigned int createHDRTexture2D(int width, int height, GLenum format, GLenum type, const void* data) {
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, format, type, data);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return textureID;
+}
+
+unsigned int loadEXRTexture(const std::string& path) {
+    try {
+        Imf::RgbaInputFile file(path.c_str());
+        const Imath::Box2i dw = file.dataWindow();
+        const int width = dw.max.x - dw.min.x + 1;
+        const int height = dw.max.y - dw.min.y + 1;
+
+        Imf::Array2D<Imf::Rgba> pixels(height, width);
+        file.setFrameBuffer(&pixels[0][0] - dw.min.x - dw.min.y * width, 1, width);
+        file.readPixels(dw.min.y, dw.max.y);
+
+        // Flip vertically to match OpenGL's bottom-left origin (like stbi_set_flip_vertically_on_load).
+        std::vector<Imf::Rgba> flipped(static_cast<size_t>(width) * static_cast<size_t>(height));
+        for (int y = 0; y < height; ++y) {
+            const Imf::Rgba* srcRow = pixels[height - 1 - y];
+            std::copy(srcRow, srcRow + width, flipped.data() + static_cast<size_t>(y) * width);
+        }
+
+        return createHDRTexture2D(width, height, GL_RGBA, GL_HALF_FLOAT, flipped.data());
+    } catch (const std::exception& e) {
+        std::cout << "[Error] EXR Texture failed to load at path: " << path << " (" << e.what() << ")" << std::endl;
+        return 0;
+    }
+}
+} // namespace
+
 unsigned int loadHDRTexture(const std::string& path) {
+    if (hasEXRExtension(path)) {
+        return loadEXRTexture(path);
+    }
+
     int width, height, nrComponents;
     stbi_set_flip_vertically_on_load(true);
-    float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 3);
+    float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 4);
 
     if (!data) {
         std::cout << "[Error] HDR Texture failed to load at path: " << path << std::endl;
         return 0;
     }
 
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_FLOAT, data);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    unsigned int textureID = createHDRTexture2D(width, height, GL_RGBA, GL_FLOAT, data);
 
     stbi_image_free(data);
     return textureID;

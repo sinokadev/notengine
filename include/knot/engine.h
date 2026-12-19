@@ -32,6 +32,11 @@ public:
      */
     using RenderLoopCallback = std::function<void(float)>;
 
+    /**
+     * @brief Callback invoked once after the first rendered frame in run().
+     */
+    using StartupLoopCallback = std::function<void()>;
+
     Engine() = default;
 
     /**
@@ -121,6 +126,15 @@ public:
      */
     void setRenderLoopCallback(RenderLoopCallback callback) {
         renderLoopCallback = std::move(callback);
+    }
+
+    /**
+     * @brief Sets a one-shot callback executed after the first frame is rendered.
+     *
+     * @param callback The callback to execute once after the first render() call in run().
+     */
+    void setStartupLoopCallback(StartupLoopCallback callback) {
+        startupLoopCallback = std::move(callback);
     }
 
     /**
@@ -332,6 +346,7 @@ private:
     std::function<void(Event&)> eventCallback = nullptr;
 
     RenderLoopCallback renderLoopCallback;
+    StartupLoopCallback startupLoopCallback;
 
     detail::TimerQueue timers;
 };

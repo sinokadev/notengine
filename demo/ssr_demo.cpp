@@ -66,7 +66,7 @@ int main() {
     knot::runtime_settings.ambient = 1.0f;
 
     knot::Scene scene;
-    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI015A_2K_HDR.hdr");
+    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
     if (!shader) {

@@ -1,14 +1,34 @@
-## 0.2.4 - Unreleased
+## 0.2.4 - 2026-12-20
 
 ### Added
 - Added `include/knot/error.h` with `knot::ErrorCode`, `knot::Error`, `knot::Result<T>`, `knot::VoidResult`, and `knot::make_error()`.
 - Added CTest-registered `tests/error_contract.cpp` covering the unified error return contracts.
+- Added EXR HDR image loading support via OpenEXR (`loadHDRMap` / `DaySkyHDRI001A_4K_HDR.exr`).
+- Added Cascaded Shadow Maps (CSM) with cascade interpolation and a CSM demo.
+- Added Screen-Space Reflections (SSR) and an SSR showcase demo.
+- Added optional distance/height fog and god rays in the post-processing pipeline.
+- Added FXAA anti-aliasing (enabled by default) and configurable tone mapping options.
+- Added camera tracking utilities (`cameraTracking`, `cameraObjectTracking`, `getDirectionFromAngles`) with optional follow lag and a 3rd-person camera tracking demo.
+- Added timer cancellation (`cancelTimer`), engine startup callback, and a temporary Colemak mode flag.
+- Added HDR map support for reflection probes and a physics demo.
+- Added contributing guidelines (`CONTRIBUTING.md`, `CONTRIBUTING.ko.md`) and pre-commit formatting configuration.
 
 ### Changed
 - Upgraded the C++ standard from C++17 to C++23 and enforced minimum compiler versions (GCC 14, Clang 17, MSVC 19.37) in CMake, CI, and `README.md`.
 - Standardized fallible public APIs (`Engine`, `Window`, `Renderer`, `Scene`, `ObjectManager`, `LightManager`, `ShaderManager`, `Audio`, and `knot::post`) on `std::expected` (`Result<T>` / `VoidResult`) instead of `bool`, `int`, or `nullptr`, and changed `Engine::setScene()` to `void`.
 - Updated `ObjectManager::registerObject()` to return `ErrorCode::AlreadyExists` for duplicate explicit IDs and `ErrorCode::InvalidArgument` for invalid negative IDs.
 - Removed direct `std::cout`/`std::cerr` output from migrated library error paths and updated demos to handle returned `Error` values at the application boundary.
+- Refactored the post-processing pipeline (`post` folder separation), linear HDR bloom, and SSAO/SSGI passes.
+- Switched moving camera rotation to use quaternions.
+- Separated `EngineConfig` (startup/static config) from `RuntimeSettings` (mutable runtime state).
+- Moved engine constants and `directional_shadow_frustum_width` into `state.h` / `EngineSettings`.
+- Improved generic glTF material/lighting support, CMake demo build configuration, and private header organization.
+- Removed `knot::s` and updated OpenAL dependency handling.
+
+### Fixed
+- Fixed OBJ and glTF importers to validate vertex indices, buffers, and vertex attributes before access.
+- Fixed point shadow group lifetime management and timer cancellation during callbacks.
+- Fixed PBR shading, PCSS, SSGI, reflection probe, cubemap baker, and shadow rendering issues.
 
 ## 0.2.3 - 2026-11-20
 

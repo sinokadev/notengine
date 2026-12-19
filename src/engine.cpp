@@ -138,6 +138,11 @@ VoidResult Engine::run() {
             shutdown();
             return renderResult;
         }
+        if (startupLoopCallback) {
+            auto callback = std::move(startupLoopCallback);
+            startupLoopCallback = nullptr;
+            callback();
+        }
         window.loop();
         setMakingMusic(true);
     }
@@ -158,6 +163,7 @@ void Engine::shutdown() {
 
     eventCallback = nullptr;
     renderLoopCallback = nullptr;
+    startupLoopCallback = nullptr;
     timers.clear();
 
     deltaTime = 0.0f;
