@@ -194,7 +194,7 @@ void Renderer::shutdownAutoExposure() {
 }
 
 void Renderer::runAutoExposure(GLuint inputHdrTexture) {
-    if (!autoExposureReady || inputHdrTexture == 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
+    if (!autoExposureReady || inputHdrTexture == 0 || renderWidth <= 0 || renderHeight <= 0) {
         return;
     }
 
@@ -237,12 +237,12 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
     glBindTexture(GL_TEXTURE_2D, inputHdrTexture);
 
     glUniform1i(glGetUniformLocation(autoExposureHistogramProgram, "u_InputTex"), 0);
-    glUniform2i(glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution"), framebufferWidth, framebufferHeight);
+    glUniform2i(glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution"), renderWidth, renderHeight);
     glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
     glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_InvLogLumRange"), 1.0f / kAutoExposureLogLumRange);
 
-    const GLuint groupsX = static_cast<GLuint>((framebufferWidth + 15) / 16);
-    const GLuint groupsY = static_cast<GLuint>((framebufferHeight + 15) / 16);
+    const GLuint groupsX = static_cast<GLuint>((renderWidth + 15) / 16);
+    const GLuint groupsY = static_cast<GLuint>((renderHeight + 15) / 16);
 
     glDispatchCompute(groupsX, groupsY, 1u);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
@@ -360,8 +360,8 @@ VoidResult Renderer::addPostProcessPass(std::unique_ptr<IPostProcessPass> pass, 
 
     // Initialise the pass immediately when the current frame size is known so
     // passes registered after the first frame allocate their targets correctly.
-    const int resizeWidth = postProcessTargetsReady ? postProcessWidth : framebufferWidth;
-    const int resizeHeight = postProcessTargetsReady ? postProcessHeight : framebufferHeight;
+    const int resizeWidth = postProcessTargetsReady ? postProcessWidth : renderWidth;
+    const int resizeHeight = postProcessTargetsReady ? postProcessHeight : renderHeight;
 
     if (initialized && resizeWidth > 0 && resizeHeight > 0) {
         pass->onResize(resizeWidth, resizeHeight);
@@ -490,7 +490,7 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    glViewport(0, 0, renderWidth, renderHeight);
 
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
@@ -591,8 +591,8 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     GLuint currentInputTexture = inputTexture;
     std::size_t nextTarget = 0;
 
-    const glm::ivec2 resolution(framebufferWidth, framebufferHeight);
-    const glm::vec2 texelSize(1.0f / static_cast<float>(std::max(1, framebufferWidth)), 1.0f / static_cast<float>(std::max(1, framebufferHeight)));
+    const glm::ivec2 internalResolution(renderWidth, renderHeight);
+    const glm::vec2 sourceTexelSize(1.0f / static_cast<float>(std::max(1, renderWidth)), 1.0f / static_cast<float>(std::max(1, renderHeight)));
 
     // Snapshot active camera and primary directional-light data for passes that
     // need scene-space information, such as screen-space god rays.
@@ -630,9 +630,9 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
 
     // Every full-screen pass starts and ends from this known baseline so passes
     // cannot leak their viewport, blend, depth, cull, or sRGB state.
-    const auto prepareFullscreenPass = [&](GLuint targetFramebuffer) {
+    const auto prepareFullscreenPass = [&](GLuint targetFramebuffer, int viewportWidth, int viewportHeight) {
         glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
-        glViewport(0, 0, framebufferWidth, framebufferHeight);
+        glViewport(0, 0, viewportWidth, viewportHeight);
 
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
@@ -644,23 +644,25 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         glActiveTexture(GL_TEXTURE0);
     };
 
-    const auto drawShaderPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) {
-        prepareFullscreenPass(targetFramebuffer);
+    const auto drawShaderPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture, int viewportWidth,
+                                    int viewportHeight) {
+        prepareFullscreenPass(targetFramebuffer, viewportWidth, viewportHeight);
 
+        const glm::ivec2 passResolution(viewportWidth, viewportHeight);
         const std::shared_ptr<Shader>& shader = pass.shader;
         shader->use();
 
         // Allow custom setup to populate pass-specific uniforms and textures.
         if (pass.setup) {
-            pass.setup(*shader, sceneColorTexture, sceneDepthTexture, resolution);
+            pass.setup(*shader, sceneColorTexture, sceneDepthTexture, passResolution);
         }
 
-        // Supply the common input, scene, and resolution uniforms.
+        // Supply the common input, scene, and source texel uniforms.
         shader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
         shader->set("u_SceneColorTex", EngineConfig::post_process_scene_color_texture_unit);
         shader->set("u_SceneDepthTex", EngineConfig::post_process_scene_depth_texture_unit);
-        shader->set("u_Resolution", glm::vec2(static_cast<float>(framebufferWidth), static_cast<float>(framebufferHeight)));
-        shader->set("u_TexelSize", texelSize);
+        shader->set("u_Resolution", glm::vec2(static_cast<float>(viewportWidth), static_cast<float>(viewportHeight)));
+        shader->set("u_TexelSize", sourceTexelSize);
 
         // Bind the source color, scene buffers, and draw the pass.
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
@@ -675,7 +677,7 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         glActiveTexture(GL_TEXTURE0);
         renderQuad();
 
-        prepareFullscreenPass(targetFramebuffer);
+        prepareFullscreenPass(targetFramebuffer, viewportWidth, viewportHeight);
     };
 
     const auto restoreState = [&]() {
@@ -720,8 +722,9 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         glActiveTexture(static_cast<GLenum>(previousActiveTexture));
     };
 
-    const auto executeCustomPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) -> VoidResult {
-        prepareFullscreenPass(targetFramebuffer);
+    const auto executeCustomPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture, int viewportWidth,
+                                       int viewportHeight) -> VoidResult {
+        prepareFullscreenPass(targetFramebuffer, viewportWidth, viewportHeight);
         ensureQuad();
 
         PostProcessContext ctx;
@@ -732,8 +735,8 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         ctx.gNormalDepthTex = prePassTexture;
         ctx.gAlbedoTex = 0;
 
-        ctx.resolution = resolution;
-        ctx.texelSize = texelSize;
+        ctx.resolution = glm::ivec2(viewportWidth, viewportHeight);
+        ctx.texelSize = sourceTexelSize;
 
         ctx.viewMatrix = passViewMatrix;
         ctx.projectionMatrix = passProjectionMatrix;
@@ -749,23 +752,24 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         auto result = pass.customPass->execute(ctx);
 
         // Isolate the next pass from whatever state the custom pass left behind.
-        prepareFullscreenPass(targetFramebuffer);
+        prepareFullscreenPass(targetFramebuffer, viewportWidth, viewportHeight);
         return result;
     };
 
-    const auto runPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture) -> VoidResult {
+    const auto runPass = [&](const PostProcessPass& pass, GLuint targetFramebuffer, GLuint sourceTexture, int viewportWidth,
+                             int viewportHeight) -> VoidResult {
         if (pass.customPass) {
-            return executeCustomPass(pass, targetFramebuffer, sourceTexture);
+            return executeCustomPass(pass, targetFramebuffer, sourceTexture, viewportWidth, viewportHeight);
         }
 
-        drawShaderPass(pass, targetFramebuffer, sourceTexture);
+        drawShaderPass(pass, targetFramebuffer, sourceTexture, viewportWidth, viewportHeight);
         return {};
     };
 
     for (const PostProcessPass& pass : postProcessPasses) {
         const GLuint targetFramebuffer = postProcessFBOs[nextTarget];
 
-        if (auto passResult = runPass(pass, targetFramebuffer, currentInputTexture); !passResult) {
+        if (auto passResult = runPass(pass, targetFramebuffer, currentInputTexture, internalResolution.x, internalResolution.y); !passResult) {
             restoreState();
             return passResult;
         }
@@ -788,9 +792,9 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         autoExposureDebug.targetExposure = manualExp;
     }
 
-    const auto drawToneMap = [&](GLuint targetFramebuffer) {
+    const auto drawToneMap = [&](GLuint targetFramebuffer, int viewportWidth, int viewportHeight) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
-        glViewport(0, 0, framebufferWidth, framebufferHeight);
+        glViewport(0, 0, viewportWidth, viewportHeight);
 
         if (autoExposureReady) {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
@@ -810,9 +814,10 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     };
 
     if (postTonemapPasses.empty()) {
-        drawToneMap(outputFramebuffer);
+        // When render_scale != 1.0, the hardware GL_LINEAR sampler downsamples/upsamples to the output viewport.
+        drawToneMap(outputFramebuffer, framebufferWidth, framebufferHeight);
     } else {
-        drawToneMap(postProcessFBOs[nextTarget]);
+        drawToneMap(postProcessFBOs[nextTarget], internalResolution.x, internalResolution.y);
 
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
@@ -820,8 +825,10 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         for (std::size_t i = 0; i < postTonemapPasses.size(); ++i) {
             const bool isLastPass = i + 1 == postTonemapPasses.size();
             const GLuint targetFramebuffer = isLastPass ? outputFramebuffer : postProcessFBOs[nextTarget];
+            const int targetWidth = isLastPass ? framebufferWidth : internalResolution.x;
+            const int targetHeight = isLastPass ? framebufferHeight : internalResolution.y;
 
-            if (auto passResult = runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture); !passResult) {
+            if (auto passResult = runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture, targetWidth, targetHeight); !passResult) {
                 restoreState();
                 return passResult;
             }

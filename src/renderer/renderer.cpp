@@ -23,6 +23,48 @@ Renderer::~Renderer() {
     shutdown();
 }
 
+void Renderer::updateRenderResolution() {
+    const int baseWidth = std::max(1, framebufferWidth);
+    const int baseHeight = std::max(1, framebufferHeight);
+
+    int targetWidth = baseWidth;
+    int targetHeight = baseHeight;
+
+    if (renderScale != 1.0f) {
+        targetWidth = std::max(1, static_cast<int>(std::lround(static_cast<double>(baseWidth) * static_cast<double>(renderScale))));
+        targetHeight = std::max(1, static_cast<int>(std::lround(static_cast<double>(baseHeight) * static_cast<double>(renderScale))));
+    }
+
+    if (maxTextureSizeLimit > 0 && (targetWidth > maxTextureSizeLimit || targetHeight > maxTextureSizeLimit)) {
+        const double maxDim = static_cast<double>(maxTextureSizeLimit);
+        const double fitScale = std::min(maxDim / static_cast<double>(targetWidth), maxDim / static_cast<double>(targetHeight));
+        targetWidth = std::clamp(static_cast<int>(std::floor(static_cast<double>(targetWidth) * fitScale)), 1, maxTextureSizeLimit);
+        targetHeight = std::clamp(static_cast<int>(std::floor(static_cast<double>(targetHeight) * fitScale)), 1, maxTextureSizeLimit);
+    }
+
+    renderWidth = targetWidth;
+    renderHeight = targetHeight;
+}
+
+VoidResult Renderer::setRenderScale(float scale) {
+    if (!std::isfinite(scale) || scale < 0.5f || scale > 2.0f) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "render_scale must be finite and between 0.5 and 2.0"));
+    }
+
+    renderScale = scale;
+    updateRenderResolution();
+
+    if (initialized && framebufferWidth > 0 && framebufferHeight > 0) {
+        resizeSSAOTargets(renderWidth, renderHeight);
+
+        if (!resizePostProcessTargets(renderWidth, renderHeight)) {
+            return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for render_scale"));
+        }
+    }
+
+    return {};
+}
+
 void Renderer::beginFrame(int fbWidth, int fbHeight, float deltaTime) {
     if (fbWidth <= 0 || fbHeight <= 0)
         return;
@@ -43,8 +85,9 @@ void Renderer::beginFrame(int fbWidth, int fbHeight, float deltaTime) {
 
     framebufferWidth = fbWidth;
     framebufferHeight = fbHeight;
+    updateRenderResolution();
 
-    resizeSSAOTargets(fbWidth, fbHeight);
+    resizeSSAOTargets(renderWidth, renderHeight);
 
     glViewport(0, 0, framebufferWidth, framebufferHeight);
 }
@@ -54,7 +97,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
 
-    resizeSSAOTargets(framebufferWidth, framebufferHeight);
+    updateRenderResolution();
+    resizeSSAOTargets(renderWidth, renderHeight);
     activeScene = &scene;
 
     GLint outputFramebuffer = 0;
@@ -99,7 +143,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     // Upload the layer mapping selected for this frame, including unshadowed lights.
     processPointLights(pointLights);
 
-    if (!resizePostProcessTargets(framebufferWidth, framebufferHeight)) {
+    if (!resizePostProcessTargets(renderWidth, renderHeight)) {
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets"));
     }
 
@@ -161,7 +205,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     }
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sceneColorFBO);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    glViewport(0, 0, renderWidth, renderHeight);
     glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 

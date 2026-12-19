@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -146,6 +147,15 @@ void testPostProcessRegistryAndOptions() {
     checkLifecycle([] { return knot::post::enableBloom(); }, [] { return knot::post::disableBloom(); }, "bloom lifecycle");
     checkLifecycle([] { return knot::post::enableFxaa(); }, [] { return knot::post::disableFxaa(); }, "fxaa lifecycle");
     checkLifecycle([] { return knot::post::enableSmaa(); }, [] { return knot::post::disableSmaa(); }, "smaa lifecycle");
+
+    // Render scale validation and safe pre-init state updates.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    require(renderer.getRenderScale() == 1.0f, "default render scale should be 1.0f");
+    require(!renderer.setRenderScale(0.4f) && !renderer.setRenderScale(2.5f) && !renderer.setRenderScale(nan),
+            "invalid render scale values should fail");
+    require(static_cast<bool>(renderer.setRenderScale(1.5f)), "valid render scale 1.5f should succeed");
+    require(nearEqual(renderer.getRenderScale(), 1.5f), "getRenderScale should reflect updated scale");
+    require(static_cast<bool>(renderer.setRenderScale(1.0f)), "restoring render scale to 1.0f should succeed");
     checkLifecycle([] { return knot::post::enableGodRays(); }, [] { return knot::post::disableGodRays(); }, "godrays lifecycle");
     checkLifecycle([] { return knot::post::enableVignette(); }, [] { return knot::post::disableVignette(); }, "vignette lifecycle");
 }

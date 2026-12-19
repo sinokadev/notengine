@@ -168,9 +168,10 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
         if (captureSucceeded) {
             framebufferWidth = width;
             framebufferHeight = height;
+            updateRenderResolution();
 
-            resizeSSAOTargets(width, height);
-            captureSucceeded = resizePostProcessTargets(width, height);
+            resizeSSAOTargets(renderWidth, renderHeight);
+            captureSucceeded = resizePostProcessTargets(renderWidth, renderHeight);
 
             if (!captureSucceeded) {
                 captureError = make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for screenshot");
@@ -218,8 +219,9 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
     if (rerenderAtTargetResolution) {
         framebufferWidth = oldFramebufferWidth;
         framebufferHeight = oldFramebufferHeight;
-        resizeSSAOTargets(oldFramebufferWidth, oldFramebufferHeight);
-        resizePostProcessTargets(oldFramebufferWidth, oldFramebufferHeight);
+        updateRenderResolution();
+        resizeSSAOTargets(renderWidth, renderHeight);
+        resizePostProcessTargets(renderWidth, renderHeight);
     }
 
     glActiveTexture(previousActiveTexture);

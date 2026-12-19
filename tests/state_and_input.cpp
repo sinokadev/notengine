@@ -29,6 +29,7 @@ void testValidateEngineConfig() {
     std::string error = "stale error";
     require(knot::validateEngineConfig(knot::EngineConfig{}, &error), "default EngineConfig should be valid");
     require(error.empty(), "validateEngineConfig should clear errorMessage on success");
+    require(knot::EngineConfig{}.render_scale == 1.0f, "default render_scale should be 1.0f");
 
     const knot::RuntimeSettings defaults;
     require(defaults.exposure == 1.0f, "default exposure should be 1.0f");
@@ -128,6 +129,21 @@ void testValidateEngineConfig() {
         requireInvalidConfig(cfg, "point_shadow_res == 0 should fail");
         cfg.point_shadow_res = overIntMax;
         requireInvalidConfig(cfg, "point_shadow_res > INT_MAX should fail");
+    }
+    {
+        auto cfg = knot::EngineConfig{};
+        cfg.render_scale = 0.5f;
+        require(knot::validateEngineConfig(cfg), "render_scale == 0.5f should be valid");
+        cfg.render_scale = 2.0f;
+        require(knot::validateEngineConfig(cfg), "render_scale == 2.0f should be valid");
+        cfg.render_scale = 0.49f;
+        requireInvalidConfig(cfg, "render_scale < 0.5f should fail");
+        cfg.render_scale = 2.01f;
+        requireInvalidConfig(cfg, "render_scale > 2.0f should fail");
+        cfg.render_scale = nan;
+        requireInvalidConfig(cfg, "render_scale NaN should fail");
+        cfg.render_scale = inf;
+        requireInvalidConfig(cfg, "render_scale Inf should fail");
     }
 }
 

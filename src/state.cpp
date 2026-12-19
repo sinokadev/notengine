@@ -69,6 +69,10 @@ bool validateEngineConfig(const EngineConfig& config, std::string* errorMessage)
         return failValidation(errorMessage, "point_shadow_res must be between 1 and INT_MAX");
     }
 
+    if (!std::isfinite(config.render_scale) || config.render_scale < 0.5f || config.render_scale > 2.0f) {
+        return failValidation(errorMessage, "render_scale must be finite and between 0.5 and 2.0");
+    }
+
     if (errorMessage) {
         errorMessage->clear();
     }

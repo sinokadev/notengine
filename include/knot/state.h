@@ -89,6 +89,11 @@ struct EngineConfig {
      *  @details Allocates cubemap-array GPU storage (`glTexImage3D`) when point shadows are allocated; cannot be
      *           changed at runtime without recreating shadow resources. Requires >= 1 and <= GL_MAX_CUBE_MAP_TEXTURE_SIZE. */
     unsigned int point_shadow_res = 512;
+
+    /** @brief Internal scene render resolution multiplier for resolution-scale SSAA/upscaling.
+     *  @details Values > 1.0 render offscreen targets at higher resolution and downsample to the default framebuffer
+     *           with linear filtering. Requires finite value in [0.5, 2.0]; internal dimensions are clamped to GL_MAX_TEXTURE_SIZE. */
+    float render_scale = 1.0f;
 };
 
 /**

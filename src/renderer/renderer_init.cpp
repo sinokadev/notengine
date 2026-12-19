@@ -93,6 +93,9 @@ VoidResult Renderer::initGLContext(GLADloadfunc loadProc) {
     dirShadowRes = config.dir_shadow_res;
     dirShadowCascadeCount = config.dir_shadow_cascade_count;
     pointShadowRes = config.point_shadow_res;
+    maxTextureSizeLimit = maxTextureSize;
+    renderScale = config.render_scale;
+    updateRenderResolution();
 
     auto shaderInit = ShaderManager::get().init();
     if (!shaderInit) {
@@ -520,7 +523,7 @@ VoidResult Renderer::initScreenSpaceTargets() {
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    resizeSSAOTargets(framebufferWidth, framebufferHeight);
+    resizeSSAOTargets(renderWidth, renderHeight);
 
     // Set texture units and upload the kernel once during initialization.
     ssaoShader->use();
@@ -600,7 +603,7 @@ VoidResult Renderer::initPostProcessTargets() {
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    if (!resizePostProcessTargets(framebufferWidth, framebufferHeight)) {
+    if (!resizePostProcessTargets(renderWidth, renderHeight)) {
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create post-process targets"));
     }
 
@@ -770,6 +773,10 @@ void Renderer::shutdown() {
     particleInstances.clear();
 
     ShaderManager::get().shutdown();
+    renderWidth = 1;
+    renderHeight = 1;
+    renderScale = 1.0f;
+    maxTextureSizeLimit = 0;
     initialized = false;
 }
 

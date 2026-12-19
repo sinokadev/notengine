@@ -305,6 +305,26 @@ public:
         return pointShadowRes;
     }
 
+    /** @brief Sets the internal scene render resolution scale in [0.5, 2.0].
+     *  @details Recomputes internal render dimensions (clamped to GL_MAX_TEXTURE_SIZE) and resizes offscreen targets when initialized.
+     *  @return InvalidArgument for non-finite or out-of-range scales, or OpenGLError if target resizing fails. */
+    VoidResult setRenderScale(float scale);
+
+    /** @brief Returns the active internal render resolution scale multiplier. */
+    float getRenderScale() const {
+        return renderScale;
+    }
+
+    /** @brief Returns the active internal offscreen render width in pixels. */
+    int getRenderWidth() const {
+        return renderWidth;
+    }
+
+    /** @brief Returns the active internal offscreen render height in pixels. */
+    int getRenderHeight() const {
+        return renderHeight;
+    }
+
 private:
     Renderer() = default;
 
@@ -331,6 +351,7 @@ private:
     void renderSSR(Scene& scene, float aspectRatio, bool ssgiRadianceAvailable);
     void resizeSSAOTargets(int width, int height);
     bool resizePostProcessTargets(int width, int height);
+    void updateRenderResolution();
     void renderHeightFog(Scene& scene, float aspectRatio);
     VoidResult renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
 
@@ -490,6 +511,10 @@ private:
 
     int framebufferWidth = 1;
     int framebufferHeight = 1;
+    int renderWidth = 1;
+    int renderHeight = 1;
+    float renderScale = 1.0f;
+    int maxTextureSizeLimit = 0;
     Scene* activeScene = nullptr;
 };
 } // namespace knot

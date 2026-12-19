@@ -52,7 +52,7 @@ void cycleToneMapMode() {
     std::cout << "[Info] Tonemap mode: " << toneMapModeName(knot::runtime_settings.tonemap_mode) << '\n';
 }
 
-enum class AntiAliasingMode : int { SMAA = 0, FXAA = 1, Disabled = 2 };
+enum class AntiAliasingMode : int { SMAA = 0, FXAA = 1, SSAA = 2, Disabled = 3 };
 
 const char* antiAliasingModeName(AntiAliasingMode mode) {
     switch (mode) {
@@ -60,6 +60,8 @@ const char* antiAliasingModeName(AntiAliasingMode mode) {
         return "SMAA";
     case AntiAliasingMode::FXAA:
         return "FXAA";
+    case AntiAliasingMode::SSAA:
+        return "SSAA (2x)";
     case AntiAliasingMode::Disabled:
         return "Disabled";
     }
@@ -69,6 +71,11 @@ const char* antiAliasingModeName(AntiAliasingMode mode) {
 void applyAntiAliasingMode(AntiAliasingMode mode) {
     (void)knot::post::disableSmaa();
     (void)knot::post::disableFxaa();
+
+    const float scale = (mode == AntiAliasingMode::SSAA) ? 2.0f : 1.0f;
+    if (const auto res = knot::Renderer::get().setRenderScale(scale); !res) {
+        std::cerr << "[Error] Failed to set render scale: " << res.error().message << '\n';
+    }
 
     if (mode == AntiAliasingMode::SMAA) {
         if (const auto res = knot::post::enableSmaa(); !res) {
@@ -80,7 +87,8 @@ void applyAntiAliasingMode(AntiAliasingMode mode) {
         }
     }
 
-    std::cout << "[Info] AA mode: " << antiAliasingModeName(mode) << '\n';
+    std::cout << "[Info] AA mode: " << antiAliasingModeName(mode) << " (" << knot::Renderer::get().getRenderWidth() << "x"
+              << knot::Renderer::get().getRenderHeight() << ")\n";
 }
 
 } // namespace
@@ -160,7 +168,7 @@ int main() {
     };
 
     const auto cycleAAMode = [&]() {
-        const int next = (static_cast<int>(aaMode) + 1) % 3;
+        const int next = (static_cast<int>(aaMode) + 1) % 4;
         setAAMode(static_cast<AntiAliasingMode>(next));
     };
 
@@ -260,6 +268,11 @@ int main() {
                 }
 
                 if (ev.key == knot::ScanCode::NUM_3) {
+                    setAAMode(AntiAliasingMode::SSAA);
+                    ev.handled = true;
+                }
+
+                if (ev.key == knot::ScanCode::NUM_4) {
                     setAAMode(AntiAliasingMode::Disabled);
                     ev.handled = true;
                 }
@@ -339,7 +352,9 @@ int main() {
         knot::utility::drawText(12, 200, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
         if (knot::utility::drawButton(windowHandle, 12, 220, "Cycle tonemap (T)"))
             cycleToneMapMode();
-        knot::utility::drawText(12, 252, std::string("AA: ") + antiAliasingModeName(aaMode) + " (M / 1:SMAA 2:FXAA 3:OFF)");
+        knot::utility::drawText(12, 252,
+                                std::string("AA: ") + antiAliasingModeName(aaMode) + " [" + std::to_string(knot::Renderer::get().getRenderWidth()) +
+                                    "x" + std::to_string(knot::Renderer::get().getRenderHeight()) + "] (M / 1:SMAA 2:FXAA 3:SSAA 4:OFF)");
         if (knot::utility::drawButton(windowHandle, 12, 272, "Cycle AA (M)"))
             cycleAAMode();
     });
