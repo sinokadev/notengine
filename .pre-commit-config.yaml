@@ -5,4 +5,4 @@ repos:
         name: Format and stage changed C++ files
         entry: "bash -c 'FORMAT_FILES=\"$(printf \"%s\\n\" \"$@\")\" make format && git add -- \"$@\"' --"
         language: system
-        files: '^(demo|src|include/knot|shaders)/.*\.(cpp|h|frag|vert)$'
+        files: '^(demo|src|include/knot|shaders|tests)/.*\.(cpp|h|frag|vert)$'

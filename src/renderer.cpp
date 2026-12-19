@@ -2226,6 +2226,10 @@ VoidResult Renderer::removePostProcessPass(const IPostProcessPass* pass) {
 }
 
 VoidResult Renderer::removePostProcessShader(const std::shared_ptr<Shader>& shader) {
+    if (!shader) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Post-process shader is null"));
+    }
+
     const auto removePass = [&shader](std::vector<PostProcessPass>& passes) {
         const auto pass = std::find_if(passes.begin(), passes.end(), [&shader](const PostProcessPass& registered) {
             return !registered.customPass && registered.shader == shader;

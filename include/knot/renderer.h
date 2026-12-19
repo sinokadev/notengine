@@ -215,7 +215,7 @@ public:
                                   const std::string& key = {});
     /** @brief Removes and shuts down a previously registered custom post-processing pass.
      *  @param pass Pass instance previously registered through addPostProcessPass().
-     *  @return NotFound if the pass is null or not registered.
+     *  @return InvalidArgument if the pass is null, or NotFound if it is not registered.
      *  @see addPostProcessPass() */
     VoidResult removePostProcessPass(const IPostProcessPass* pass);
     /** @brief Finds a registered custom pass by its optional key.
@@ -223,7 +223,7 @@ public:
      *  @return The pass instance, or nullptr when no keyed pass matches. */
     IPostProcessPass* findPostProcessPass(const std::string& key);
     /** @brief Removes the first matching registered post-processing shader.
-     *  @return NotFound if no matching shader is registered.
+     *  @return InvalidArgument if the shader is null, or NotFound if no matching shader is registered.
      *  @see addPostProcessShader()
      *  @see clearPostProcessShaders() */
     VoidResult removePostProcessShader(const std::shared_ptr<Shader>& shader);

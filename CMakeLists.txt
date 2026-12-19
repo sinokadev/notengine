@@ -172,9 +172,34 @@ endforeach()
 add_custom_target(notengine_demos DEPENDS ${NOTENGINE_DEMO_TARGETS})
 
 enable_testing()
-add_executable(error_contract_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/error_contract.cpp")
-target_link_libraries(error_contract_test PRIVATE notengine)
-add_test(NAME error_contract COMMAND error_contract_test)
+set(NOTENGINE_TEST_TARGETS "")
+
+function(notengine_add_test test_name source_file test_label)
+    add_executable(${test_name}_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/${source_file}")
+    target_link_libraries(${test_name}_test PRIVATE notengine)
+    add_test(NAME ${test_name} COMMAND ${test_name}_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(${test_name} PROPERTIES LABELS "${test_label}")
+    list(APPEND NOTENGINE_TEST_TARGETS ${test_name}_test)
+    set(NOTENGINE_TEST_TARGETS "${NOTENGINE_TEST_TARGETS}" PARENT_SCOPE)
+endfunction()
+
+# Pure-CPU unit tests
+notengine_add_test(error_contract error_contract.cpp cpu)
+notengine_add_test(timers timers.cpp cpu)
+notengine_add_test(camera camera.cpp cpu)
+notengine_add_test(camera_tracking camera_tracking.cpp cpu)
+notengine_add_test(particle_system particle_system.cpp cpu)
+notengine_add_test(transform_and_managers transform_and_managers.cpp cpu)
+notengine_add_test(state_and_input state_and_input.cpp cpu)
+notengine_add_test(mesh_and_post mesh_and_post.cpp cpu)
+
+# Tests requiring an OpenGL 4.3 context
+notengine_add_test(group group.cpp gl)
+notengine_add_test(submesh submesh.cpp gl)
+notengine_add_test(seno_gltf seno_gltf.cpp gl)
+notengine_add_test(point_shadows point_shadows.cpp gl)
+
+add_custom_target(notengine_tests DEPENDS ${NOTENGINE_TEST_TARGETS})
 
 # Install configuration
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")

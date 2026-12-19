@@ -10,7 +10,7 @@ format:
 			[ -z "$$file" ] || clang-format -i "$$file" || exit $$?; \
 		done; \
 	else \
-		git diff --name-only -z --diff-filter=ACMR HEAD -- demo src include/knot shaders | xargs -0 -r clang-format -i; \
+		git diff --name-only -z --diff-filter=ACMR HEAD -- demo src include/knot shaders tests | xargs -0 -r clang-format -i; \
 	fi
 
 all:
