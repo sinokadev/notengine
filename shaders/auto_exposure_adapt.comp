@@ -1,0 +1,92 @@
+#version 430 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 1) buffer HistogramBuffer {
+    uint bins[256];
+};
+
+layout(std430, binding = 2) buffer ExposureBuffer {
+    float adaptedExposure;
+    float targetExposure;
+    float averageLuminance;
+    uint validPixelCount;
+};
+
+uniform float u_MinLogLum;
+uniform float u_LogLumRange;
+uniform float u_DeltaTime;
+uniform float u_MinExposure;
+uniform float u_MaxExposure;
+uniform float u_AdaptSpeed;
+uniform float u_Compensation;
+uniform float u_LowPercent;
+uniform float u_HighPercent;
+uniform int u_ResetAdaptation;
+
+shared uint sharedCounts[256];
+
+void main() {
+    uint idx = gl_LocalInvocationIndex;
+    uint count = bins[idx];
+    bins[idx] = 0u;
+
+    // Bin 0 holds zero/near-black pixels; exclude them from the log-luminance average.
+    sharedCounts[idx] = (idx == 0u) ? 0u : count;
+    barrier();
+
+    if (idx != 0u) {
+        return;
+    }
+
+    float nonBlackTotal = 0.0;
+    for (uint i = 1u; i < 256u; ++i) {
+        nonBlackTotal += float(sharedCounts[i]);
+    }
+
+    float avgLogLum = u_MinLogLum;
+    if (nonBlackTotal > 0.0) {
+        float lowCutoff = nonBlackTotal * clamp(u_LowPercent, 0.0, 0.49);
+        float highCutoff = nonBlackTotal * clamp(u_HighPercent, 0.51, 1.0);
+
+        float cumulative = 0.0;
+        float weightedSum = 0.0;
+        float weightTotal = 0.0;
+        float allSum = 0.0;
+
+        for (uint i = 1u; i < 256u; ++i) {
+            float binCount = float(sharedCounts[i]);
+            float binLogLum = u_MinLogLum + ((float(i) - 1.0) / 254.0) * u_LogLumRange;
+            allSum += binCount * binLogLum;
+
+            float binStart = cumulative;
+            float binEnd = cumulative + binCount;
+            cumulative = binEnd;
+
+            float overlap = max(0.0, min(binEnd, highCutoff) - max(binStart, lowCutoff));
+            if (overlap > 0.0) {
+                weightedSum += overlap * binLogLum;
+                weightTotal += overlap;
+            }
+        }
+
+        avgLogLum = (weightTotal > 0.0) ? (weightedSum / weightTotal) : (allSum / nonBlackTotal);
+    }
+
+    float avgLum = max(exp2(avgLogLum), 1e-4);
+    float rawTarget = (0.18 * max(u_Compensation, 0.0)) / avgLum;
+    float target = clamp(rawTarget, u_MinExposure, u_MaxExposure);
+
+    float prevAdapted = adaptedExposure;
+    float nextAdapted = target;
+    if (u_ResetAdaptation == 0 && !isnan(prevAdapted) && !isinf(prevAdapted) && prevAdapted > 0.0) {
+        float adaptFactor = clamp(1.0 - exp(-max(u_DeltaTime, 0.0) * max(u_AdaptSpeed, 0.0)), 0.0, 1.0);
+        nextAdapted = mix(prevAdapted, target, adaptFactor);
+    }
+    nextAdapted = clamp(nextAdapted, u_MinExposure, u_MaxExposure);
+
+    adaptedExposure = nextAdapted;
+    targetExposure = target;
+    averageLuminance = avgLum;
+    validPixelCount = uint(nonBlackTotal);
+}

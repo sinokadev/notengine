@@ -2,6 +2,8 @@
 
 #include <vector>
 #include <array>
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -154,8 +156,24 @@ public:
     /** @brief Releases renderer-owned GPU resources. Safe to call repeatedly. */
     void shutdown();
     /** @brief Sets the OpenGL viewport for a new frame.
-     *  Does nothing for non-positive framebuffer dimensions. */
-    void beginFrame(int framebufferWidth, int framebufferHeight);
+     *  Does nothing for non-positive framebuffer dimensions.
+     *  @param deltaTime Optional frame delta time in seconds; negative measures wall-clock time. */
+    void beginFrame(int framebufferWidth, int framebufferHeight, float deltaTime = -1.0f);
+
+    /** @brief Readout snapshot of the histogram auto-exposure pass. */
+    struct AutoExposureDebugInfo {
+        float adaptedExposure = 1.0f;
+        float targetExposure = 1.0f;
+        float averageLuminance = 0.18f;
+        uint32_t validPixelCount = 0;
+    };
+
+    /** @brief Returns the latest auto-exposure debug readout (previous completed frame). */
+    AutoExposureDebugInfo getAutoExposureDebugInfo() const;
+    /** @brief Returns the latest adapted exposure multiplier. */
+    float getAdaptedExposure() const;
+    /** @brief Returns the latest target exposure multiplier. */
+    float getTargetExposure() const;
     /** @brief Saves the current scene as a PNG, rerendering when the requested resolution differs.
      *  @return Success or a capture/save error. */
     VoidResult saveScreenshot(const std::string& path, int width, int height);
@@ -443,6 +461,23 @@ private:
 
     std::shared_ptr<Shader> pointShadowShader;
     std::shared_ptr<Shader> dirShadowShader;
+
+    bool initAutoExposure();
+    void shutdownAutoExposure();
+    void runAutoExposure(GLuint inputHdrTexture);
+
+    GLuint autoExposureHistogramProgram = 0;
+    GLuint autoExposureAdaptProgram = 0;
+    GLuint autoExposureHistogramSSBO = 0;
+    GLuint autoExposureStateSSBO = 0;
+    bool autoExposureReady = false;
+    bool autoExposureHasHistory = false;
+    bool autoExposureWasEnabled = false;
+    bool capturingScreenshot = false;
+    float frameDeltaTime = 0.016f;
+    std::chrono::steady_clock::time_point lastFrameTimestamp{};
+    bool hasFrameTimestamp = false;
+    AutoExposureDebugInfo autoExposureDebug{};
 
     int framebufferWidth = 1;
     int framebufferHeight = 1;

@@ -16,6 +16,7 @@
 #include <knot/manager.h>
 #include <knot/state.h>
 #include <knot/utility/cubemap_baker.h>
+#include "GeneratedShaders.h"
 
 #ifdef _WIN32
 #define STBIW_WINDOWS_UTF8
@@ -638,6 +639,8 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glGenFramebuffers(1, &pointDepthFBO);
     glGenTextures(1, &pointDepthMap);
 
+    initAutoExposure();
+
     return {};
 }
 
@@ -645,6 +648,7 @@ void Renderer::shutdown() {
     // Custom passes may own GL resources, so release them even when the renderer
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
+    shutdownAutoExposure();
 
     if (!initialized) {
         ShaderManager::get().shutdown();
@@ -942,9 +946,21 @@ bool Renderer::generateBRDFLUT() {
     return true;
 }
 
-void Renderer::beginFrame(int fbWidth, int fbHeight) {
+void Renderer::beginFrame(int fbWidth, int fbHeight, float deltaTime) {
     if (fbWidth <= 0 || fbHeight <= 0)
         return;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (deltaTime >= 0.0f && std::isfinite(deltaTime)) {
+        frameDeltaTime = std::clamp(deltaTime, 0.0f, 0.25f);
+    } else if (hasFrameTimestamp) {
+        const float elapsed = std::chrono::duration<float>(now - lastFrameTimestamp).count();
+        frameDeltaTime = std::isfinite(elapsed) ? std::clamp(elapsed, 0.0f, 0.25f) : 0.016f;
+    } else {
+        frameDeltaTime = 0.016f;
+    }
+    lastFrameTimestamp = now;
+    hasFrameTimestamp = true;
 
     framebufferWidth = fbWidth;
     framebufferHeight = fbHeight;
@@ -952,6 +968,193 @@ void Renderer::beginFrame(int fbWidth, int fbHeight) {
     resizeSSAOTargets(fbWidth, fbHeight);
 
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+}
+
+Renderer::AutoExposureDebugInfo Renderer::getAutoExposureDebugInfo() const {
+    return autoExposureDebug;
+}
+
+float Renderer::getAdaptedExposure() const {
+    return autoExposureDebug.adaptedExposure;
+}
+
+float Renderer::getTargetExposure() const {
+    return autoExposureDebug.targetExposure;
+}
+
+namespace {
+GLuint compileComputeProgram(const char* source, const char* label) {
+    GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
+    if (shader == 0) {
+        return 0;
+    }
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint success = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (!success) {
+        GLint logLen = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLen);
+        std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
+        glGetShaderInfoLog(shader, logLen, nullptr, infoLog.data());
+        std::cerr << "[Error] Compute shader compile failed (" << label << "): " << infoLog << '\n';
+        glDeleteShader(shader);
+        return 0;
+    }
+
+    GLuint program = glCreateProgram();
+    glAttachShader(program, shader);
+    glLinkProgram(program);
+    glDeleteShader(shader);
+
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        GLint logLen = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLen);
+        std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
+        glGetProgramInfoLog(program, logLen, nullptr, infoLog.data());
+        std::cerr << "[Error] Compute program link failed (" << label << "): " << infoLog << '\n';
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
+constexpr float kAutoExposureMinLogLum = -10.0f;
+constexpr float kAutoExposureLogLumRange = 16.0f; // [-10, +6] EV
+constexpr float kAutoExposureLowPercent = 0.08f;  // Trim bottom 8%
+constexpr float kAutoExposureHighPercent = 0.92f; // Trim top 8%
+} // namespace
+
+bool Renderer::initAutoExposure() {
+    shutdownAutoExposure();
+
+    autoExposureHistogramProgram = compileComputeProgram(Shaders::auto_exposure_histogram_comp, "auto_exposure_histogram.comp");
+    autoExposureAdaptProgram = compileComputeProgram(Shaders::auto_exposure_adapt_comp, "auto_exposure_adapt.comp");
+    if (autoExposureHistogramProgram == 0 || autoExposureAdaptProgram == 0) {
+        shutdownAutoExposure();
+        return false;
+    }
+
+    std::array<uint32_t, 256> zeros{};
+    glGenBuffers(1, &autoExposureHistogramSSBO);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureHistogramSSBO);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(zeros.size() * sizeof(uint32_t)), zeros.data(), GL_DYNAMIC_COPY);
+
+    autoExposureDebug = AutoExposureDebugInfo{};
+    glGenBuffers(1, &autoExposureStateSSBO);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug, GL_DYNAMIC_COPY);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+
+    autoExposureReady = true;
+    autoExposureHasHistory = false;
+    autoExposureWasEnabled = false;
+    return true;
+}
+
+void Renderer::shutdownAutoExposure() {
+    const bool hasContext = (glfwGetCurrentContext() != nullptr);
+    if (autoExposureHistogramProgram != 0) {
+        if (hasContext) {
+            glDeleteProgram(autoExposureHistogramProgram);
+        }
+        autoExposureHistogramProgram = 0;
+    }
+    if (autoExposureAdaptProgram != 0) {
+        if (hasContext) {
+            glDeleteProgram(autoExposureAdaptProgram);
+        }
+        autoExposureAdaptProgram = 0;
+    }
+    if (autoExposureHistogramSSBO != 0) {
+        if (hasContext) {
+            glDeleteBuffers(1, &autoExposureHistogramSSBO);
+        }
+        autoExposureHistogramSSBO = 0;
+    }
+    if (autoExposureStateSSBO != 0) {
+        if (hasContext) {
+            glDeleteBuffers(1, &autoExposureStateSSBO);
+        }
+        autoExposureStateSSBO = 0;
+    }
+    autoExposureReady = false;
+    autoExposureHasHistory = false;
+    autoExposureWasEnabled = false;
+    hasFrameTimestamp = false;
+    autoExposureDebug = AutoExposureDebugInfo{};
+}
+
+void Renderer::runAutoExposure(GLuint inputHdrTexture) {
+    if (!autoExposureReady || inputHdrTexture == 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return;
+    }
+
+    // Read back previous completed frame's exposure state without stalling the current dispatch.
+    if (autoExposureHasHistory) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    const float manualExp = sanitizeNonNegative(runtime_settings.exposure, 1.0f);
+    const float minExp = sanitizeNonNegative(runtime_settings.auto_exposure_min, 0.25f);
+    const float maxExp = std::max(minExp, sanitizeNonNegative(runtime_settings.auto_exposure_max, 4.0f));
+    const float adaptSpeed = sanitizeNonNegative(runtime_settings.auto_exposure_speed, 2.0f);
+    const float compensation = sanitizeNonNegative(runtime_settings.exposure_compensation, 1.0f);
+
+    // When transitioning from manual back to auto, seed adapted exposure from manual exposure.
+    const bool resetAdaptation = !autoExposureHasHistory;
+    if (!autoExposureWasEnabled && autoExposureHasHistory) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(float)), &manualExp);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    // Clear the 256-bin histogram buffer on the GPU.
+    const GLuint zero = 0u;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureHistogramSSBO);
+    glClearBufferData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, autoExposureHistogramSSBO);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
+
+    // Pass 1: Build log2-luminance 256-bin histogram from linear HDR input.
+    glUseProgram(autoExposureHistogramProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, inputHdrTexture);
+    glUniform1i(glGetUniformLocation(autoExposureHistogramProgram, "u_InputTex"), 0);
+    glUniform2i(glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution"), framebufferWidth, framebufferHeight);
+    glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
+    glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_InvLogLumRange"), 1.0f / kAutoExposureLogLumRange);
+
+    const GLuint groupsX = static_cast<GLuint>((framebufferWidth + 15) / 16);
+    const GLuint groupsY = static_cast<GLuint>((framebufferHeight + 15) / 16);
+    glDispatchCompute(groupsX, groupsY, 1u);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    // Pass 2: Trimmed weighted log-luminance average & exponential temporal adaptation.
+    glUseProgram(autoExposureAdaptProgram);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LogLumRange"), kAutoExposureLogLumRange);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_DeltaTime"), frameDeltaTime);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinExposure"), minExp);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MaxExposure"), maxExp);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_AdaptSpeed"), adaptSpeed);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_Compensation"), compensation);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LowPercent"), kAutoExposureLowPercent);
+    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_HighPercent"), kAutoExposureHighPercent);
+    glUniform1i(glGetUniformLocation(autoExposureAdaptProgram, "u_ResetAdaptation"), resetAdaptation ? 1 : 0);
+
+    glDispatchCompute(1u, 1u, 1u);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    autoExposureHasHistory = true;
+    autoExposureWasEnabled = true;
 }
 
 VoidResult Renderer::saveScreenshot(const std::string& path, int width, int height) {
@@ -1057,7 +1260,9 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
             glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             if (captureSucceeded) {
+                capturingScreenshot = true;
                 auto sceneResult = renderScene(*activeScene, static_cast<float>(width) / static_cast<float>(height));
+                capturingScreenshot = false;
                 captureSucceeded = static_cast<bool>(sceneResult);
                 if (!sceneResult) {
                     captureError = sceneResult.error();
@@ -2481,6 +2686,8 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
             glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
             glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
         }
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
         glActiveTexture(static_cast<GLenum>(previousActiveTexture));
     };
 
@@ -2531,12 +2738,28 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         nextTarget = 1 - nextTarget;
     }
 
+    const bool useAutoExposure = runtime_settings.auto_exposure && autoExposureReady;
+    if (useAutoExposure) {
+        if (!capturingScreenshot) {
+            runAutoExposure(currentInputTexture);
+        }
+    } else {
+        autoExposureWasEnabled = false;
+        const float manualExp = sanitizeNonNegative(runtime_settings.exposure, 1.0f);
+        autoExposureDebug.adaptedExposure = manualExp;
+        autoExposureDebug.targetExposure = manualExp;
+    }
+
     const auto drawToneMap = [&](GLuint targetFramebuffer) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
         glViewport(0, 0, framebufferWidth, framebufferHeight);
+        if (autoExposureReady) {
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
+        }
         toneMapShader->use();
         toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
         toneMapShader->set("u_Exposure", sanitizeNonNegative(runtime_settings.exposure, 1.0f));
+        toneMapShader->set("u_AutoExposure", useAutoExposure ? 1 : 0);
         toneMapShader->set("u_TonemapMode", static_cast<int>(runtime_settings.tonemap_mode));
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
         glBindTexture(GL_TEXTURE_2D, currentInputTexture);

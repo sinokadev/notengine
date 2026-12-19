@@ -30,6 +30,14 @@ void testValidateEngineConfig() {
     require(knot::validateEngineConfig(knot::EngineConfig{}, &error), "default EngineConfig should be valid");
     require(error.empty(), "validateEngineConfig should clear errorMessage on success");
 
+    const knot::RuntimeSettings defaults;
+    require(defaults.exposure == 1.0f, "default exposure should be 1.0f");
+    require(defaults.auto_exposure, "default auto_exposure should be true");
+    require(defaults.auto_exposure_min == 0.25f, "default auto_exposure_min should be 0.25f");
+    require(defaults.auto_exposure_max == 4.0f, "default auto_exposure_max should be 4.0f");
+    require(defaults.auto_exposure_speed == 2.0f, "default auto_exposure_speed should be 2.0f");
+    require(defaults.exposure_compensation == 1.0f, "default exposure_compensation should be 1.0f");
+
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
     const unsigned int overIntMax = static_cast<unsigned int>(std::numeric_limits<int>::max()) + 1u;

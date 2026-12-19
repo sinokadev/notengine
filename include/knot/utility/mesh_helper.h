@@ -16,6 +16,13 @@ struct GLTFParseResult {
     std::vector<std::shared_ptr<Light>> lights;
 };
 
+/** @brief Result of loading an FBX scene.
+ *  @warning Experimental temporary feature. API and behavior may change or be removed. */
+struct FBXParseResult {
+    std::vector<std::shared_ptr<Object>> objects;
+    std::vector<std::shared_ptr<Light>> lights;
+};
+
 /** @brief Calculates orthogonalized vertex tangents for indexed triangles.
  *  @pre @p indices is a multiple of three and all indices are valid. */
 void calculateMeshTangents(std::vector<Vertex>& vertices, const std::vector<unsigned int>& indices);
@@ -83,4 +90,11 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
  *  @param pbrShader PBR shader assigned to every created material.
  *  @return A list of Objects preserving the scene node hierarchy, or empty on failure. */
 GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shader> pbrShader);
+
+/** @brief Loads an FBX (.fbx) file as Objects and Lights using ufbx.
+ *  @warning Experimental temporary feature. API and behavior may change or be removed.
+ *  @param filePath Absolute or relative path to the .fbx file.
+ *  @param pbrShader PBR shader assigned to every created material.
+ *  @return Loaded Objects and Lights, or empty on failure. */
+FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader> pbrShader);
 } // namespace knot

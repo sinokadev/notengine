@@ -1,0 +1,41 @@
+#version 430 core
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, binding = 1) buffer HistogramBuffer {
+    uint bins[256];
+};
+
+uniform sampler2D u_InputTex;
+uniform ivec2 u_Resolution;
+uniform float u_MinLogLum;
+uniform float u_InvLogLumRange;
+
+shared uint localHistogram[256];
+
+void main() {
+    uint localIdx = gl_LocalInvocationIndex;
+    localHistogram[localIdx] = 0u;
+    barrier();
+
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x < u_Resolution.x && pixel.y < u_Resolution.y) {
+        vec3 color = max(texelFetch(u_InputTex, pixel, 0).rgb, vec3(0.0));
+        float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+
+        if (!isnan(lum) && !isinf(lum)) {
+            uint bin = 0u;
+            if (lum > 1e-5) {
+                float normLogLum = clamp((log2(lum) - u_MinLogLum) * u_InvLogLumRange, 0.0, 1.0);
+                bin = uint(normLogLum * 254.0 + 1.0);
+            }
+            atomicAdd(localHistogram[bin], 1u);
+        }
+    }
+
+    barrier();
+
+    if (localHistogram[localIdx] > 0u) {
+        atomicAdd(bins[localIdx], localHistogram[localIdx]);
+    }
+}

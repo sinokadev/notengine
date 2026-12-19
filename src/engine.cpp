@@ -87,7 +87,7 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
         }
     });
 
-    Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight());
+    Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight(), deltaTime);
 
     window.enableVsync();
     initialized = true;
@@ -103,7 +103,7 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
         glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight());
+        Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight(), deltaTime);
         utility::drawLoadingSplash(window.getFramebufferWidth(), window.getFramebufferHeight());
 
         window.loop();
@@ -204,7 +204,7 @@ void Engine::update() {
 VoidResult Engine::render() {
     glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight());
+    Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight(), deltaTime);
     auto renderResult = Renderer::get().renderScene(*scene, getAspectRatio());
     if (!renderResult) {
         return renderResult;

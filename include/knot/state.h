@@ -211,6 +211,21 @@ struct RuntimeSettings {
     /** @brief Exposure multiplier applied once during final tone mapping. */
     float exposure = 1.0f;
 
+    /** @brief Enables histogram-based automatic exposure (eye adaptation). */
+    bool auto_exposure = true;
+
+    /** @brief Minimum allowed exposure multiplier (prevents over-brightening dark areas). */
+    float auto_exposure_min = 0.25f;
+
+    /** @brief Maximum allowed exposure multiplier (prevents crushing bright scenes). */
+    float auto_exposure_max = 4.0f;
+
+    /** @brief Adaptation speed when moving from bright to dark or vice versa. */
+    float auto_exposure_speed = 2.0f;
+
+    /** @brief Key value / exposure bias applied on top of auto exposure. */
+    float exposure_compensation = 1.0f;
+
     /** @brief Tone mapping operator applied in the final tone-map pass. */
     ToneMapMode tonemap_mode = ToneMapMode::Neutral;
 

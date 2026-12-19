@@ -6,6 +6,14 @@ out vec4 FragColor;
 uniform sampler2D u_InputTex;
 uniform float u_Exposure;
 uniform int u_TonemapMode;
+uniform int u_AutoExposure;
+
+layout(std430, binding = 2) readonly buffer ExposureBuffer {
+    float adaptedExposure;
+    float targetExposure;
+    float averageLuminance;
+    uint validPixelCount;
+};
 
 // 0: ACES (Narkowicz)
 vec3 toneMapACES(vec3 color) {
@@ -203,7 +211,8 @@ vec3 toneMapSoftLegacy(vec3 color) {
 void main() {
     vec4 hdr = texture(u_InputTex, v_TexCoord);
 
-    vec3 exposed = max(hdr.rgb * u_Exposure, vec3(0.0));
+    float activeExposure = (u_AutoExposure != 0) ? adaptedExposure : u_Exposure;
+    vec3 exposed = max(hdr.rgb * activeExposure, vec3(0.0));
 
     vec3 mapped;
 

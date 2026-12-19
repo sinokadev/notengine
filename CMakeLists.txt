@@ -82,14 +82,14 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
 # Sources (CONFIGURE_DEPENDS 추가하여 파일 추가 감지)
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "src/*.cpp")
-list(APPEND SOURCES "library/gl.c" "library/miniaudio.c")
+list(APPEND SOURCES "library/gl.c" "library/miniaudio.c" "${ufbx_SOURCE_DIR}/ufbx.c")
 
 add_library(notengine STATIC ${SOURCES})
 
 # Shader embedding setup
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(GENERATED_HEADER "${CMAKE_CURRENT_BINARY_DIR}/GeneratedShaders.h")
-file(GLOB_RECURSE SHADER_FILES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl" "${SHADER_DIR}/*.vert" "${SHADER_DIR}/*.frag")
+file(GLOB_RECURSE SHADER_FILES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl" "${SHADER_DIR}/*.vert" "${SHADER_DIR}/*.frag" "${SHADER_DIR}/*.comp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SHADER_FILES})
 
 function(embed_shaders_to_header input_files output_header)
@@ -134,8 +134,10 @@ target_include_directories(notengine PUBLIC
 )
 
 # miniaudio.c is used only as a file decoder; keep its header private.
+# ufbx is used only by the experimental temporary FBX loader; keep its header private.
 target_include_directories(notengine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include/miniaudio
+    ${ufbx_SOURCE_DIR}
 )
 
 # Link dependencies
@@ -197,12 +199,14 @@ notengine_add_test(particle_system particle_system.cpp cpu)
 notengine_add_test(transform_and_managers transform_and_managers.cpp cpu)
 notengine_add_test(state_and_input state_and_input.cpp cpu)
 notengine_add_test(mesh_and_post mesh_and_post.cpp cpu)
+notengine_add_test(fbx_loader fbx_loader.cpp cpu)
 
 # Tests requiring an OpenGL 4.3 context
 notengine_add_test(group group.cpp gl)
 notengine_add_test(submesh submesh.cpp gl)
 notengine_add_test(seno_gltf seno_gltf.cpp gl)
 notengine_add_test(point_shadows point_shadows.cpp gl)
+notengine_add_test(auto_exposure auto_exposure.cpp gl)
 
 add_custom_target(notengine_tests DEPENDS ${NOTENGINE_TEST_TARGETS})
 

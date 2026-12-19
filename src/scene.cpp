@@ -864,4 +864,49 @@ VoidResult Scene::loadGLTF(const std::string& path) {
 
     return {};
 }
+
+VoidResult Scene::loadFBX(const std::string& path) {
+    auto shader = ShaderManager::get().getShader("pbrShader");
+    if (!shader) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "FBX: pbrShader not found in ShaderManager"));
+    }
+
+    FBXParseResult result = loadSceneFBX(path, shader);
+    if (result.objects.empty() && result.lights.empty()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "FBX: No objects or lights loaded from: " + path));
+    }
+
+    std::vector<unsigned int> registeredObjects;
+    registeredObjects.reserve(result.objects.size());
+    std::vector<unsigned int> registeredLights;
+    registeredLights.reserve(result.lights.size());
+    auto rollback = [&]() {
+        for (unsigned int id : registeredObjects) {
+            objectManager.removeObject(id);
+        }
+        for (unsigned int id : registeredLights) {
+            lightManager.removeLight(id);
+        }
+    };
+
+    for (auto& obj : result.objects) {
+        auto reg = objectManager.registerObject(obj);
+        if (!reg) {
+            rollback();
+            return std::unexpected(reg.error());
+        }
+        registeredObjects.push_back(*reg);
+    }
+
+    for (auto& light : result.lights) {
+        auto reg = lightManager.registerLight(light);
+        if (!reg) {
+            rollback();
+            return std::unexpected(reg.error());
+        }
+        registeredLights.push_back(*reg);
+    }
+
+    return {};
+}
 } // namespace knot

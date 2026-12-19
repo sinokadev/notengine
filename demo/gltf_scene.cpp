@@ -192,6 +192,12 @@ int main() {
                     ev.handled = true;
                 }
 
+                if (ev.key == knot::ScanCode::U) {
+                    knot::runtime_settings.auto_exposure = !knot::runtime_settings.auto_exposure;
+                    std::cout << "[Info] Auto Exposure: " << (knot::runtime_settings.auto_exposure ? "ON\n" : "OFF\n");
+                    ev.handled = true;
+                }
+
                 if (ev.key == knot::ScanCode::T) {
                     cycleToneMapMode();
                     ev.handled = true;
@@ -258,10 +264,19 @@ int main() {
         knot::utility::drawText(12, 72, "Reflection probe: " + std::string(knot::runtime_settings.reflection_probe ? "ON (P)" : "OFF (P)"));
         knot::utility::drawText(12, 92, "Probe intensity: " + std::to_string(knot::runtime_settings.reflection_probe_intensity));
         knot::utility::drawSlider(windowHandle, 12, 112, 192, knot::runtime_settings.reflection_probe_intensity, 0.0f, 2.0f);
-        knot::utility::drawText(12, 136, "Exposure: " + std::to_string(knot::runtime_settings.exposure));
-        knot::utility::drawSlider(windowHandle, 12, 156, 192, knot::runtime_settings.exposure, 0.1f, 4.0f);
-        knot::utility::drawText(12, 180, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
-        if (knot::utility::drawButton(windowHandle, 12, 200, "Cycle tonemap (T)"))
+        const auto ae = knot::Renderer::get().getAutoExposureDebugInfo();
+        knot::utility::drawText(12, 136,
+                                "AutoExp: " + std::string(knot::runtime_settings.auto_exposure ? "ON (U)" : "OFF (U)") +
+                                    " | Adapted: " + std::to_string(ae.adaptedExposure) + " | Target: " + std::to_string(ae.targetExposure));
+        if (knot::runtime_settings.auto_exposure) {
+            knot::utility::drawText(12, 156, "Exp Comp: " + std::to_string(knot::runtime_settings.exposure_compensation));
+            knot::utility::drawSlider(windowHandle, 12, 176, 192, knot::runtime_settings.exposure_compensation, 0.1f, 3.0f);
+        } else {
+            knot::utility::drawText(12, 156, "Exposure: " + std::to_string(knot::runtime_settings.exposure));
+            knot::utility::drawSlider(windowHandle, 12, 176, 192, knot::runtime_settings.exposure, 0.1f, 4.0f);
+        }
+        knot::utility::drawText(12, 200, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
+        if (knot::utility::drawButton(windowHandle, 12, 220, "Cycle tonemap (T)"))
             cycleToneMapMode();
     });
 
