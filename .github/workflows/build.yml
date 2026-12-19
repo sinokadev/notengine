@@ -9,6 +9,7 @@ jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 50
     env:
       CC: gcc-14
       CXX: g++-14
@@ -82,6 +83,7 @@ jobs:
   windows-vs2022:
     name: Windows / VS2022
     runs-on: windows-2022
+    timeout-minutes: 50
 
     steps:
       - name: Checkout
@@ -110,6 +112,7 @@ jobs:
   windows-vs2026:
     name: Windows / VS2026
     runs-on: windows-2025-vs2026
+    timeout-minutes: 50
 
     steps:
       - name: Checkout

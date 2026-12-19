@@ -22,7 +22,8 @@ unsigned int addCaster(knot::Scene& scene, float x) {
 
     auto light = std::make_shared<knot::PbrPointLight>(glm::vec3(x, 0.0f, 2.0f));
     light->radius = 3.0f;
-    scene.getLightManager().registerLight(light);
+    auto lightResult = scene.getLightManager().registerLight(light);
+    require(static_cast<bool>(lightResult), "Failed to register point light");
     auto result = scene.getObjectManager().registerObject(object);
     return result ? *result : 0;
 }

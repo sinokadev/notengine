@@ -114,7 +114,8 @@ void testObjectManagerAndTransformGroup() {
     // New member does not inherit earlier group transforms.
     auto late = std::make_shared<knot::Object>();
     late->position = glm::vec3(1.0f, 0.0f, 0.0f);
-    om.registerObject(late, "groupA");
+    const auto lateId = om.registerObject(late, "groupA");
+    require(static_cast<bool>(lateId), "registerObject(late) should succeed");
     require(nearVec3(glm::vec3(late->getWorldMatrix() * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)), glm::vec3(1.0f, 0.0f, 0.0f)),
             "new group member must not inherit prior transformGroup calls");
 

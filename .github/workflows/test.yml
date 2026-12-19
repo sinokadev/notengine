@@ -9,6 +9,7 @@ jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 50
     env:
       CC: gcc-14
       CXX: g++-14
@@ -44,11 +45,12 @@ jobs:
         run: cmake --build build/${{ matrix.preset }} --target notengine_tests
 
       - name: Run Tests
-        run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+        run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/${{ matrix.preset }} --timeout 60 --output-on-failure
 
   windows-vs2022:
     name: Windows / VS2022
     runs-on: windows-2022
+    timeout-minutes: 50
 
     steps:
       - name: Checkout
@@ -61,17 +63,18 @@ jobs:
         run: cmake --build build/vs2022 --config Debug --target notengine_tests
 
       - name: Run Tests (Debug)
-        run: ctest --test-dir build/vs2022 -C Debug -LE gl --output-on-failure
+        run: ctest --test-dir build/vs2022 -C Debug -LE gl --timeout 60 --output-on-failure
 
       - name: Build Tests (Release)
         run: cmake --build build/vs2022 --config Release --target notengine_tests
 
       - name: Run Tests (Release)
-        run: ctest --test-dir build/vs2022 -C Release -LE gl --output-on-failure
+        run: ctest --test-dir build/vs2022 -C Release -LE gl --timeout 60 --output-on-failure
 
   windows-vs2026:
     name: Windows / VS2026
     runs-on: windows-2025-vs2026
+    timeout-minutes: 50
 
     steps:
       - name: Checkout
@@ -84,10 +87,10 @@ jobs:
         run: cmake --build build/vs2026 --config Debug --target notengine_tests
 
       - name: Run Tests (Debug)
-        run: ctest --test-dir build/vs2026 -C Debug -LE gl --output-on-failure
+        run: ctest --test-dir build/vs2026 -C Debug -LE gl --timeout 60 --output-on-failure
 
       - name: Build Tests (Release)
         run: cmake --build build/vs2026 --config Release --target notengine_tests
 
       - name: Run Tests (Release)
-        run: ctest --test-dir build/vs2026 -C Release -LE gl --output-on-failure
+        run: ctest --test-dir build/vs2026 -C Release -LE gl --timeout 60 --output-on-failure

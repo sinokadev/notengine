@@ -72,6 +72,11 @@ configure_file(
     @ONLY
 )
 
+if(WIN32)
+    # Place fetched shared libraries (e.g., OpenAL32.dll) next to built demo/test executables.
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+
 # Find dependencies
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
