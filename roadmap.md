@@ -40,7 +40,7 @@
 - [ ] Volumetric 렌더링/레이마칭
 - [x] Post-processing
 - [x] Bloom
-- [ ] Godray
+- [x] Godray
 
 ### Anti-Aliasing 및 Temporal Rendering
 - [ ] MSAA
@@ -96,7 +96,7 @@
 - [ ] Dynamic Sky
 - [ ] Atmospheric Scattering
 - [ ] Volumetric Clouds
-- [ ] Height Fog
+- [x] Height Fog
 - [ ] Volumetric Fog
 - [ ] Water Rendering
 - [ ] Ocean Simulation
@@ -109,13 +109,13 @@
 - [ ] Depth of Field (DOF)
 - [ ] Motion Blur
 - [ ] Chromatic Aberration
-- [ ] Vignette
+- [x] Vignette
 - [ ] Color Grading
 - [ ] Film Grain
-- [ ] Auto Exposure
-- [ ] HDR Tonemapping 개선
+- [x] Auto Exposure
+- [x] HDR Tonemapping 개선
 - [ ] Lens Flare
-- [ ] Screen Space God Rays
+- [x] Screen Space God Rays
 - [ ] Sharpening Filter
 - [ ] Depth-based Outline
 
@@ -132,7 +132,7 @@
 - [ ] Meshlet Rendering
 - [ ] Virtual Geometry
 - [ ] Bindless Textures
-- [ ] GPU Particle Simulation
+- [x] GPU Particle Simulation
 - [ ] Compute Shader 기반 렌더링
 
 ### Advanced Rendering
@@ -167,14 +167,14 @@
 
 #### 파티클
 - [x] 파티클 시스템 (CPU 시뮬레이션)
-- [ ] 고도화된 파티클 시스템 (GPU 시뮬레이션 등)
+- [x] 고도화된 파티클 시스템 (GPU 시뮬레이션 등)
 
 #### 그래픽스 API
 - [ ] sokol-gfx (https://github.com/floooh/sokol)
 - [ ] Vulkan
 
 ### 기타 엔진 시스템
-- [ ] EXR 확장자 지원 (TinyEXR 사용) - 12월
+- [x] EXR 확장자 지원 (TinyEXR 사용) - 12월
 - [ ] GUI 시스템
 - [x] 빌드시 셰이더를 소스코드에 자동으로 포함하도록 하기(Cmake)
 - [x] Seno (ScEne format for NOt engine) 로딩
@@ -197,7 +197,7 @@
 - [x] Audio를 싱글톤으로 만들기
 - [x] resource manager(shader manager)를 싱글톤으로 바꾸기
 - [ ] API 다듬기 (리턴, 입력값 통일화, 변수 스타일 통일화 등)
-- [ ] renderer init 분리
+- [x] renderer init 분리
 - [ ] pbr.frag 매크로 등으로 쪼개기
 
 ### 문서화
@@ -214,7 +214,7 @@
 ### 기타 아이디어
 - [ ] 엔진 전체에서 하나의 내부 ID에 여러 문자열·정수 식별자를 매핑할 수 있는 통합 식별자 시스템
 - [x] 하드코딩된 상수들을 하나의 상태머신 헤더로 묶어서 설정하기 편하게 하기
-- [ ] Amazon Lumberyard Bistro 렌더링해보기
+- [x] Amazon Lumberyard Bistro 렌더링해보기
 - [ ] V-Sync 말고 제대로된 FPS 제한 만들기
 - [ ] Image/Texture 클래스 만들기, 이미지를 파일 경로로 불러오거나 GL 텍스쳐 아이디로 받는 부분들 텍스쳐 클래스 객체 포인터 받도록 수정
 - [ ] 텍스쳐 생성 함수들 텍스쳐 클래스 생성자같은 곳으로 옮기기
