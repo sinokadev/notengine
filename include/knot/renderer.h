@@ -402,6 +402,13 @@ private:
     bool ssrFullResolutionTargets = false;
     bool sceneColorHistoryValid = false;
 
+    VoidResult initGLContext(GLADloadfunc loadProc);
+    VoidResult initGeometry();
+    VoidResult initShaders();
+    VoidResult initShadowTargets();
+    VoidResult initScreenSpaceTargets();
+    VoidResult initPostProcessTargets();
+
     bool generateBRDFLUT();
 
     void ensureQuad();

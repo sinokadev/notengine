@@ -112,6 +112,41 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
         return {};
     }
 
+    if (auto result = initGLContext(loadProc); !result) {
+        return result;
+    }
+
+    if (auto result = initGeometry(); !result) {
+        shutdown();
+        return result;
+    }
+
+    if (auto result = initShaders(); !result) {
+        shutdown();
+        return result;
+    }
+
+    if (auto result = initShadowTargets(); !result) {
+        shutdown();
+        return result;
+    }
+
+    if (auto result = initScreenSpaceTargets(); !result) {
+        shutdown();
+        return result;
+    }
+
+    if (auto result = initPostProcessTargets(); !result) {
+        shutdown();
+        return result;
+    }
+
+    initialized = true;
+
+    return {};
+}
+
+VoidResult Renderer::initGLContext(GLADloadfunc loadProc) {
     const EngineConfig& config = getEngineConfig();
     std::string configError;
 
@@ -167,8 +202,6 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
         return shaderInit;
     }
 
-    initialized = true;
-
     // Set the baseline OpenGL state for scene rendering.
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_MULTISAMPLE);
@@ -177,26 +210,100 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glCullFace(GL_BACK);
 
+    return {};
+}
+
+VoidResult Renderer::initGeometry() {
     glGenBuffers(1, &lightSSBO);
     glGenBuffers(1, &instanceVBO);
 
-    // Create the skybox resources and precompute the BRDF lookup table.
     skyboxMesh = createCube();
-    auto skyboxSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/skybox.vert", getEngineRoot() + "shaders/skybox.frag");
-    auto skyboxShaderResult = ShaderManager::get().createInternalShader(skyboxSource, "internal.skybox");
-
-    if (!skyboxShaderResult) {
-        shutdown();
-        return std::unexpected(skyboxShaderResult.error());
-    }
-
-    skyboxShader = *skyboxShaderResult;
 
     if (!generateBRDFLUT()) {
-        shutdown();
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to generate BRDF LUT"));
     }
 
+    if (!initParticlePass()) {
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to initialize particle pass"));
+    }
+
+    return {};
+}
+
+VoidResult Renderer::initShaders() {
+    const auto loadShader = [](const std::string& vertPath, const std::string& fragPath, const char* name,
+                               std::shared_ptr<Shader>& outShader) -> VoidResult {
+        auto source = std::make_shared<ShaderSource>(getEngineRoot() + vertPath, getEngineRoot() + fragPath);
+        auto result = ShaderManager::get().createInternalShader(source, name);
+
+        if (!result) {
+            return std::unexpected(result.error());
+        }
+
+        outShader = *result;
+        return {};
+    };
+
+    if (auto result = loadShader("shaders/skybox.vert", "shaders/skybox.frag", "internal.skybox", skyboxShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/dir_shadow.vert", "shaders/dir_shadow.frag", "internal.dirShadow", dirShadowShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/point_shadow.vert", "shaders/point_shadow.frag", "internal.pointShadow", pointShadowShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/prepass.vert", "shaders/prepass.frag", "internal.prePass", prePassShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/ssao.vert", "shaders/ssao.frag", "internal.ssao", ssaoShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/ssao.vert", "shaders/ssao_blur.frag", "internal.ssaoBlur", ssaoBlurShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/ssao.vert", "shaders/ssgi.frag", "internal.ssgi", ssgiShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/ssao.vert", "shaders/ssgi_blur.frag", "internal.ssgiBlur", ssgiBlurShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/postprocess.vert", "shaders/ssgi_debug.frag", "internal.ssgiDebug", ssgiDebugShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/ssr.vert", "shaders/ssr.frag", "internal.ssr", ssrShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/ssr.vert", "shaders/ssr_blur.frag", "internal.ssrBlur", ssrBlurShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/postprocess.vert", "shaders/ssr_debug.frag", "internal.ssrDebug", ssrDebugShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/postprocess.vert", "shaders/height_fog.frag", "internal.heightFog", heightFogShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/postprocess.vert", "shaders/tonemap.frag", "internal.toneMap", toneMapShader); !result) {
+        return result;
+    }
+
+    return {};
+}
+
+VoidResult Renderer::initShadowTargets() {
     // Shadow Map
     glGenFramebuffers(1, &depthMapFBO);
 
@@ -263,7 +370,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glReadBuffer(GL_NONE);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        shutdown();
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Shadow framebuffer is not complete"));
     } else {
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -271,143 +378,13 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    // Create the shadow, pre-pass, and screen-space effect shaders.
-    auto dirShadowSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/dir_shadow.vert", getEngineRoot() + "shaders/dir_shadow.frag");
-    auto dirShadowShaderResult = ShaderManager::get().createInternalShader(dirShadowSource, "internal.dirShadow");
+    glGenFramebuffers(1, &pointDepthFBO);
+    glGenTextures(1, &pointDepthMap);
 
-    if (!dirShadowShaderResult) {
-        shutdown();
-        return std::unexpected(dirShadowShaderResult.error());
-    }
+    return {};
+}
 
-    dirShadowShader = *dirShadowShaderResult;
-
-    auto pointShadowSource =
-        std::make_shared<ShaderSource>(getEngineRoot() + "shaders/point_shadow.vert", getEngineRoot() + "shaders/point_shadow.frag");
-    auto pointShadowShaderResult = ShaderManager::get().createInternalShader(pointShadowSource, "internal.pointShadow");
-
-    if (!pointShadowShaderResult) {
-        shutdown();
-        return std::unexpected(pointShadowShaderResult.error());
-    }
-
-    pointShadowShader = *pointShadowShaderResult;
-
-    auto prePassSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/prepass.vert", getEngineRoot() + "shaders/prepass.frag");
-    auto prePassShaderResult = ShaderManager::get().createInternalShader(prePassSource, "internal.prePass");
-
-    if (!prePassShaderResult) {
-        shutdown();
-        return std::unexpected(prePassShaderResult.error());
-    }
-
-    prePassShader = *prePassShaderResult;
-
-    auto ssaoSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssao.frag");
-    auto ssaoShaderResult = ShaderManager::get().createInternalShader(ssaoSource, "internal.ssao");
-
-    if (!ssaoShaderResult) {
-        shutdown();
-        return std::unexpected(ssaoShaderResult.error());
-    }
-
-    ssaoShader = *ssaoShaderResult;
-
-    auto ssaoBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssao_blur.frag");
-    auto ssaoBlurShaderResult = ShaderManager::get().createInternalShader(ssaoBlurSource, "internal.ssaoBlur");
-
-    if (!ssaoBlurShaderResult) {
-        shutdown();
-        return std::unexpected(ssaoBlurShaderResult.error());
-    }
-
-    ssaoBlurShader = *ssaoBlurShaderResult;
-
-    auto ssgiSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssgi.frag");
-    auto ssgiShaderResult = ShaderManager::get().createInternalShader(ssgiSource, "internal.ssgi");
-
-    if (!ssgiShaderResult) {
-        shutdown();
-        return std::unexpected(ssgiShaderResult.error());
-    }
-
-    ssgiShader = *ssgiShaderResult;
-
-    auto ssgiBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssao.vert", getEngineRoot() + "shaders/ssgi_blur.frag");
-    auto ssgiBlurShaderResult = ShaderManager::get().createInternalShader(ssgiBlurSource, "internal.ssgiBlur");
-
-    if (!ssgiBlurShaderResult) {
-        shutdown();
-        return std::unexpected(ssgiBlurShaderResult.error());
-    }
-
-    ssgiBlurShader = *ssgiBlurShaderResult;
-
-    auto ssgiDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssgi_debug.frag");
-    auto ssgiDebugShaderResult = ShaderManager::get().createInternalShader(ssgiDebugSource, "internal.ssgiDebug");
-
-    if (!ssgiDebugShaderResult) {
-        shutdown();
-        return std::unexpected(ssgiDebugShaderResult.error());
-    }
-
-    ssgiDebugShader = *ssgiDebugShaderResult;
-
-    auto ssrSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssr.vert", getEngineRoot() + "shaders/ssr.frag");
-    auto ssrShaderResult = ShaderManager::get().createInternalShader(ssrSource, "internal.ssr");
-
-    if (!ssrShaderResult) {
-        shutdown();
-        return std::unexpected(ssrShaderResult.error());
-    }
-
-    ssrShader = *ssrShaderResult;
-
-    auto ssrBlurSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/ssr.vert", getEngineRoot() + "shaders/ssr_blur.frag");
-    auto ssrBlurShaderResult = ShaderManager::get().createInternalShader(ssrBlurSource, "internal.ssrBlur");
-
-    if (!ssrBlurShaderResult) {
-        shutdown();
-        return std::unexpected(ssrBlurShaderResult.error());
-    }
-
-    ssrBlurShader = *ssrBlurShaderResult;
-
-    auto ssrDebugSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/ssr_debug.frag");
-    auto ssrDebugShaderResult = ShaderManager::get().createInternalShader(ssrDebugSource, "internal.ssrDebug");
-
-    if (!ssrDebugShaderResult) {
-        shutdown();
-        return std::unexpected(ssrDebugShaderResult.error());
-    }
-
-    ssrDebugShader = *ssrDebugShaderResult;
-
-    auto heightFogSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/height_fog.frag");
-    auto heightFogShaderResult = ShaderManager::get().createInternalShader(heightFogSource, "internal.heightFog");
-
-    if (!heightFogShaderResult) {
-        shutdown();
-        return std::unexpected(heightFogShaderResult.error());
-    }
-
-    heightFogShader = *heightFogShaderResult;
-
-    auto toneMapSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/postprocess.vert", getEngineRoot() + "shaders/tonemap.frag");
-    auto toneMapShaderResult = ShaderManager::get().createInternalShader(toneMapSource, "internal.toneMap");
-
-    if (!toneMapShaderResult) {
-        shutdown();
-        return std::unexpected(toneMapShaderResult.error());
-    }
-
-    toneMapShader = *toneMapShaderResult;
-
-    if (!initParticlePass()) {
-        shutdown();
-        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to initialize particle pass"));
-    }
-
+VoidResult Renderer::initScreenSpaceTargets() {
     // Create the view-space normal and depth target.
     glGenFramebuffers(1, &prePassFBO);
     glGenTextures(1, &prePassTexture);
@@ -446,7 +423,8 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glDrawBuffers(2, prePassDrawBuffers);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "[Error] SSAO pre-pass framebuffer is not complete!\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSAO pre-pass framebuffer is not complete"));
     }
 
     const GLenum ssaoDrawBuffer = GL_COLOR_ATTACHMENT0;
@@ -466,6 +444,11 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSAO framebuffer is not complete"));
+    }
+
     glGenFramebuffers(1, &ssaoBlurFBO);
     glGenTextures(1, &ssaoBlurTexture);
 
@@ -480,6 +463,11 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoBlurTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSAO blur framebuffer is not complete"));
+    }
 
     // Allocate the scene radiance color and depth targets for SSGI.
     glGenFramebuffers(1, &ssgiRadianceFBO);
@@ -507,7 +495,8 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glDrawBuffers(1, &ssaoDrawBuffer);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "[Error] SSGI radiance framebuffer is not complete!\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSGI radiance framebuffer is not complete"));
     }
 
     // Allocate the raw SSGI output target.
@@ -527,7 +516,8 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glDrawBuffers(1, &ssaoDrawBuffer);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "[Error] SSGI framebuffer is not complete!\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSGI framebuffer is not complete"));
     }
 
     // Allocate the filtered SSGI output target.
@@ -547,7 +537,8 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glDrawBuffers(1, &ssaoDrawBuffer);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "[Error] SSGI blur framebuffer is not complete!\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSGI blur framebuffer is not complete"));
     }
 
     // Allocate half-resolution raw and blurred screen-space reflection targets.
@@ -566,6 +557,11 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssrTexture, 0);
     glDrawBuffers(1, &ssaoDrawBuffer);
 
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSR framebuffer is not complete"));
+    }
+
     glGenFramebuffers(1, &ssrBlurFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssrBlurFBO);
     glGenTextures(1, &ssrBlurTexture);
@@ -582,9 +578,61 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     glDrawBuffers(1, &ssaoDrawBuffer);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "[Error] SSR framebuffer targets are incomplete!\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SSR blur framebuffer is not complete"));
     }
 
+    // Build a deterministic hemisphere kernel and 4x4 rotation-noise tile.
+    std::mt19937 randomGenerator(0x5A17u);
+    std::uniform_real_distribution<float> randomUnit(0.0f, 1.0f);
+
+    for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
+        glm::vec3 sample(randomUnit(randomGenerator) * 2.0f - 1.0f, randomUnit(randomGenerator) * 2.0f - 1.0f, randomUnit(randomGenerator));
+        sample = glm::normalize(sample) * randomUnit(randomGenerator);
+
+        const float t = static_cast<float>(i) / static_cast<float>(ssaoKernel.size());
+        const float scale = glm::mix(0.1f, 1.0f, t * t);
+
+        ssaoKernel[i] = sample * scale;
+    }
+
+    std::array<glm::vec3, 16> noise{};
+
+    for (auto& value : noise) {
+        value = glm::vec3(randomUnit(randomGenerator) * 2.0f - 1.0f, randomUnit(randomGenerator) * 2.0f - 1.0f, 0.0f);
+    }
+
+    glGenTextures(1, &ssaoNoiseTexture);
+    glBindTexture(GL_TEXTURE_2D, ssaoNoiseTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, 4, 4, 0, GL_RGB, GL_FLOAT, noise.data());
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    resizeSSAOTargets(framebufferWidth, framebufferHeight);
+
+    // Set texture units and upload the kernel once during initialization.
+    ssaoShader->use();
+    ssaoShader->set("gNormalDepth", 0);
+    ssaoShader->set("noiseTexture", 1);
+    ssaoShader->set("sampleCount", static_cast<int>(ssaoKernel.size()));
+
+    for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
+        ssaoShader->set("samples[" + std::to_string(i) + "]", ssaoKernel[i]);
+    }
+
+    ssaoBlurShader->use();
+    ssaoBlurShader->set("ssaoInput", 0);
+    ssaoBlurShader->set("gNormalDepth", 1);
+
+    return {};
+}
+
+VoidResult Renderer::initPostProcessTargets() {
     // Allocate the scene color and depth targets used by post-processing.
     glGenFramebuffers(1, &sceneColorFBO);
     glGenTextures(1, &sceneColorTexture);
@@ -643,57 +691,11 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, postProcessTextures[i], 0);
     }
 
-    // Build a deterministic hemisphere kernel and 4x4 rotation-noise tile.
-    std::mt19937 randomGenerator(0x5A17u);
-    std::uniform_real_distribution<float> randomUnit(0.0f, 1.0f);
-
-    for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
-        glm::vec3 sample(randomUnit(randomGenerator) * 2.0f - 1.0f, randomUnit(randomGenerator) * 2.0f - 1.0f, randomUnit(randomGenerator));
-        sample = glm::normalize(sample) * randomUnit(randomGenerator);
-
-        const float t = static_cast<float>(i) / static_cast<float>(ssaoKernel.size());
-        const float scale = glm::mix(0.1f, 1.0f, t * t);
-
-        ssaoKernel[i] = sample * scale;
-    }
-
-    std::array<glm::vec3, 16> noise{};
-
-    for (auto& value : noise) {
-        value = glm::vec3(randomUnit(randomGenerator) * 2.0f - 1.0f, randomUnit(randomGenerator) * 2.0f - 1.0f, 0.0f);
-    }
-
-    glGenTextures(1, &ssaoNoiseTexture);
-    glBindTexture(GL_TEXTURE_2D, ssaoNoiseTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, 4, 4, 0, GL_RGB, GL_FLOAT, noise.data());
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    resizeSSAOTargets(framebufferWidth, framebufferHeight);
-
     if (!resizePostProcessTargets(framebufferWidth, framebufferHeight)) {
-        shutdown();
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create post-process targets"));
     }
-
-    // Set texture units and upload the kernel once during initialization.
-    ssaoShader->use();
-    ssaoShader->set("gNormalDepth", 0);
-    ssaoShader->set("noiseTexture", 1);
-    ssaoShader->set("sampleCount", static_cast<int>(ssaoKernel.size()));
-
-    for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
-        ssaoShader->set("samples[" + std::to_string(i) + "]", ssaoKernel[i]);
-    }
-
-    ssaoBlurShader->use();
-    ssaoBlurShader->set("ssaoInput", 0);
-    ssaoBlurShader->set("gNormalDepth", 1);
 
     heightFogShader->use();
     heightFogShader->set("u_SceneColorTex", 0);
@@ -701,9 +703,6 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
 
     toneMapShader->use();
     toneMapShader->set("u_InputTex", EngineConfig::post_process_input_texture_unit);
-
-    glGenFramebuffers(1, &pointDepthFBO);
-    glGenTextures(1, &pointDepthMap);
 
     initAutoExposure();
 
@@ -719,77 +718,86 @@ void Renderer::shutdown() {
     instanceGroups.clear();
     shadowGroups.clear();
 
-    if (!initialized) {
-        ShaderManager::get().shutdown();
-        return;
-    }
-
     const bool hasContext = (glfwGetCurrentContext() != nullptr);
 
-    if (lightSSBO != 0) {
-        if (hasContext) {
-            glDeleteBuffers(1, &lightSSBO);
+    const auto deleteBuffer = [hasContext](GLuint& handle) {
+        if (handle != 0) {
+            if (hasContext && glDeleteBuffers != nullptr) {
+                glDeleteBuffers(1, &handle);
+            }
+
+            handle = 0;
         }
+    };
 
-        lightSSBO = 0;
-    }
+    const auto deleteTexture = [hasContext](GLuint& handle) {
+        if (handle != 0) {
+            if (hasContext && glDeleteTextures != nullptr) {
+                glDeleteTextures(1, &handle);
+            }
 
-    if (instanceVBO != 0) {
-        if (hasContext) {
-            glDeleteBuffers(1, &instanceVBO);
+            handle = 0;
         }
+    };
 
-        instanceVBO = 0;
-    }
+    const auto deleteFramebuffer = [hasContext](GLuint& handle) {
+        if (handle != 0) {
+            if (hasContext && glDeleteFramebuffers != nullptr) {
+                glDeleteFramebuffers(1, &handle);
+            }
 
-    if (brdfLUTTexture != 0) {
-        if (hasContext) {
-            glDeleteTextures(1, &brdfLUTTexture);
+            handle = 0;
         }
+    };
 
-        brdfLUTTexture = 0;
+    const auto deleteVertexArray = [hasContext](GLuint& handle) {
+        if (handle != 0) {
+            if (hasContext && glDeleteVertexArrays != nullptr) {
+                glDeleteVertexArrays(1, &handle);
+            }
+
+            handle = 0;
+        }
+    };
+
+    deleteBuffer(lightSSBO);
+    deleteBuffer(instanceVBO);
+    deleteTexture(brdfLUTTexture);
+
+    deleteFramebuffer(prePassFBO);
+    deleteFramebuffer(ssaoFBO);
+    deleteFramebuffer(ssaoBlurFBO);
+    deleteFramebuffer(ssgiRadianceFBO);
+    deleteFramebuffer(ssgiFBO);
+    deleteFramebuffer(ssgiBlurFBO);
+    deleteFramebuffer(ssrFBO);
+    deleteFramebuffer(ssrBlurFBO);
+    deleteFramebuffer(sceneColorFBO);
+    deleteFramebuffer(heightFogFBO);
+
+    for (GLuint& framebuffer : postProcessFBOs) {
+        deleteFramebuffer(framebuffer);
     }
 
-    if (hasContext) {
-        glDeleteFramebuffers(1, &prePassFBO);
-        glDeleteFramebuffers(1, &ssaoFBO);
-        glDeleteFramebuffers(1, &ssaoBlurFBO);
-        glDeleteFramebuffers(1, &ssgiRadianceFBO);
-        glDeleteFramebuffers(1, &ssgiFBO);
-        glDeleteFramebuffers(1, &ssgiBlurFBO);
-        glDeleteFramebuffers(1, &ssrFBO);
-        glDeleteFramebuffers(1, &ssrBlurFBO);
-        glDeleteFramebuffers(1, &sceneColorFBO);
-        glDeleteFramebuffers(1, &heightFogFBO);
-        glDeleteFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
+    deleteTexture(prePassTexture);
+    deleteTexture(prePassRoughnessTexture);
+    deleteTexture(prePassDepth);
+    deleteTexture(ssaoTexture);
+    deleteTexture(ssaoBlurTexture);
+    deleteTexture(ssaoNoiseTexture);
+    deleteTexture(ssgiRadianceTexture);
+    deleteTexture(ssgiRadianceDepth);
+    deleteTexture(ssgiTexture);
+    deleteTexture(ssgiBlurTexture);
+    deleteTexture(ssrTexture);
+    deleteTexture(ssrBlurTexture);
+    deleteTexture(sceneColorTexture);
+    deleteTexture(sceneDepthTexture);
+    deleteTexture(heightFogTexture);
 
-        glDeleteTextures(1, &prePassTexture);
-        glDeleteTextures(1, &prePassRoughnessTexture);
-        glDeleteTextures(1, &prePassDepth);
-        glDeleteTextures(1, &ssaoTexture);
-        glDeleteTextures(1, &ssaoBlurTexture);
-        glDeleteTextures(1, &ssaoNoiseTexture);
-        glDeleteTextures(1, &ssgiRadianceTexture);
-        glDeleteTextures(1, &ssgiRadianceDepth);
-        glDeleteTextures(1, &ssgiTexture);
-        glDeleteTextures(1, &ssgiBlurTexture);
-        glDeleteTextures(1, &ssrTexture);
-        glDeleteTextures(1, &ssrBlurTexture);
-        glDeleteTextures(1, &sceneColorTexture);
-        glDeleteTextures(1, &sceneDepthTexture);
-        glDeleteTextures(1, &heightFogTexture);
-        glDeleteTextures(static_cast<GLsizei>(postProcessTextures.size()), postProcessTextures.data());
+    for (GLuint& texture : postProcessTextures) {
+        deleteTexture(texture);
     }
-
-    prePassFBO = prePassTexture = prePassRoughnessTexture = prePassDepth = ssaoFBO = ssaoTexture = ssaoBlurFBO = ssaoBlurTexture = ssaoNoiseTexture =
-        0;
-    ssgiRadianceFBO = ssgiRadianceTexture = ssgiRadianceDepth = ssgiFBO = ssgiTexture = ssgiBlurFBO = ssgiBlurTexture = 0;
-    ssrFBO = ssrTexture = ssrBlurFBO = ssrBlurTexture = 0;
-    sceneColorFBO = sceneColorTexture = sceneDepthTexture = 0;
-    heightFogFBO = heightFogTexture = 0;
-
-    postProcessFBOs.fill(0);
-    postProcessTextures.fill(0);
 
     ssaoWidth = ssaoHeight = 0;
     ssgiWidth = ssgiHeight = 0;
@@ -802,29 +810,25 @@ void Renderer::shutdown() {
     ssrTargetsReady = false;
     sceneColorHistoryValid = false;
 
-    if (quadVAO != 0) {
-        if (hasContext) {
-            glDeleteVertexArrays(1, &quadVAO);
-            glDeleteBuffers(1, &quadVBO);
-        }
+    deleteVertexArray(quadVAO);
+    deleteBuffer(quadVBO);
 
-        quadVAO = 0;
-        quadVBO = 0;
-    }
+    deleteFramebuffer(depthMapFBO);
+    deleteFramebuffer(pointDepthFBO);
 
-    if (hasContext) {
-        glDeleteFramebuffers(1, &depthMapFBO);
-        glDeleteFramebuffers(1, &pointDepthFBO);
+    deleteTexture(legacyDepthMapRaw);
+    deleteTexture(legacyDepthMap);
+    deleteTexture(depthMapRaw);
+    deleteTexture(depthMap);
+    deleteTexture(pointDepthMap);
 
-        glDeleteTextures(1, &legacyDepthMapRaw);
-        glDeleteTextures(1, &legacyDepthMap);
-        glDeleteTextures(1, &depthMapRaw);
-        glDeleteTextures(1, &depthMap);
-        glDeleteTextures(1, &pointDepthMap);
-    }
-
-    depthMapFBO = depthMap = depthMapRaw = legacyDepthMap = legacyDepthMapRaw = pointDepthFBO = pointDepthMap = 0;
     dirShadowRes = 0;
+    dirShadowCascadeCount = 0;
+    dirLightSpaceMatrices.fill(glm::mat4(1.0f));
+    dirShadowCascadeSplits.fill(0.0f);
+    dirShadowCascadeNear.fill(0.0f);
+    dirShadowCascadeFar.fill(0.0f);
+    dirShadowCascadeWidth.fill(0.0f);
     pointShadowRes = 0;
     pointShadowCount = 0;
     pointShadowCapacity = 0;
@@ -851,17 +855,9 @@ void Renderer::shutdown() {
     skyboxMesh.reset();
     skyboxShader.reset();
 
-    if (particleVAO != 0) {
-        if (hasContext) {
-            glDeleteVertexArrays(1, &particleVAO);
-            glDeleteBuffers(1, &particleQuadVBO);
-            glDeleteBuffers(1, &particleInstanceVBO);
-        }
-
-        particleVAO = 0;
-        particleQuadVBO = 0;
-        particleInstanceVBO = 0;
-    }
+    deleteVertexArray(particleVAO);
+    deleteBuffer(particleQuadVBO);
+    deleteBuffer(particleInstanceVBO);
 
     particleShader.reset();
     particleInstances.clear();
