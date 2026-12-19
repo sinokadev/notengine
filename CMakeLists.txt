@@ -82,7 +82,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
 # Sources (CONFIGURE_DEPENDS 추가하여 파일 추가 감지)
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "src/*.cpp")
-list(APPEND SOURCES "library/gl.c" "library/miniaudio.c")
+list(APPEND SOURCES "library/gl.c" "library/miniaudio.c" "${ufbx_SOURCE_DIR}/ufbx.c")
 
 add_library(notengine STATIC ${SOURCES})
 
@@ -134,8 +134,10 @@ target_include_directories(notengine PUBLIC
 )
 
 # miniaudio.c is used only as a file decoder; keep its header private.
+# ufbx is used only by the experimental temporary FBX loader; keep its header private.
 target_include_directories(notengine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include/miniaudio
+    ${ufbx_SOURCE_DIR}
 )
 
 # Link dependencies
@@ -197,6 +199,7 @@ notengine_add_test(particle_system particle_system.cpp cpu)
 notengine_add_test(transform_and_managers transform_and_managers.cpp cpu)
 notengine_add_test(state_and_input state_and_input.cpp cpu)
 notengine_add_test(mesh_and_post mesh_and_post.cpp cpu)
+notengine_add_test(fbx_loader fbx_loader.cpp cpu)
 
 # Tests requiring an OpenGL 4.3 context
 notengine_add_test(group group.cpp gl)
