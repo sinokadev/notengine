@@ -28,7 +28,7 @@ Not Engine is a code-first engine library. It aims to provide useful high-level 
 ## Before you start
 
 - For a small bug fix, question, or similarly focused task, use a GitHub issue.
-- For a substantial feature or refactor, read the relevant documents in `todo/` first. In particular, review [`todo/2026/11/0001.md`](todo/2026/11/0001.md) for the TODO process and [`todo/2026/11/0002.md`](todo/2026/11/0002.md) for the roadmap and design philosophy.
+- For a substantial feature or refactor, read the relevant documents in `todo/` first. In particular, review [`todo/2026/11/0001.md`](todo/2026/11/0001.md) for the TODO process, [`todo/2026/11/0002.md`](todo/2026/11/0002.md) for the roadmap and design philosophy, and [`todo/2026/12/0005.en.md`](todo/2026/12/0005.en.md) (Korean: [`todo/2026/12/0005.md`](todo/2026/12/0005.md)) for the method return-type and error-handling conventions.
 - If your substantial change has no existing TODO document, propose one before or with the implementation. Follow the format and lifecycle described in `todo/2026/11/0001.md`; TODO documents are numbered, retained, and are not deleted or renumbered. A TODO document submission commit must start with `todo:`.
 - Keep the change focused. Check existing APIs and documentation before introducing a new public API or changing behavior.
 
@@ -55,6 +55,7 @@ Run the relevant built demo or tool and exercise the behavior you changed. The `
 ## Code and documentation
 
 - Follow the formatting produced by `clang-format`; `make format` is required before submitting.
+- Follow the method return-type and error-handling conventions described in [`todo/2026/12/0005.en.md`](todo/2026/12/0005.en.md) when adding or modifying APIs.
 - Keep public headers under `include/knot/` and implementations under `src/` where appropriate. Add or update API documentation when changing a public interface.
 - Keep shader changes in `shaders/` and verify the affected rendering path in a demo when possible.
 - Reserve `shaders/post/` for effects that are currently implemented as a single post-processing pass through the public post-process API. Effects that require renderer-internal render targets, custom multi-pass pipelines, or other engine code (for example, bloom's mip chain or the renderer's height-fog pass) belong in `shaders/` alongside the other renderer shaders.
