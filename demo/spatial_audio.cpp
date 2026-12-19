@@ -250,7 +250,7 @@ int main() {
     });
 
     engine.setScene(scene);
-    const auto result = static_cast<bool>(engine.run());
+    const auto result = engine.run();
     audio.shutdown();
-    return result ? 0 : 1;
+    return result.exitCode();
 }

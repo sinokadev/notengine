@@ -268,6 +268,5 @@ int main() {
     engine.setStartupLoopCallback([&]() { knot::Renderer::get().captureReflectionProbe(scene); });
 
     engine.setScene(scene);
-    auto _runResult = engine.run();
-    return _runResult ? 0 : 1;
+    return engine.run().exitCode();
 }

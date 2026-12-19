@@ -59,7 +59,8 @@ int main() {
 
         const auto badProbeRes = scene.setReflectionProbe({0.0f, 0.0f, 0.0f}, {-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}, 100);
         require(!badProbeRes, "setReflectionProbe non-power-of-two resolution should fail");
-        require(badProbeRes.error().code == ErrorCode::InvalidArgument, "setReflectionProbe non-power-of-two resolution should return InvalidArgument");
+        require(badProbeRes.error().code == ErrorCode::InvalidArgument,
+                "setReflectionProbe non-power-of-two resolution should return InvalidArgument");
 
         const auto audioPlay = Audio::get().play("clip", "sfx");
         require(!audioPlay, "Audio::play before init should fail");
@@ -82,6 +83,10 @@ int main() {
         const Error error = make_error(ErrorCode::NotInitialized, "not ready");
         require(error.code == ErrorCode::NotInitialized, "make_error code mismatch");
         require(error.message == "not ready", "make_error message mismatch");
+
+        require(VoidResult{}.exitCode() == 0, "VoidResult success exitCode should be 0");
+        require(engineRun.exitCode() == 1, "Engine::run error exitCode should be 1");
+        require(VoidResult(std::unexpected(make_error(ErrorCode::InternalError, "boom"))).exitCode() == 1, "VoidResult failure exitCode should be 1");
     } catch (const std::exception& error) {
         std::cerr << "[FAIL] " << error.what() << '\n';
         return 1;

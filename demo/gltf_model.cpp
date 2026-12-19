@@ -129,6 +129,5 @@ int main() {
     });
 
     engine.setScene(scene);
-    auto _runResult = engine.run();
-    return _runResult ? 0 : 1;
+    return engine.run().exitCode();
 }
