@@ -649,6 +649,8 @@ void Renderer::shutdown() {
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
     shutdownAutoExposure();
+    instanceGroups.clear();
+    shadowGroups.clear();
 
     if (!initialized) {
         ShaderManager::get().shutdown();
@@ -2237,8 +2239,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     const auto pointLights = lightManager.getPointLights();
 
     // Group visible instances for the forward and shadow passes.
-    std::unordered_map<const Model*, std::vector<VisibleInstance>> instanceGroups;
-    std::unordered_map<const Model*, std::vector<VisibleInstance>> shadowGroups;
+    instanceGroups.clear();
+    shadowGroups.clear();
 
     const Frustum& frustum = camera.getFrustum(aspectRatio);
 

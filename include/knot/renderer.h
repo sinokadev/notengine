@@ -436,6 +436,8 @@ private:
     std::vector<const PbrPointLight*> shadowedPointLights;
     std::unordered_map<const PbrPointLight*, int> pointShadowLayerLookup;
     std::vector<GPUMovingPointLight> gpuPointLights;
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> instanceGroups;
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> shadowGroups;
 
     std::shared_ptr<Shader> particleShader;
 
