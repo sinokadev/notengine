@@ -164,7 +164,6 @@ VoidResult Engine::run() {
             callback();
         }
         window.loop();
-        setMakingMusic(true);
     }
 
     shutdown();

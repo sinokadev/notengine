@@ -465,7 +465,5 @@ int main(int argc, char** argv) {
 
     engine.setScene(scene);
 
-    engine.setMakingMusic(false);
-
     return engine.run().exitCode();
 }
