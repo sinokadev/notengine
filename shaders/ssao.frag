@@ -42,7 +42,7 @@ void main() {
         return;
     }
     vec3 normal = packedData.rgb / normalLength;
-    vec3 randomVector = texture(noiseTexture, TexCoords * screenSize / 4.0).xyz * 2.0 - 1.0;
+    vec3 randomVector = texture(noiseTexture, TexCoords * screenSize / 4.0).xyz;
     vec3 tangentCandidate = randomVector - normal * dot(randomVector, normal);
     if (dot(tangentCandidate, tangentCandidate) < 0.0001) {
         vec3 helper = abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);

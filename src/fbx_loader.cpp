@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -39,6 +40,33 @@ constexpr uint32_t kFourCcDxt1 = 0x31545844u; // "DXT1"
 constexpr uint32_t kFourCcDxt5 = 0x35545844u; // "DXT5"
 constexpr uint32_t kFourCcAti2 = 0x32495441u; // "ATI2"
 constexpr uint32_t kMaxDdsDimension = 1024u;
+constexpr uint32_t kMaxDdsRawDimension = 32768u;
+
+struct OwnedGlTexture {
+    unsigned int id = 0;
+
+    explicit OwnedGlTexture(unsigned int texId) : id(texId) {
+    }
+
+    ~OwnedGlTexture() {
+        if (id != 0 && glfwGetCurrentContext() != nullptr) {
+            glDeleteTextures(1, &id);
+        }
+    }
+
+    OwnedGlTexture(const OwnedGlTexture&) = delete;
+    OwnedGlTexture& operator=(const OwnedGlTexture&) = delete;
+};
+
+using OwnedTexturePtr = std::shared_ptr<OwnedGlTexture>;
+
+bool checkedMul(size_t a, size_t b, size_t& out) {
+    if (a != 0 && b > std::numeric_limits<size_t>::max() / a) {
+        return false;
+    }
+    out = a * b;
+    return true;
+}
 
 enum class TextureMode {
     AlbedoCutout,
@@ -159,44 +187,34 @@ uint64_t readU48LE(const uint8_t* p) {
     return v;
 }
 
-bool decodeDDSFile(const std::string& path, DecodedImage& out) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) {
-        return false;
-    }
-    const std::streamsize fileSize = file.tellg();
-    if (fileSize < 128) {
-        return false;
-    }
-    file.seekg(0, std::ios::beg);
-    std::vector<uint8_t> data(static_cast<size_t>(fileSize));
-    if (!file.read(reinterpret_cast<char*>(data.data()), fileSize)) {
+bool decodeDDSMemory(const uint8_t* rawData, size_t dataSize, DecodedImage& out) {
+    if (!rawData || dataSize < 128) {
         return false;
     }
 
-    if (readU32LE(data.data()) != kDdsMagic) {
+    if (readU32LE(rawData) != kDdsMagic) {
         return false;
     }
 
-    const uint32_t headerSize = readU32LE(data.data() + 4);
+    const uint32_t headerSize = readU32LE(rawData + 4);
     if (headerSize != 124) {
         return false;
     }
 
-    uint32_t height = readU32LE(data.data() + 12);
-    uint32_t width = readU32LE(data.data() + 16);
-    uint32_t mipCount = readU32LE(data.data() + 28);
-    if (width == 0 || height == 0) {
+    uint32_t height = readU32LE(rawData + 12);
+    uint32_t width = readU32LE(rawData + 16);
+    uint32_t mipCount = readU32LE(rawData + 28);
+    if (width == 0 || height == 0 || width > kMaxDdsRawDimension || height > kMaxDdsRawDimension) {
         return false;
     }
     if (mipCount == 0) {
         mipCount = 1;
     }
 
-    const uint32_t pfFlags = readU32LE(data.data() + 80);
-    const uint32_t fourCC = readU32LE(data.data() + 84);
-    const uint32_t rgbBitCount = readU32LE(data.data() + 88);
-    const uint32_t rMask = readU32LE(data.data() + 92);
+    const uint32_t pfFlags = readU32LE(rawData + 80);
+    const uint32_t fourCC = readU32LE(rawData + 84);
+    const uint32_t rgbBitCount = readU32LE(rawData + 88);
+    const uint32_t rMask = readU32LE(rawData + 92);
 
     size_t dataOffset = 128;
     const bool isCompressed = (pfFlags & kDdpfFourCC) != 0;
@@ -214,10 +232,11 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
         // Skip top mip levels when embedded mips exist so 2048x2048 Bistro maps decode at <= 1024x1024.
         uint32_t mipIdx = 0;
         while (mipIdx + 1 < mipCount && (width > kMaxDdsDimension || height > kMaxDdsDimension)) {
-            const size_t bx = std::max<size_t>(1, (width + 3) / 4);
-            const size_t by = std::max<size_t>(1, (height + 3) / 4);
-            const size_t mipBytes = bx * by * blockBytes;
-            if (dataOffset + mipBytes >= data.size()) {
+            const size_t bx = std::max<size_t>(1, (static_cast<size_t>(width) + 3u) / 4u);
+            const size_t by = std::max<size_t>(1, (static_cast<size_t>(height) + 3u) / 4u);
+            size_t blockCount = 0;
+            size_t mipBytes = 0;
+            if (!checkedMul(bx, by, blockCount) || !checkedMul(blockCount, blockBytes, mipBytes) || mipBytes >= dataSize - dataOffset) {
                 break;
             }
             dataOffset += mipBytes;
@@ -226,19 +245,24 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
             ++mipIdx;
         }
 
-        const size_t blocksX = std::max<size_t>(1, (width + 3) / 4);
-        const size_t blocksY = std::max<size_t>(1, (height + 3) / 4);
-        const size_t requiredBytes = blocksX * blocksY * blockBytes;
-        if (dataOffset + requiredBytes > data.size()) {
+        const size_t blocksX = std::max<size_t>(1, (static_cast<size_t>(width) + 3u) / 4u);
+        const size_t blocksY = std::max<size_t>(1, (static_cast<size_t>(height) + 3u) / 4u);
+        size_t blockCount = 0;
+        size_t requiredBytes = 0;
+        size_t pixelCount = 0;
+        size_t rgbaBytes = 0;
+        if (!checkedMul(blocksX, blocksY, blockCount) || !checkedMul(blockCount, blockBytes, requiredBytes) ||
+            requiredBytes > dataSize - dataOffset || !checkedMul(static_cast<size_t>(width), static_cast<size_t>(height), pixelCount) ||
+            !checkedMul(pixelCount, 4u, rgbaBytes)) {
             return false;
         }
 
         out.width = width;
         out.height = height;
         out.isBC5Normal = (fourCC == kFourCcAti2);
-        out.rgba.assign(static_cast<size_t>(width) * height * 4, 255);
+        out.rgba.assign(rgbaBytes, 255);
 
-        const uint8_t* src = data.data() + dataOffset;
+        const uint8_t* src = rawData + dataOffset;
         for (size_t by = 0; by < blocksY; ++by) {
             for (size_t bx = 0; bx < blocksX; ++bx) {
                 const uint8_t* block = src + (by * blocksX + bx) * blockBytes;
@@ -326,8 +350,10 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
     }
 
     if ((pfFlags & kDdpfRgb) != 0 && rgbBitCount == 32) {
-        const size_t requiredBytes = static_cast<size_t>(width) * height * 4;
-        if (dataOffset + requiredBytes > data.size()) {
+        size_t pixelCount = 0;
+        size_t requiredBytes = 0;
+        if (!checkedMul(static_cast<size_t>(width), static_cast<size_t>(height), pixelCount) || !checkedMul(pixelCount, 4u, requiredBytes) ||
+            requiredBytes > dataSize - dataOffset) {
             return false;
         }
         out.width = width;
@@ -335,7 +361,7 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
         out.isBC5Normal = false;
         out.rgba.resize(requiredBytes);
         const bool isBGRA = (rMask == 0x00FF0000u);
-        const uint8_t* src = data.data() + dataOffset;
+        const uint8_t* src = rawData + dataOffset;
         for (uint32_t y = 0; y < height; ++y) {
             const uint32_t dstY = height - 1 - y;
             for (uint32_t x = 0; x < width; ++x) {
@@ -360,6 +386,23 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
     return false;
 }
 
+bool decodeDDSFile(const std::string& path, DecodedImage& out) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) {
+        return false;
+    }
+    const std::streamsize fileSize = file.tellg();
+    if (fileSize < 128) {
+        return false;
+    }
+    file.seekg(0, std::ios::beg);
+    std::vector<uint8_t> data(static_cast<size_t>(fileSize));
+    if (!file.read(reinterpret_cast<char*>(data.data()), fileSize)) {
+        return false;
+    }
+    return decodeDDSMemory(data.data(), data.size(), out);
+}
+
 // ---------------------------------------------------------------------------
 // Case-insensitive texture resolver & cached GPU uploader
 // ---------------------------------------------------------------------------
@@ -369,46 +412,48 @@ public:
     explicit TextureRegistry(const fs::path& fbxDir) : fbxDir_(fbxDir) {
         indexDirectory(fbxDir);
         const fs::path texDir = fbxDir / "Textures";
-        if (fs::exists(texDir) && fs::is_directory(texDir)) {
+        std::error_code ec;
+        if (fs::exists(texDir, ec) && fs::is_directory(texDir, ec)) {
             indexDirectory(texDir);
         }
     }
 
-    unsigned int get(const ufbx_texture* tex, TextureMode mode) {
+    OwnedTexturePtr get(const ufbx_texture* tex, TextureMode mode) {
         if (!tex) {
-            return 0;
+            return nullptr;
         }
 
-        const std::string resolved = resolvePath(tex);
-        if (resolved.empty()) {
-            return 0;
+        const std::string key = resolveTextureKey(tex);
+        if (key.empty()) {
+            return nullptr;
         }
 
-        const std::string cacheKey = resolved + "#" + std::to_string(static_cast<int>(mode));
+        const std::string cacheKey = key + "#" + std::to_string(static_cast<int>(mode));
         if (auto it = glCache_.find(cacheKey); it != glCache_.end()) {
             return it->second;
         }
 
-        const DecodedImage* img = decodeCached(resolved);
+        const DecodedImage* img = decodeCached(tex, key);
         if (!img || img->width == 0 || img->height == 0 || img->rgba.empty()) {
-            glCache_.emplace(cacheKey, 0u);
-            return 0;
+            glCache_.emplace(cacheKey, nullptr);
+            return nullptr;
         }
 
         const unsigned int texId = upload(*img, mode);
-        glCache_.emplace(cacheKey, texId);
-        return texId;
+        OwnedTexturePtr owned = texId != 0 ? std::make_shared<OwnedGlTexture>(texId) : nullptr;
+        glCache_.emplace(cacheKey, owned);
+        return owned;
     }
 
     bool hasNonZeroChannel(const ufbx_texture* tex, int channel) {
         if (!tex || channel < 0 || channel >= 4) {
             return false;
         }
-        const std::string resolved = resolvePath(tex);
-        if (resolved.empty()) {
+        const std::string key = resolveTextureKey(tex);
+        if (key.empty()) {
             return false;
         }
-        const DecodedImage* img = decodeCached(resolved);
+        const DecodedImage* img = decodeCached(tex, key);
         if (!img || img->rgba.empty()) {
             return false;
         }
@@ -425,11 +470,11 @@ public:
         if (!tex) {
             return false;
         }
-        const std::string resolved = resolvePath(tex);
-        if (resolved.empty()) {
+        const std::string key = resolveTextureKey(tex);
+        if (key.empty()) {
             return false;
         }
-        const DecodedImage* img = decodeCached(resolved);
+        const DecodedImage* img = decodeCached(tex, key);
         if (!img || img->rgba.empty()) {
             return false;
         }
@@ -492,21 +537,53 @@ private:
         return {};
     }
 
-    const DecodedImage* decodeCached(const std::string& resolvedPath) {
-        if (auto it = cpuCache_.find(resolvedPath); it != cpuCache_.end()) {
+    std::string resolveTextureKey(const ufbx_texture* tex) const {
+        const std::string resolved = resolvePath(tex);
+        if (!resolved.empty()) {
+            return resolved;
+        }
+        if (tex && tex->content.data && tex->content.size > 0) {
+            return "embedded://" + std::to_string(reinterpret_cast<uintptr_t>(tex->content.data)) + ":" + std::to_string(tex->content.size);
+        }
+        return {};
+    }
+
+    const DecodedImage* decodeCached(const ufbx_texture* tex, const std::string& key) {
+        if (auto it = cpuCache_.find(key); it != cpuCache_.end()) {
             return &it->second;
         }
 
         DecodedImage img;
         bool ok = false;
-        if (hasDdsExtension(resolvedPath)) {
-            ok = decodeDDSFile(resolvedPath, img);
+        if (key.rfind("embedded://", 0) == 0) {
+            if (tex && tex->content.data && tex->content.size > 0) {
+                const auto* bytes = static_cast<const uint8_t*>(tex->content.data);
+                const size_t size = tex->content.size;
+                if (size >= 4 && readU32LE(bytes) == kDdsMagic) {
+                    ok = decodeDDSMemory(bytes, size, img);
+                } else if (size <= static_cast<size_t>(std::numeric_limits<int>::max())) {
+                    stbi_set_flip_vertically_on_load(true);
+                    int w = 0;
+                    int h = 0;
+                    int comp = 0;
+                    unsigned char* pixels = stbi_load_from_memory(bytes, static_cast<int>(size), &w, &h, &comp, 4);
+                    if (pixels && w > 0 && h > 0) {
+                        img.width = static_cast<uint32_t>(w);
+                        img.height = static_cast<uint32_t>(h);
+                        img.rgba.assign(pixels, pixels + static_cast<size_t>(w) * h * 4);
+                        stbi_image_free(pixels);
+                        ok = true;
+                    }
+                }
+            }
+        } else if (hasDdsExtension(key)) {
+            ok = decodeDDSFile(key, img);
         } else {
             stbi_set_flip_vertically_on_load(true);
             int w = 0;
             int h = 0;
             int comp = 0;
-            unsigned char* pixels = stbi_load(resolvedPath.c_str(), &w, &h, &comp, 4);
+            unsigned char* pixels = stbi_load(key.c_str(), &w, &h, &comp, 4);
             if (pixels && w > 0 && h > 0) {
                 img.width = static_cast<uint32_t>(w);
                 img.height = static_cast<uint32_t>(h);
@@ -517,11 +594,11 @@ private:
         }
 
         if (!ok) {
-            std::cerr << "[Warning] FBX: failed to decode texture: " << resolvedPath << '\n';
+            std::cerr << "[Warning] FBX: failed to decode texture: " << key << '\n';
             return nullptr;
         }
 
-        auto [it, inserted] = cpuCache_.emplace(resolvedPath, std::move(img));
+        auto [it, inserted] = cpuCache_.emplace(key, std::move(img));
         return &it->second;
     }
 
@@ -595,7 +672,7 @@ private:
     fs::path fbxDir_;
     std::unordered_map<std::string, std::string> basenameLookup_;
     std::unordered_map<std::string, DecodedImage> cpuCache_;
-    std::unordered_map<std::string, unsigned int> glCache_;
+    std::unordered_map<std::string, OwnedTexturePtr> glCache_;
 };
 
 // ---------------------------------------------------------------------------
@@ -662,22 +739,22 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
     const ufbx_texture* specTex = mat->fbx.specular_color.texture ? mat->fbx.specular_color.texture : mat->pbr.specular_color.texture;
 
     const TextureMode albedoMode = isGlass ? TextureMode::AlbedoTranslucent : TextureMode::AlbedoCutout;
-    const unsigned int albedoMap = textures.get(albedoTex, albedoMode);
-    const unsigned int normalMap = textures.get(normalTex, TextureMode::NormalRGB);
+    OwnedTexturePtr albedoOwner = textures.get(albedoTex, albedoMode);
+    OwnedTexturePtr normalOwner = textures.get(normalTex, TextureMode::NormalRGB);
 
     // Bistro convention: *_Specular.dds packs R=AO, G=Roughness, B=Metalness.
-    unsigned int aoMap = mat->pbr.ambient_occlusion.texture ? textures.get(mat->pbr.ambient_occlusion.texture, TextureMode::ChannelR) : 0u;
-    unsigned int roughnessMap = mat->pbr.roughness.texture ? textures.get(mat->pbr.roughness.texture, TextureMode::ChannelR) : 0u;
-    unsigned int metallicMap = mat->pbr.metalness.texture ? textures.get(mat->pbr.metalness.texture, TextureMode::ChannelR) : 0u;
+    OwnedTexturePtr aoOwner = mat->pbr.ambient_occlusion.texture ? textures.get(mat->pbr.ambient_occlusion.texture, TextureMode::ChannelR) : nullptr;
+    OwnedTexturePtr roughnessOwner = mat->pbr.roughness.texture ? textures.get(mat->pbr.roughness.texture, TextureMode::ChannelR) : nullptr;
+    OwnedTexturePtr metallicOwner = mat->pbr.metalness.texture ? textures.get(mat->pbr.metalness.texture, TextureMode::ChannelR) : nullptr;
 
     if (specTex) {
         // Bistro's *_Specular.dds files have an unbaked all-zero R channel; keep white AO fallback in that case.
-        if (aoMap == 0u && textures.hasNonZeroChannel(specTex, 0))
-            aoMap = textures.get(specTex, TextureMode::ChannelR);
-        if (roughnessMap == 0u)
-            roughnessMap = textures.get(specTex, TextureMode::ChannelG);
-        if (metallicMap == 0u)
-            metallicMap = textures.get(specTex, TextureMode::ChannelB);
+        if (!aoOwner && textures.hasNonZeroChannel(specTex, 0))
+            aoOwner = textures.get(specTex, TextureMode::ChannelR);
+        if (!roughnessOwner)
+            roughnessOwner = textures.get(specTex, TextureMode::ChannelG);
+        if (!metallicOwner)
+            metallicOwner = textures.get(specTex, TextureMode::ChannelB);
     }
 
     const float roughnessFactor = mat->pbr.roughness.has_value ? static_cast<float>(mat->pbr.roughness.value_real) : 0.6f;
@@ -697,8 +774,12 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
                              lowerName.find("banner") != std::string::npos || lowerName.find("awning") != std::string::npos;
     const bool doubleSided = ufbx_find_bool(&mat->props, "DoubleSided", false) || thinSurface || textures.hasPartialAlpha(albedoTex);
 
-    return std::make_shared<PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, albedoMap, metallicMap, roughnessMap, aoMap,
-                                         normalMap, opacity, 1.0f, doubleSided);
+    auto material = std::make_shared<PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, albedoOwner ? albedoOwner->id : 0u,
+                                                  metallicOwner ? metallicOwner->id : 0u, roughnessOwner ? roughnessOwner->id : 0u,
+                                                  aoOwner ? aoOwner->id : 0u, normalOwner ? normalOwner->id : 0u, opacity, 1.0f, doubleSided);
+    material->setTextureOwners(std::move(albedoOwner), std::move(metallicOwner), std::move(roughnessOwner), std::move(aoOwner),
+                               std::move(normalOwner));
+    return material;
 }
 
 std::shared_ptr<Mesh> buildMeshFromPart(const ufbx_mesh* fbxMesh, const ufbx_mesh_part& part) {

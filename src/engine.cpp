@@ -9,6 +9,10 @@
 
 namespace knot {
 
+namespace utility {
+void shutdownDebugUi();
+}
+
 Engine::~Engine() {
     shutdown();
 }
@@ -25,6 +29,7 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
 
     EngineConfigStore::instance = config;
     configActive = true;
+    shouldQuit = false;
 
     this->width = width;
     this->height = height;
@@ -38,6 +43,7 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
 
     auto windowResult = window.init(width, height, title);
     if (!windowResult) {
+        shutdown();
         return windowResult;
     }
 
@@ -62,6 +68,13 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
     window.setResizeCallback([this](int framebufferWidth, int framebufferHeight) {
         this->width = framebufferWidth;
         this->height = framebufferHeight;
+        if (this->eventCallback) {
+            knot::Event e;
+            e.type = knot::WindowResize;
+            e.width = framebufferWidth;
+            e.height = framebufferHeight;
+            this->eventCallback(e);
+        }
     });
 
     window.setKeyInputCallback([this](ScanCode code, KeyState action) {
@@ -160,13 +173,22 @@ VoidResult Engine::run() {
 }
 
 void Engine::shutdown() {
+    if (!initialized && !configActive && !scene) {
+        shouldQuit = false;
+        return;
+    }
+
     if (scene) {
         scene->shutdown();
         scene = nullptr;
     }
 
-    Renderer::get().shutdown();
-    ShaderManager::get().shutdown();
+    if (initialized) {
+        Renderer::get().shutdown();
+        ShaderManager::get().shutdown();
+        utility::shutdownDebugUi();
+        utility::shutdownLoadingSplash();
+    }
 
     eventCallback = nullptr;
     renderLoopCallback = nullptr;
@@ -177,6 +199,7 @@ void Engine::shutdown() {
     millisecondRemainder = 0.0f;
     deltaTimeMs = 0;
     lastFrame = 0.0;
+    shouldQuit = false;
 
     window.shutdown();
 
@@ -209,9 +232,15 @@ void Engine::update() {
 }
 
 VoidResult Engine::render() {
+    const int framebufferWidth = window.getFramebufferWidth();
+    const int framebufferHeight = window.getFramebufferHeight();
+    if (framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return {};
+    }
+
     glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight(), deltaTime);
+    Renderer::get().beginFrame(framebufferWidth, framebufferHeight, deltaTime);
     auto renderResult = Renderer::get().renderScene(*scene, getAspectRatio());
     if (!renderResult) {
         return renderResult;

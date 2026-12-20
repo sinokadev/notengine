@@ -78,7 +78,8 @@ void main() {
     vec2 endPixel = (endClip.xy / endClip.w * 0.5 + 0.5) * screenSize;
     vec2 deltaPixel = endPixel - startPixel;
     float maxAxisPixels = max(abs(deltaPixel.x), abs(deltaPixel.y));
-    int stepCount = max(1, int(ceil(maxAxisPixels * 1.5)));
+    const int kMaxSsrSteps = 256;
+    int stepCount = clamp(int(ceil(min(maxAxisPixels * 1.5, float(kMaxSsrSteps)))), 1, kMaxSsrSteps);
     float startDepth = -rayOrigin.z;
     float endDepth = -rayEnd.z;
     float invStartZ = 1.0 / max(startDepth, 0.0001);

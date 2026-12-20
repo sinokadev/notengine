@@ -24,6 +24,6 @@ void main() {
     }
 
     NormalDepth = vec4(normalize(ViewNormal), ViewDepth);
-    float roughness = hasRoughnessMap ? texture(material.roughnessMap, TexCoords).r * materialRoughness : materialRoughness;
+    float roughness = hasRoughnessMap ? texture(material.roughnessMap, TexCoords).r : materialRoughness;
     Roughness = clamp(roughness, 0.0, 1.0);
 }

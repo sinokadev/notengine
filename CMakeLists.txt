@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.25)
 
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/VERSION" NOTENGINE_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/VERSION")
@@ -82,9 +82,13 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
 # Sources (CONFIGURE_DEPENDS 추가하여 파일 추가 감지)
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "src/*.cpp")
-list(APPEND SOURCES "library/gl.c" "library/miniaudio.c" "${ufbx_SOURCE_DIR}/ufbx.c")
+list(APPEND SOURCES "library/gl.c" "library/miniaudio.c")
+if(NOT TARGET ufbx)
+    list(APPEND SOURCES "${ufbx_SOURCE_DIR}/ufbx.c")
+endif()
 
 add_library(notengine STATIC ${SOURCES})
+target_compile_features(notengine PUBLIC cxx_std_23)
 
 # Shader embedding setup
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
@@ -137,8 +141,12 @@ target_include_directories(notengine PUBLIC
 # ufbx is used only by the experimental temporary FBX loader; keep its header private.
 target_include_directories(notengine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include/miniaudio
-    ${ufbx_SOURCE_DIR}
 )
+if(TARGET ufbx)
+    target_link_libraries(notengine PRIVATE $<BUILD_INTERFACE:ufbx>)
+else()
+    target_include_directories(notengine PRIVATE ${ufbx_SOURCE_DIR})
+endif()
 
 # Link dependencies
 target_link_libraries(notengine PUBLIC

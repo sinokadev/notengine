@@ -36,6 +36,21 @@ void Mesh::setup() {
     }
     boundsCenter = (boundsMin + boundsMax) * 0.5f;
 
+    if (glfwGetCurrentContext() != nullptr) {
+        if (vao != 0) {
+            glDeleteVertexArrays(1, &vao);
+        }
+        if (vbo != 0) {
+            glDeleteBuffers(1, &vbo);
+        }
+        if (ebo != 0) {
+            glDeleteBuffers(1, &ebo);
+        }
+    }
+    vao = 0;
+    vbo = 0;
+    ebo = 0;
+
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vbo);
     glGenBuffers(1, &ebo);

@@ -33,6 +33,8 @@ public:
 
     /** @brief Creates an empty scene. */
     Scene();
+    Scene(const Scene&) = delete;
+    Scene& operator=(const Scene&) = delete;
     /** @brief Releases scene-owned objects, shaders, and environment textures. */
     ~Scene();
 

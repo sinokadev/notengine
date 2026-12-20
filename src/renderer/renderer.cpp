@@ -7,6 +7,7 @@
 
 #include <knot/manager.h>
 #include <knot/state.h>
+#include <knot/utility.h>
 
 #include "renderer_internal.h"
 
@@ -21,6 +22,10 @@ Renderer& Renderer::get() {
 
 Renderer::~Renderer() {
     shutdown();
+}
+
+unsigned int Renderer::bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
+    return knot::bakeHDRMapToCubemap(hdrTexture2D, size);
 }
 
 void Renderer::updateRenderResolution() {

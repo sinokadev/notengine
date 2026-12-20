@@ -67,6 +67,7 @@ find_dependency(glfw3 CONFIG REQUIRED)
 find_dependency(glm CONFIG REQUIRED)
 find_dependency(OpenGL REQUIRED)
 find_dependency(OpenAL REQUIRED)
+find_dependency(OpenEXR CONFIG REQUIRED)
 
 if(UNIX AND NOT APPLE)
     find_dependency(Threads REQUIRED)
@@ -78,6 +79,7 @@ target_link_libraries(notengine::notengine INTERFACE
     glfw
     glm::glm
     OpenAL::OpenAL
+    OpenEXR::OpenEXR
 )
 
 check_required_components(notengine)

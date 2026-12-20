@@ -408,38 +408,55 @@ VoidResult Audio::load(const std::string& path, const std::string& name) {
         return std::unexpected(make_error(ErrorCode::ParseFailed, message + ": " + path));
     }
 
-    ma_uint64 frameCount = 0;
-    result = ma_decoder_get_length_in_pcm_frames(&decoder, &frameCount);
-    if (result != MA_SUCCESS) {
-        const std::string message = describeMiniaudioError("Audio could not determine clip length", result);
-        ma_decoder_uninit(&decoder);
-        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, message + ": " + path));
-    }
-
-    if (frameCount == 0) {
-        ma_decoder_uninit(&decoder);
-        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Audio file contains no PCM frames: " + path));
-    }
-
     constexpr std::size_t bytesPerFrame = 2 * sizeof(std::int16_t);
     const auto maxBufferBytes = static_cast<std::uint64_t>(std::numeric_limits<ALsizei>::max());
-    if (frameCount > std::numeric_limits<std::size_t>::max() / bytesPerFrame || frameCount > maxBufferBytes / bytesPerFrame ||
-        sampleRate > static_cast<ma_uint32>(std::numeric_limits<ALsizei>::max())) {
+    const std::uint64_t maxFrames = std::min<std::uint64_t>(std::numeric_limits<std::size_t>::max() / bytesPerFrame, maxBufferBytes / bytesPerFrame);
+    if (sampleRate > static_cast<ma_uint32>(std::numeric_limits<ALsizei>::max())) {
         ma_decoder_uninit(&decoder);
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Audio file is too large to preload: " + path));
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Audio sample rate is too large to preload: " + path));
     }
 
-    std::vector<std::int16_t> samples(static_cast<std::size_t>(frameCount) * 2);
-    ma_uint64 framesRead = 0;
-    result = ma_decoder_read_pcm_frames(&decoder, samples.data(), frameCount, &framesRead);
+    std::vector<std::int16_t> samples;
+    ma_uint64 estimatedFrames = 0;
+    if (ma_decoder_get_length_in_pcm_frames(&decoder, &estimatedFrames) == MA_SUCCESS && estimatedFrames > 0) {
+        if (estimatedFrames > maxFrames) {
+            ma_decoder_uninit(&decoder);
+            return std::unexpected(make_error(ErrorCode::InvalidArgument, "Audio file is too large to preload: " + path));
+        }
+        samples.reserve(static_cast<std::size_t>(estimatedFrames) * 2);
+    }
+
+    constexpr ma_uint64 kChunkFrames = 4096;
+    std::vector<std::int16_t> chunk(static_cast<std::size_t>(kChunkFrames) * 2);
+    ma_uint64 totalFramesRead = 0;
+
+    while (true) {
+        ma_uint64 chunkRead = 0;
+        result = ma_decoder_read_pcm_frames(&decoder, chunk.data(), kChunkFrames, &chunkRead);
+        if (chunkRead > 0) {
+            if (chunkRead > maxFrames - totalFramesRead) {
+                ma_decoder_uninit(&decoder);
+                return std::unexpected(make_error(ErrorCode::InvalidArgument, "Audio file is too large to preload: " + path));
+            }
+            samples.insert(samples.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(chunkRead * 2));
+            totalFramesRead += chunkRead;
+        }
+        if (result == MA_AT_END || chunkRead == 0) {
+            break;
+        }
+        if (result != MA_SUCCESS) {
+            ma_decoder_uninit(&decoder);
+            return std::unexpected(make_error(ErrorCode::ParseFailed, describeMiniaudioError("Audio decode failed", result) + ": " + path));
+        }
+    }
+
     ma_decoder_uninit(&decoder);
-    if (result != MA_SUCCESS && result != MA_AT_END) {
-        return std::unexpected(make_error(ErrorCode::ParseFailed, describeMiniaudioError("Audio decode failed", result) + ": " + path));
-    }
 
-    if (framesRead == 0) {
+    if (totalFramesRead == 0) {
         return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Audio decoder produced no PCM frames: " + path));
     }
+
+    const ma_uint64 framesRead = totalFramesRead;
 
     std::vector<std::int16_t> monoSamples(static_cast<std::size_t>(framesRead));
     for (std::size_t frame = 0; frame < monoSamples.size(); ++frame) {

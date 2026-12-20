@@ -262,7 +262,7 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
     glUniform1i(glGetUniformLocation(autoExposureAdaptProgram, "u_ResetAdaptation"), resetAdaptation ? 1 : 0);
 
     glDispatchCompute(1u, 1u, 1u);
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 
     autoExposureHasHistory = true;
     autoExposureWasEnabled = true;
@@ -507,11 +507,8 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
     const glm::mat4 inverseView = glm::inverse(camera.getViewMatrix());
     glm::vec3 sunDirection(0.0f, 1.0f, 0.0f);
 
-    for (const DirLight* light : scene.getLightManager().getDirLights()) {
-        if (light && glm::length(light->getDirection()) > 0.0001f) {
-            sunDirection = glm::normalize(-light->getDirection());
-            break;
-        }
+    if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(scene.getLightManager().getDirLights())) {
+        sunDirection = glm::normalize(-activeDirLight->getDirection());
     }
 
     heightFogShader->use();
@@ -612,19 +609,9 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         passCameraPosition = camera.position;
         passFarPlane = camera.farPlane;
 
-        for (const DirLight* light : activeScene->getLightManager().getDirLights()) {
-            if (!light || light->intensity <= 0.0f) {
-                continue;
-            }
-
-            const glm::vec3 direction = light->getDirection();
-            if (glm::length(direction) <= 0.0001f) {
-                continue;
-            }
-
-            passSunDirection = glm::normalize(-direction);
-            passSunColor = glm::clamp(light->diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
-            break;
+        if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(activeScene->getLightManager().getDirLights())) {
+            passSunDirection = glm::normalize(-activeDirLight->getDirection());
+            passSunColor = glm::clamp(activeDirLight->diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
         }
     }
 
@@ -793,8 +780,7 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     }
 
     const auto drawToneMap = [&](GLuint targetFramebuffer, int viewportWidth, int viewportHeight) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFramebuffer);
-        glViewport(0, 0, viewportWidth, viewportHeight);
+        prepareFullscreenPass(targetFramebuffer, viewportWidth, viewportHeight);
 
         if (autoExposureReady) {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, autoExposureStateSSBO);
@@ -822,21 +808,33 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         currentInputTexture = postProcessTextures[nextTarget];
         nextTarget = 1 - nextTarget;
 
+        const bool scaledOutput = internalResolution.x != framebufferWidth || internalResolution.y != framebufferHeight;
+        GLuint finalTargetFramebuffer = outputFramebuffer;
+
         for (std::size_t i = 0; i < postTonemapPasses.size(); ++i) {
             const bool isLastPass = i + 1 == postTonemapPasses.size();
-            const GLuint targetFramebuffer = isLastPass ? outputFramebuffer : postProcessFBOs[nextTarget];
-            const int targetWidth = isLastPass ? framebufferWidth : internalResolution.x;
-            const int targetHeight = isLastPass ? framebufferHeight : internalResolution.y;
+            const bool writeDirectlyToOutput = isLastPass && !scaledOutput;
+            const GLuint targetFramebuffer = writeDirectlyToOutput ? outputFramebuffer : postProcessFBOs[nextTarget];
+            const int targetWidth = writeDirectlyToOutput ? framebufferWidth : internalResolution.x;
+            const int targetHeight = writeDirectlyToOutput ? framebufferHeight : internalResolution.y;
 
             if (auto passResult = runPass(postTonemapPasses[i], targetFramebuffer, currentInputTexture, targetWidth, targetHeight); !passResult) {
                 restoreState();
                 return passResult;
             }
 
-            if (!isLastPass) {
+            finalTargetFramebuffer = targetFramebuffer;
+            if (!writeDirectlyToOutput) {
                 currentInputTexture = postProcessTextures[nextTarget];
                 nextTarget = 1 - nextTarget;
             }
+        }
+
+        if (scaledOutput) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, finalTargetFramebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer);
+            glBlitFramebuffer(0, 0, internalResolution.x, internalResolution.y, 0, 0, framebufferWidth, framebufferHeight, GL_COLOR_BUFFER_BIT,
+                              GL_LINEAR);
         }
     }
 

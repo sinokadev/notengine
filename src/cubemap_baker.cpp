@@ -1,11 +1,17 @@
 #include <knot/utility/cubemap_baker.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include <glad/gl.h>
 #include <knot/manager.h>
 #include <knot/renderer.h>
 
 namespace knot {
 unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
+    if (hdrTexture2D == 0 || size <= 0) {
+        return 0;
+    }
     auto bakeSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/cubemap_bake.vert", getEngineRoot() + "shaders/cubemap_bake.frag");
     auto bakeShaderResult = ShaderManager::get().createInternalShader(bakeSource, "internal.cubemapBake");
     if (!bakeShaderResult) {
@@ -42,6 +48,11 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
                                 glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
                                 glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f))};
 
+    GLint originalDrawFBO = 0;
+    GLint originalReadFBO = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &originalDrawFBO);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &originalReadFBO);
+
     unsigned int captureFBO;
     glGenFramebuffers(1, &captureFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
@@ -50,9 +61,13 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
     glGetIntegerv(GL_VIEWPORT, originalViewport);
     GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
     GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    GLboolean scissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
 
     bakeShader->use();
     bakeShader->set("equirectangularMap", 0);
@@ -74,13 +89,20 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
     glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapID);
     glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(originalDrawFBO));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(originalReadFBO));
 
     if (depthTestEnabled) {
         glEnable(GL_DEPTH_TEST);
     }
     if (cullFaceEnabled) {
         glEnable(GL_CULL_FACE);
+    }
+    if (blendEnabled) {
+        glEnable(GL_BLEND);
+    }
+    if (scissorEnabled) {
+        glEnable(GL_SCISSOR_TEST);
     }
     glViewport(originalViewport[0], originalViewport[1], originalViewport[2], originalViewport[3]);
 
@@ -89,6 +111,9 @@ unsigned int bakeHDRMapToCubemap(unsigned int hdrTexture2D, int size) {
 }
 
 unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32) {
+    if (envCubemapID == 0 || size <= 0) {
+        return 0;
+    }
     auto irradSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/irradiance_convolution.vert",
                                                       getEngineRoot() + "shaders/irradiance_convolution.frag");
     auto irradShaderResult = ShaderManager::get().createInternalShader(irradSource, "internal.irradiance");
@@ -124,6 +149,11 @@ unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32
                                 glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
                                 glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f))};
 
+    GLint originalDrawFBO = 0;
+    GLint originalReadFBO = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &originalDrawFBO);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &originalReadFBO);
+
     unsigned int captureFBO;
     glGenFramebuffers(1, &captureFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
@@ -132,9 +162,13 @@ unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32
     glGetIntegerv(GL_VIEWPORT, originalViewport);
     GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
     GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    GLboolean scissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
 
     irradShader->use();
     irradShader->set("environmentMap", 0);
@@ -153,12 +187,17 @@ unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32
         glDrawElements(GL_TRIANGLES, boxMesh->indexCount, GL_UNSIGNED_INT, nullptr);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(originalDrawFBO));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(originalReadFBO));
 
     if (depthTestEnabled)
         glEnable(GL_DEPTH_TEST);
     if (cullFaceEnabled)
         glEnable(GL_CULL_FACE);
+    if (blendEnabled)
+        glEnable(GL_BLEND);
+    if (scissorEnabled)
+        glEnable(GL_SCISSOR_TEST);
     glViewport(originalViewport[0], originalViewport[1], originalViewport[2], originalViewport[3]);
 
     glDeleteFramebuffers(1, &captureFBO);
@@ -167,6 +206,9 @@ unsigned int bakeCubemapToIrradianceMap(unsigned int envCubemapID, int size = 32
 }
 
 unsigned int bakeCubemapToPrefilterMap(unsigned int envCubemapID, int size) {
+    if (envCubemapID == 0 || size <= 0) {
+        return 0;
+    }
     auto prefilterSource = std::make_shared<ShaderSource>(getEngineRoot() + "shaders/prefilter.vert", getEngineRoot() + "shaders/prefilter.frag");
     auto prefilterShaderResult = ShaderManager::get().createInternalShader(prefilterSource, "internal.prefilter");
     if (!prefilterShaderResult) {
@@ -205,6 +247,11 @@ unsigned int bakeCubemapToPrefilterMap(unsigned int envCubemapID, int size) {
                                 glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
                                 glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f))};
 
+    GLint originalDrawFBO = 0;
+    GLint originalReadFBO = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &originalDrawFBO);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &originalReadFBO);
+
     unsigned int captureFBO;
     glGenFramebuffers(1, &captureFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
@@ -213,22 +260,27 @@ unsigned int bakeCubemapToPrefilterMap(unsigned int envCubemapID, int size) {
     glGetIntegerv(GL_VIEWPORT, originalViewport);
     GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
     GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    GLboolean scissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
 
     prefilterShader->use();
     prefilterShader->set("environmentMap", 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemapID);
 
-    unsigned int maxMipLevels = 5;
+    const unsigned int availableMips = 1u + static_cast<unsigned int>(std::floor(std::log2(static_cast<double>(size))));
+    const unsigned int maxMipLevels = std::clamp(availableMips, 1u, 5u);
     for (unsigned int mip = 0; mip < maxMipLevels; ++mip) {
-        unsigned int mipWidth = static_cast<unsigned int>(size * std::pow(0.5f, mip));
-        unsigned int mipHeight = static_cast<unsigned int>(size * std::pow(0.5f, mip));
-        glViewport(0, 0, mipWidth, mipHeight);
+        const unsigned int mipWidth = std::max(1u, static_cast<unsigned int>(size) >> mip);
+        const unsigned int mipHeight = std::max(1u, static_cast<unsigned int>(size) >> mip);
+        glViewport(0, 0, static_cast<GLsizei>(mipWidth), static_cast<GLsizei>(mipHeight));
 
-        float roughness = static_cast<float>(mip) / static_cast<float>(maxMipLevels - 1);
+        const float roughness = maxMipLevels > 1u ? static_cast<float>(mip) / static_cast<float>(maxMipLevels - 1u) : 0.0f;
         prefilterShader->set("roughness", roughness);
 
         for (unsigned int i = 0; i < 6; ++i) {
@@ -243,12 +295,17 @@ unsigned int bakeCubemapToPrefilterMap(unsigned int envCubemapID, int size) {
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(originalDrawFBO));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(originalReadFBO));
 
     if (depthTestEnabled)
         glEnable(GL_DEPTH_TEST);
     if (cullFaceEnabled)
         glEnable(GL_CULL_FACE);
+    if (blendEnabled)
+        glEnable(GL_BLEND);
+    if (scissorEnabled)
+        glEnable(GL_SCISSOR_TEST);
     glViewport(originalViewport[0], originalViewport[1], originalViewport[2], originalViewport[3]);
 
     glDeleteFramebuffers(1, &captureFBO);

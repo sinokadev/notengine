@@ -177,7 +177,12 @@ Result<unsigned int> LightManager::registerLight(std::shared_ptr<Light> newLight
     }
 
     if (newLight->id == 0) {
+        while (nextId == 0 || idToIterator.find(nextId) != idToIterator.end()) {
+            ++nextId;
+        }
         newLight->id = nextId++;
+    } else if (idToIterator.find(newLight->id) != idToIterator.end()) {
+        return std::unexpected(make_error(ErrorCode::AlreadyExists, "Light ID is already registered: " + std::to_string(newLight->id)));
     }
 
     lights.push_back(newLight);

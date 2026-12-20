@@ -256,6 +256,13 @@ public:
      *  @return NotInitialized if the renderer or context is unavailable, InvalidArgument
      *  if no probe is configured, or OpenGLError if capture or baking fails. */
     VoidResult captureReflectionProbe(Scene& scene);
+    /** @brief Clears the cached active scene pointer if it matches @p scene. */
+    void clearActiveScene(const Scene* scene) {
+        if (activeScene == scene) {
+            activeScene = nullptr;
+        }
+    }
+
     /** @brief Renders a Shadows. */
     void renderShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
 

@@ -221,4 +221,30 @@
 - [ ] 텍스쳐 생성을 이미지 파일 외의 코드에서 절차적 생성하는것도 쉽도록 어떤 생성자 함수나 기타등등 만들기
 - [x] 자동노출 (화면에 따라서 앰비언트 값 자동으로 조정)
 
+### 0.2.4 릴리즈 점검 후속 과제
+
+#### 임시 수정 / 추후 정식 리팩토링
+- [ ] GL 리소스 소유 클래스(`Mesh`, `TextureMaterial`, `AlphaMaterial`, `PbrMaterial`, `Scene`, `Window`, `Engine`)의 정식 Rule of 5(이동 생성자·이동 대입 연산자 및 복사 정책) 구현 (0.2.4에서는 `Mesh`/`TextureMaterial`/`PbrMaterial`/`Scene` 복사 삭제 임시 방어만 적용)
+- [ ] 모델/씬 로더(OBJ+MTL, glTF, FBX)의 GPU 텍스처 소유권 관리를 `PbrMaterial::setTextureOwners()` 임시 RAII 토큰에서 전용 `Texture` 리소스 클래스로 통합 대체
+- [ ] `Renderer::activeScene` raw 포인터 수명 관리 개선 (`Scene::~Scene()`에서 `clearActiveScene()` 호출 임시 방어 → `std::weak_ptr<Scene>` 또는 스크린샷 API에 명시적 `Scene&` 전달로 리팩토링)
+- [ ] `Window` / `Engine` 복사 방지(`= delete`) 및 `Window::init()` 재호출 시 기존 `GLFWwindow*` 정리 처리
+- [ ] `Shaders::Registry` / `embed_shaders_to_header()`가 파일명(basename)만 키로 사용해 사용자 셰이더와 이름 충돌할 수 있는 구조 개선(상대 경로 키 또는 네임스페이스 분리)
+- [ ] CI 워크플로우에 `cmake --install` + 외부 프로젝트 `find_package(notengine)` 링크 검증 잡 추가
+
+#### Low 우선순위 버그 및 정리 항목
+- [ ] `smaa.frag`의 `u_MaxSearchSteps` 상한(`16`)과 `SmaaOptions::maxSearchSteps` C++ 문서·클램프(`[1, 32]`) 불일치 통일
+- [ ] 포인트 라이트 그림자 `farPlane` 최소값 불일치(`renderer_shadow.cpp` vs `pbr.frag`의 `0.2`) 정리 및 `renderer_draw.cpp` `std::sqrt(light->intensity)` 음수 방어
+- [ ] `Renderer::renderPointShadow()` 용량 2배 확장 시 `GL_MAX_ARRAY_TEXTURE_LAYERS` 초과 방지 클램프 추가
+- [ ] `Renderer::renderShadowObjects()`에서 `PbrMaterial::doubleSided` 컬링 상태 반영
+- [ ] CSM 텍셀 스냅(`renderer_shadow.cpp`)을 이동하는 프러스텀 중심 기준이 아닌 월드 공간 기준으로 안정화(카메라 이동 시 그림자 경계 떨림 완화)
+- [ ] `Renderer::renderPrePass()`에서 albedo 텍스처를 바인딩하지 않는 일반 `Material` 렌더 시 `GL_TEXTURE0` 이전 바인딩 잔류 방지
+- [ ] 직교 투영(`orthographicProjection`) 시 `ssr.frag`(입사 뷰 벡터 `I`) 및 `height_fog.frag`(배경 레이 방향) 계산 보정
+- [ ] `PbrMaterial` 생성자 멤버 초기화 순서 경고(`-Wreorder`) 수정 및 `set*Map(0)` 호출 시 fallback 복구 / 자기 대입(`setAlbedoMap(albedoMap)`) 방어
+- [ ] `loadModelOBJ()`에서 빈 OBJ 파일일 때 `vao == 0` 미준비 `Mesh` 대신 `nullptr` 반환하도록 통일
+- [ ] `fbx_loader.cpp`의 `fs::exists(filePath)` no-throw 오버로드 사용 및 `!node->visible` 숨김 노드 처리 검토
+- [ ] `loadEXRTexture()`에서 `width <= 0 || height <= 0` 검증 및 `dw.min.y * width` 64-bit 오프셋 연산 적용
+- [ ] `Shader::uniformLocation()`에서 무효 셰이더(`!valid || shaderProgram == 0`) 조기 반환 처리
+- [ ] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지
+- [ ] `Engine::setMakingMusic(true)` 매 프레임 `isEngineMakingMusic += 73` 무한 증가(장시간 실행 시 signed overflow UB) 및 불필요한 표현식(`3 + (int)0.53f;`) 정리
+
 ### 계획되지 않음

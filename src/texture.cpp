@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -19,11 +20,11 @@
 namespace knot {
 
 unsigned int createSolidColorTexture(glm::vec3 color) {
-    unsigned char r = static_cast<unsigned char>(color.r * 255.0f);
-    unsigned char g = static_cast<unsigned char>(color.g * 255.0f);
-    unsigned char b = static_cast<unsigned char>(color.b * 255.0f);
-    unsigned char a = 255;
-    unsigned char pixelData[] = {r, g, b, a};
+    const auto toByte = [](float c) -> unsigned char {
+        const float clamped = std::isfinite(c) ? glm::clamp(c, 0.0f, 1.0f) : 0.0f;
+        return static_cast<unsigned char>(std::round(clamped * 255.0f));
+    };
+    unsigned char pixelData[] = {toByte(color.r), toByte(color.g), toByte(color.b), 255};
 
     return createTexture(pixelData, 1, 1, GL_RGBA);
 }
@@ -49,8 +50,13 @@ unsigned int createTexture(unsigned char* data, int width, int height, GLenum fo
     unsigned int textureID;
     glGenTextures(1, &textureID);
 
+    GLint previousUnpackAlignment = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
     glBindTexture(GL_TEXTURE_2D, textureID);
     glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
     glGenerateMipmap(GL_TEXTURE_2D);
     if (supportsAnisotropicFiltering()) {
         float maxAniso = 1.0f;
@@ -58,8 +64,8 @@ unsigned int createTexture(unsigned char* data, int width, int height, GLenum fo
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAniso, 8.0f));
     }
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 

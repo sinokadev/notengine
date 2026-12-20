@@ -44,8 +44,9 @@ Camera::Camera(glm::vec3 startPos, float nearPlane, float farPlane) : nearPlane(
 
 void Camera::lookAtTarget(glm::vec3 targetPos) {
     const glm::vec3 delta = targetPos - position;
+    const float len = glm::length(delta);
 
-    if (glm::length(delta) <= 0.0f)
+    if (!std::isfinite(len) || len <= 0.0f)
         return;
 
     rotation = lookRotation(delta);
@@ -113,7 +114,8 @@ glm::mat4 PerspectiveCamera::getViewMatrix() const {
 }
 
 glm::mat4 PerspectiveCamera::getProjectionMatrix(float aspectRatio) const {
-    return glm::perspective(glm::radians(fov), aspectRatio, nearPlane, farPlane);
+    const float safeAspect = (std::isfinite(aspectRatio) && aspectRatio > 0.0f) ? aspectRatio : 1.0f;
+    return glm::perspective(glm::radians(fov), safeAspect, nearPlane, farPlane);
 }
 
 MovingCamera::MovingCamera(glm::vec3 startPos, float fov, float nearPlane, float farPlane)
@@ -127,6 +129,10 @@ void MovingCamera::move(glm::vec3 direction, float deltaTime) {
 }
 
 void MovingCamera::rotate(float xOffset, float yOffset) {
+    if (!std::isfinite(xOffset) || !std::isfinite(yOffset)) {
+        return;
+    }
+
     const float yawDelta = glm::radians(-xOffset * sensitivity);
     const float pitchDelta = glm::radians(yOffset * sensitivity);
 
@@ -140,8 +146,16 @@ void MovingCamera::rotate(float xOffset, float yOffset) {
     const float maxPitch = glm::radians(89.0f);
     const float clampedPitchDelta = glm::clamp(currentPitch + pitchDelta, -maxPitch, maxPitch) - currentPitch;
 
-    // Apply clamped pitch around the local right axis
-    const glm::vec3 localRight = glm::normalize(glm::cross(yawedFront, glm::vec3(0.0f, 1.0f, 0.0f)));
+    // Apply clamped pitch around the local right axis, falling back to the camera's
+    // own right vector when looking straight up or down.
+    glm::vec3 localRight = glm::cross(yawedFront, glm::vec3(0.0f, 1.0f, 0.0f));
+    if (glm::dot(localRight, localRight) < 1.0e-8f) {
+        localRight = yawed * glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    if (glm::dot(localRight, localRight) < 1.0e-8f) {
+        localRight = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    localRight = glm::normalize(localRight);
     const glm::quat qPitch = glm::angleAxis(clampedPitchDelta, localRight);
 
     rotation = glm::normalize(qPitch * yawed);
@@ -156,8 +170,9 @@ glm::mat4 OrthographicCamera::getViewMatrix() const {
 }
 
 glm::mat4 OrthographicCamera::getProjectionMatrix(float aspectRatio) const {
+    const float safeAspect = (std::isfinite(aspectRatio) && aspectRatio > 0.0f) ? aspectRatio : 1.0f;
     const float halfHeight = size * 0.5f;
-    const float halfWidth = halfHeight * aspectRatio;
+    const float halfWidth = halfHeight * safeAspect;
 
     return glm::ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, nearPlane, farPlane);
 }

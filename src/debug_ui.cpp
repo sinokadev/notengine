@@ -11,10 +11,17 @@
 #include "unifont.h"
 
 namespace knot::utility {
+void shutdownDebugUi() {
+    unifont_detail::shutdownState();
+}
+
 void drawText(int x, int y, std::string_view text, const std::array<float, 4>& color = {1.f, 1.f, 1.f, 1.f}) {
+    if (glfwGetCurrentContext() == nullptr || text.empty())
+        return;
+
     GLint viewport[4] = {};
     glGetIntegerv(GL_VIEWPORT, viewport);
-    if (viewport[2] <= 0 || viewport[3] <= 0 || text.empty())
+    if (viewport[2] <= 0 || viewport[3] <= 0)
         return;
 
     auto& s = unifont_detail::state();
@@ -168,7 +175,11 @@ bool drawButton(GLFWwindow* window, int x, int y, std::string_view label) {
 }
 
 bool drawSlider(GLFWwindow* window, int x, int y, int width, float& value, float minimum, float maximum) {
-    if (!window || width < 24 || !(minimum < maximum))
+    if (!window || width < 24 || !std::isfinite(minimum) || !std::isfinite(maximum) || !(minimum < maximum))
+        return false;
+
+    const float range = maximum - minimum;
+    if (!std::isfinite(range) || range <= 0.f)
         return false;
 
     const int cells = std::max(3, width / 8);
@@ -179,14 +190,19 @@ bool drawSlider(GLFWwindow* window, int x, int y, int width, float& value, float
     const auto input = unifont_detail::updateWidget(window, x, y, pixelWidth, true, hovered);
 
     const float oldValue = value;
-    value = std::clamp(value, minimum, maximum);
+    if (!std::isfinite(value)) {
+        value = minimum;
+    } else {
+        value = std::clamp(value, minimum, maximum);
+    }
     if (input.active && hasCursor) {
         const float fraction = std::clamp((cursorX - x) / static_cast<float>(pixelWidth), 0.f, 1.f);
-        value = minimum + fraction * (maximum - minimum);
+        value = minimum + fraction * range;
     }
 
     const int trackCells = cells - 2;
-    const int marker = static_cast<int>(std::round((value - minimum) / (maximum - minimum) * (trackCells - 1)));
+    const float normalized = std::clamp((value - minimum) / range, 0.f, 1.f);
+    const int marker = std::clamp(static_cast<int>(std::round(normalized * (trackCells - 1))), 0, trackCells - 1);
     std::string text(static_cast<std::size_t>(cells), '-');
     text.front() = '[';
     text.back() = ']';

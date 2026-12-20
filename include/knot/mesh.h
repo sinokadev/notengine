@@ -39,6 +39,11 @@ struct Mesh {
     /** @brief Number of indices submitted for drawing. */
     unsigned int indexCount = 0;
 
+    /** @brief Default constructor. */
+    Mesh() = default;
+    Mesh(const Mesh&) = delete;
+    Mesh& operator=(const Mesh&) = delete;
+
     /** @brief Deletes owned OpenGL buffers when a context is current. */
     ~Mesh();
     /** @brief Uploads vertices and indices and configures the mesh VAO. */

@@ -22,9 +22,8 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     const auto dirLights = scene.getLightManager().getDirLights();
     glm::vec3 lightDir(0.0f, -1.0f, 0.0f);
 
-    // Use the first directional light, or a stable default when none is present.
-    if (!dirLights.empty()) {
-        lightDir = dirLights.front()->getDirection();
+    if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(dirLights)) {
+        lightDir = activeDirLight->getDirection();
     }
 
     // Normalize the direction and choose a non-parallel up vector.
@@ -450,11 +449,19 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
         }
 
         for (const auto& [model, instances] : instanceGroups) {
+            if (!model) {
+                continue;
+            }
             for (const auto& inst : instances) {
-                glm::vec3 objPos = glm::vec3(inst.worldMatrix[3]);
+                const glm::vec3 worldCenter = glm::vec3(inst.worldMatrix * glm::vec4(model->boundsCenter, 1.0f));
+                const float scaleX = glm::length(glm::vec3(inst.worldMatrix[0]));
+                const float scaleY = glm::length(glm::vec3(inst.worldMatrix[1]));
+                const float scaleZ = glm::length(glm::vec3(inst.worldMatrix[2]));
+                const float maxScale = std::max({scaleX, scaleY, scaleZ});
+                const float worldRadius = model->boundsRadius * maxScale;
 
-                const float dist = glm::distance(position, objPos);
-                if (dist <= farPlane + 2.0f) {
+                const float dist = glm::distance(position, worldCenter);
+                if (dist <= farPlane + worldRadius) {
                     culledPointShadowGroups[model].push_back(inst);
                 }
             }

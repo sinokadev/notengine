@@ -33,6 +33,8 @@ void main() {
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
             vec2 uv = TexCoords + vec2(x, y) * texel;
+            if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+                continue;
             vec4 geometry = texture(gNormalDepth, uv);
             float normalLength = length(geometry.rgb);
             if (geometry.a <= 0.0 || normalLength < 0.5)

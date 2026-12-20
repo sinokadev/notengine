@@ -72,11 +72,15 @@ std::string normalizeShaderKey(const std::string& key) {
 
 unsigned int compileShader(unsigned int type, const char* source, const char* label, std::string& errorLog) {
     unsigned int shader = glCreateShader(type);
+    if (shader == 0) {
+        errorLog = std::string("Failed to create ") + label + " shader object";
+        return 0;
+    }
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
 
     int success = 0;
-    char log[512];
+    char log[512] = {};
     glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
     if (!success) {
         glGetShaderInfoLog(shader, 512, nullptr, log);
@@ -197,12 +201,18 @@ Shader::Shader(std::shared_ptr<ShaderSource> ss, unsigned int shaderId) : id(sha
     }
 
     shaderProgram = glCreateProgram();
+    if (shaderProgram == 0) {
+        errorLog = "Failed to create shader program object";
+        glDeleteShader(vertexShader);
+        glDeleteShader(fragmentShader);
+        return;
+    }
     glAttachShader(shaderProgram, vertexShader);
     glAttachShader(shaderProgram, fragmentShader);
     glLinkProgram(shaderProgram);
 
     int success = 0;
-    char log[512];
+    char log[512] = {};
     glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
     if (!success) {
         glGetProgramInfoLog(shaderProgram, 512, nullptr, log);

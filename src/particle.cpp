@@ -17,10 +17,22 @@ constexpr glm::vec3 kDefaultDirection{0.0f, -1.0f, 0.0f};
 /** @brief Reciprocal of the mt19937 output range, mapping a draw to [0, 1). */
 constexpr double kRandomScale = 1.0 / 4294967296.0;
 
+/** @brief Returns a finite scalar or @p fallback when NaN/Inf is supplied. */
+float sanitizeFinite(float value, float fallback) {
+    return std::isfinite(value) ? value : fallback;
+}
+
+/** @brief Returns a component-wise finite vec3, replacing non-finite elements with @p fallback. */
+glm::vec3 sanitizeFiniteVec3(const glm::vec3& value, const glm::vec3& fallback) {
+    return glm::vec3(sanitizeFinite(value.x, fallback.x), sanitizeFinite(value.y, fallback.y), sanitizeFinite(value.z, fallback.z));
+}
+
 /** @brief Orders a two-component range so min <= max. */
-glm::vec2 orderedRange(const glm::vec2& range) {
-    const float lo = std::min(range.x, range.y);
-    const float hi = std::max(range.x, range.y);
+glm::vec2 orderedRange(const glm::vec2& range, const glm::vec2& fallback = glm::vec2(0.0f)) {
+    const float a = sanitizeFinite(range.x, fallback.x);
+    const float b = sanitizeFinite(range.y, fallback.y);
+    const float lo = std::min(a, b);
+    const float hi = std::max(a, b);
     return glm::vec2(std::max(lo, 0.0f), std::max(hi, 0.0f));
 }
 
@@ -31,13 +43,19 @@ ParticleSystemSettings ParticleSystem::sanitize(ParticleSystemSettings settings)
     const unsigned int minCount = std::max(1u, config.particle_min_count);
     const unsigned int maxCount = std::max(minCount, config.particle_max_count);
     settings.maxParticles = std::clamp(settings.maxParticles, minCount, maxCount);
-    settings.emissionRate = std::max(settings.emissionRate, 0.0f);
-    settings.spawnHalfExtents = glm::max(settings.spawnHalfExtents, glm::vec3(0.0f));
-    settings.lifetimeRange = glm::max(orderedRange(settings.lifetimeRange), glm::vec2(1.0e-4f));
+    settings.emissionRate = std::max(sanitizeFinite(settings.emissionRate, 0.0f), 0.0f);
+    settings.spawnHalfExtents = glm::max(sanitizeFiniteVec3(settings.spawnHalfExtents, glm::vec3(0.0f)), glm::vec3(0.0f));
+    settings.direction = sanitizeFiniteVec3(settings.direction, kDefaultDirection);
+    settings.lifetimeRange = glm::max(orderedRange(settings.lifetimeRange, glm::vec2(1.0f)), glm::vec2(1.0e-4f));
     settings.speedRange = orderedRange(settings.speedRange);
-    settings.directionJitter = std::clamp(settings.directionJitter, 0.0f, glm::pi<float>());
-    settings.drag = std::max(settings.drag, 0.0f);
+    settings.directionJitter = std::clamp(sanitizeFinite(settings.directionJitter, 0.0f), 0.0f, glm::pi<float>());
+    settings.gravity = sanitizeFiniteVec3(settings.gravity, glm::vec3(0.0f));
+    settings.wind = sanitizeFiniteVec3(settings.wind, glm::vec3(0.0f));
+    settings.drag = std::max(sanitizeFinite(settings.drag, 0.0f), 0.0f);
     settings.sizeRange = glm::max(orderedRange(settings.sizeRange), glm::vec2(0.0f));
+    settings.color =
+        glm::vec4(std::max(sanitizeFinite(settings.color.r, 1.0f), 0.0f), std::max(sanitizeFinite(settings.color.g, 1.0f), 0.0f),
+                  std::max(sanitizeFinite(settings.color.b, 1.0f), 0.0f), std::clamp(sanitizeFinite(settings.color.a, 1.0f), 0.0f, 1.0f));
 
     return settings;
 }
@@ -62,7 +80,7 @@ void ParticleSystem::seed(std::uint32_t value) {
 }
 
 void ParticleSystem::setOrigin(const glm::vec3& origin) {
-    origin_ = origin;
+    origin_ = sanitizeFiniteVec3(origin, origin_);
 }
 
 void ParticleSystem::clear() {

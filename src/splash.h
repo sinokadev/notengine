@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glad/gl.h>
+#include <GLFW/glfw3.h>
 #include <stb/stb_image.h>
 
 #include <algorithm>
@@ -24,15 +25,53 @@ inline GLuint compileSplashShader(GLenum type, const char* source) {
     return shader;
 }
 
+struct SplashState {
+    GLFWwindow* context = nullptr;
+    GLuint program = 0;
+    GLuint vao = 0;
+    GLuint texture = 0;
+    bool attempted = false;
+};
+
+inline SplashState& splashState() {
+    static SplashState state;
+    return state;
+}
+
 } // namespace detail
 
+inline void shutdownLoadingSplash() {
+    auto& state = detail::splashState();
+    GLFWwindow* current = glfwGetCurrentContext();
+    if (current != nullptr && state.context == current) {
+        if (state.program != 0)
+            glDeleteProgram(state.program);
+        if (state.vao != 0)
+            glDeleteVertexArrays(1, &state.vao);
+        if (state.texture != 0)
+            glDeleteTextures(1, &state.texture);
+    }
+    state = detail::SplashState{};
+}
+
 inline void drawLoadingSplash(int framebufferWidth, int framebufferHeight) {
-    static GLuint program = 0;
-    static GLuint vao = 0;
-    static GLuint texture = 0;
-    static bool attempted = false;
-    if (!attempted) {
-        attempted = true;
+    GLFWwindow* current = glfwGetCurrentContext();
+    if (current == nullptr) {
+        return;
+    }
+
+    auto& state = detail::splashState();
+    if (state.context != nullptr && state.context != current) {
+        state = detail::SplashState{};
+    }
+
+    GLuint& program = state.program;
+    GLuint& vao = state.vao;
+    GLuint& texture = state.texture;
+
+    if (!state.attempted) {
+        state.attempted = true;
+        state.context = current;
         constexpr const char* vertexSource = R"(#version 430 core
             layout(location = 0) in vec2 position;
             layout(location = 1) in vec2 uvIn;

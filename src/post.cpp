@@ -402,12 +402,15 @@ struct BloomPass::Impl {
     bool targetsDirty = true;
 
     void destroyTargets() {
+        const bool hasContext = glfwGetCurrentContext() != nullptr;
         for (const Mip& mip : mips) {
-            if (mip.fbo != 0) {
-                glDeleteFramebuffers(1, &mip.fbo);
-            }
-            if (mip.texture != 0) {
-                glDeleteTextures(1, &mip.texture);
+            if (hasContext) {
+                if (mip.fbo != 0) {
+                    glDeleteFramebuffers(1, &mip.fbo);
+                }
+                if (mip.texture != 0) {
+                    glDeleteTextures(1, &mip.texture);
+                }
             }
         }
         mips.clear();

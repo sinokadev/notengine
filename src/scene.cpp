@@ -13,6 +13,7 @@
 #include <GLFW/glfw3.h>
 
 #include <knot/mesh.h>
+#include <knot/renderer.h>
 #include <knot/utility.h>
 #include <knot/utility/mesh_helper.h>
 
@@ -75,6 +76,7 @@ createCubeMapFromHDR(const std::string& path) { // 나중에 path 대신 텍스�
 Scene::Scene() = default;
 
 Scene::~Scene() {
+    Renderer::get().clearActiveScene(this);
     shutdown();
 }
 
@@ -785,8 +787,9 @@ VoidResult Scene::loadSeno(const std::string& path) {
             }
         }
 
-        // Reject invalid or duplicate explicit object IDs before clearing the current scene.
-        std::unordered_set<int> seenObjectIds;
+        // Reject invalid or duplicate explicit object IDs before clearing the current scene,
+        // and pre-allocate auto IDs so they can never collide with explicit IDs during commit.
+        std::unordered_set<unsigned int> seenObjectIds;
         for (const auto& [object, id] : pendingObjects) {
             if (!object) {
                 return std::unexpected(make_error(ErrorCode::InvalidArgument, "Seno contains a null object"));
@@ -794,8 +797,20 @@ VoidResult Scene::loadSeno(const std::string& path) {
             if (id < -1) {
                 return std::unexpected(make_error(ErrorCode::InvalidArgument, "Object ID must be -1 or non-negative"));
             }
-            if (id != -1 && !seenObjectIds.insert(id).second) {
+            if (id != -1 && !seenObjectIds.insert(static_cast<unsigned int>(id)).second) {
                 return std::unexpected(make_error(ErrorCode::AlreadyExists, "Duplicate object ID in Seno scene: " + std::to_string(id)));
+            }
+        }
+
+        unsigned int nextAutoId = 1;
+        for (auto& [object, id] : pendingObjects) {
+            if (id == -1) {
+                while (nextAutoId == 0 || seenObjectIds.find(nextAutoId) != seenObjectIds.end()) {
+                    ++nextAutoId;
+                }
+                id = static_cast<int>(nextAutoId);
+                seenObjectIds.insert(nextAutoId);
+                ++nextAutoId;
             }
         }
 
@@ -813,6 +828,16 @@ VoidResult Scene::loadSeno(const std::string& path) {
             }
             newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
             newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
+            if (newIrradianceMap == 0 || newPrefilterMap == 0) {
+                if (glfwGetCurrentContext() != nullptr) {
+                    if (newPrefilterMap != 0)
+                        glDeleteTextures(1, &newPrefilterMap);
+                    if (newIrradianceMap != 0)
+                        glDeleteTextures(1, &newIrradianceMap);
+                    glDeleteTextures(1, &newCubeMap);
+                }
+                return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake IBL maps from HDR: " + skyPath));
+            }
         }
 
         clear();

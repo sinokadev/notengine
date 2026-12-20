@@ -151,14 +151,44 @@ inline GLuint compile(GLenum type, const char* source) {
 }
 
 struct State {
+    GLFWwindow* context = nullptr;
     GLuint program = 0, vao = 0, vbo = 0, texture = 0;
     bool ready = false;
 };
 
-inline State& state() {
+inline State& stateStorage() {
     static State s;
-    if (s.ready)
+    return s;
+}
+
+inline void shutdownState() {
+    State& s = stateStorage();
+    GLFWwindow* current = glfwGetCurrentContext();
+    if (current != nullptr && s.context == current) {
+        if (s.program != 0)
+            glDeleteProgram(s.program);
+        if (s.texture != 0)
+            glDeleteTextures(1, &s.texture);
+        if (s.vao != 0)
+            glDeleteVertexArrays(1, &s.vao);
+        if (s.vbo != 0)
+            glDeleteBuffers(1, &s.vbo);
+    }
+    s = State{};
+}
+
+inline State& state() {
+    State& s = stateStorage();
+    GLFWwindow* current = glfwGetCurrentContext();
+    if (current == nullptr) {
         return s;
+    }
+    if (s.ready && s.context == current) {
+        return s;
+    }
+    if (s.context != nullptr && s.context != current) {
+        s = State{};
+    }
 
     constexpr const char* vsSource = R"(#version 430 core
         layout(location=0) in vec2 position;
@@ -242,6 +272,7 @@ inline State& state() {
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(2 * sizeof(float)));
     glBindVertexArray(static_cast<GLuint>(previousVao));
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousArrayBuffer));
+    s.context = current;
     s.ready = true;
     return s;
 }

@@ -2,8 +2,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <any>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <utility>
@@ -54,8 +56,9 @@ public:
     }
 
     int repeat(int interval, std::uint32_t code, std::any data = {}) {
+        const int safeInterval = std::max(1, interval);
         const int id = nextId++;
-        repeats.emplace(id, TimerTask{code, std::move(data), interval, interval, id});
+        repeats.emplace(id, TimerTask{code, std::move(data), safeInterval, safeInterval, id});
         return id;
     }
 
@@ -69,9 +72,10 @@ public:
     }
 
     template <typename Dispatch> void advance(int elapsedMs, Dispatch dispatch) {
+        const int clampedElapsed = std::max(0, elapsedMs);
         // Freeze both lists before the first callback can schedule another timer.
-        const auto dueOnce = collectDue(oneShots, elapsedMs);
-        const auto dueRepeat = collectDue(repeats, elapsedMs);
+        const auto dueOnce = collectDue(oneShots, clampedElapsed);
+        const auto dueRepeat = collectDue(repeats, clampedElapsed);
 
         // Look up each ID again so an earlier callback can cancel a later event.
         for (int id : dueOnce) {
@@ -93,8 +97,13 @@ private:
 
     static std::vector<int> collectDue(Tasks& tasks, int elapsedMs) {
         std::vector<int> due;
+        constexpr int kMinRemaining = std::numeric_limits<int>::min() / 2;
         for (auto& [id, task] : tasks) {
-            task.time -= elapsedMs;
+            if (task.time < kMinRemaining + elapsedMs) {
+                task.time = kMinRemaining;
+            } else {
+                task.time -= elapsedMs;
+            }
             if (task.time <= 0) {
                 due.push_back(id);
             }
@@ -107,7 +116,13 @@ private:
         if (it == repeats.end()) {
             return std::nullopt;
         }
-        it->second.time += it->second.interval;
+        const int interval = std::max(1, it->second.interval);
+        it->second.time += interval;
+        if (it->second.time <= 0) {
+            // Preserve sub-interval phase without unbounded negative drift or catch-up bursts.
+            const int remainder = it->second.time % interval;
+            it->second.time = remainder + interval;
+        }
         return it->second;
     }
 

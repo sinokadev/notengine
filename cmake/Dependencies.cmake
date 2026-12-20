@@ -131,6 +131,17 @@ if(NOT TARGET OpenEXR::OpenEXR)
 
     message(STATUS "OpenEXR not found. Fetching OpenEXR...")
 
+    set(_notengine_had_build_testing FALSE)
+    if(DEFINED CACHE{BUILD_TESTING})
+        set(_notengine_had_build_testing TRUE)
+        set(_notengine_prev_build_testing "${BUILD_TESTING}")
+    endif()
+    set(_notengine_had_build_shared_libs FALSE)
+    if(DEFINED CACHE{BUILD_SHARED_LIBS})
+        set(_notengine_had_build_shared_libs TRUE)
+        set(_notengine_prev_build_shared_libs "${BUILD_SHARED_LIBS}")
+    endif()
+
     set(OPENEXR_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
     set(OPENEXR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(OPENEXR_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
@@ -147,6 +158,17 @@ if(NOT TARGET OpenEXR::OpenEXR)
     )
 
     FetchContent_MakeAvailable(OpenEXR)
+
+    if(_notengine_had_build_testing)
+        set(BUILD_TESTING "${_notengine_prev_build_testing}" CACHE BOOL "" FORCE)
+    else()
+        unset(BUILD_TESTING CACHE)
+    endif()
+    if(_notengine_had_build_shared_libs)
+        set(BUILD_SHARED_LIBS "${_notengine_prev_build_shared_libs}" CACHE BOOL "" FORCE)
+    else()
+        unset(BUILD_SHARED_LIBS CACHE)
+    endif()
 endif()
 
 ## Platform dependencies
@@ -156,21 +178,33 @@ if(UNIX AND NOT APPLE)
 endif()
 
 ## ufbx (experimental temporary FBX scene loader)
+set(NOTENGINE_UFBX_SOURCE_DIR "" CACHE PATH "Path to a local ufbx source directory containing ufbx.c and ufbx.h")
 if(NOT TARGET ufbx)
-    if(NOT NOTENGINE_FETCH_DEPENDENCIES)
-        message(FATAL_ERROR
-            "ufbx was not found and NOTENGINE_FETCH_DEPENDENCIES is OFF."
-        )
+    if(NOTENGINE_UFBX_SOURCE_DIR AND EXISTS "${NOTENGINE_UFBX_SOURCE_DIR}/ufbx.c" AND EXISTS "${NOTENGINE_UFBX_SOURCE_DIR}/ufbx.h")
+        set(ufbx_SOURCE_DIR "${NOTENGINE_UFBX_SOURCE_DIR}")
+    else()
+        find_path(NOTENGINE_UFBX_FOUND_DIR NAMES ufbx.c PATH_SUFFIXES ufbx)
+        if(NOTENGINE_UFBX_FOUND_DIR AND EXISTS "${NOTENGINE_UFBX_FOUND_DIR}/ufbx.h")
+            set(ufbx_SOURCE_DIR "${NOTENGINE_UFBX_FOUND_DIR}")
+        endif()
     endif()
 
-    message(STATUS "Fetching ufbx (experimental temporary FBX loader)...")
+    if(NOT ufbx_SOURCE_DIR)
+        if(NOT NOTENGINE_FETCH_DEPENDENCIES)
+            message(FATAL_ERROR
+                "ufbx was not found and NOTENGINE_FETCH_DEPENDENCIES is OFF. Set NOTENGINE_UFBX_SOURCE_DIR to a directory containing ufbx.c and ufbx.h."
+            )
+        endif()
 
-    FetchContent_Declare(
-        ufbx
-        GIT_REPOSITORY https://github.com/ufbx/ufbx.git
-        GIT_TAG        v0.25.0
-        GIT_SHALLOW    TRUE
-    )
+        message(STATUS "Fetching ufbx (experimental temporary FBX loader)...")
 
-    FetchContent_MakeAvailable(ufbx)
+        FetchContent_Declare(
+            ufbx
+            GIT_REPOSITORY https://github.com/ufbx/ufbx.git
+            GIT_TAG        v0.25.0
+            GIT_SHALLOW    TRUE
+        )
+
+        FetchContent_MakeAvailable(ufbx)
+    endif()
 endif()

@@ -9,17 +9,17 @@
 namespace knot::utility {
 
 void cameraTracking(Camera* cam, const glm::vec3& targetPos, float distance, const glm::vec3& direction, float lag, float deltaTime) {
-    if (cam == nullptr) {
+    if (cam == nullptr || !std::isfinite(targetPos.x) || !std::isfinite(targetPos.y) || !std::isfinite(targetPos.z) || !std::isfinite(distance)) {
         return;
     }
 
     const float len = glm::length(direction);
-    const glm::vec3 unitDir = (len > 0.0f) ? (direction / len) : glm::vec3(0.0f, 0.0f, 1.0f);
+    const glm::vec3 unitDir = (std::isfinite(len) && len > 0.0f) ? (direction / len) : glm::vec3(0.0f, 0.0f, 1.0f);
     const glm::vec3 desiredPos = targetPos + (unitDir * distance);
 
-    if (lag <= 0.0f) {
+    if (!std::isfinite(lag) || lag <= 0.0f) {
         cam->position = desiredPos;
-    } else if (deltaTime > 0.0f) {
+    } else if (std::isfinite(deltaTime) && deltaTime > 0.0f) {
         const float t = 1.0f - std::exp(-deltaTime / lag);
         cam->position = glm::mix(cam->position, desiredPos, t);
     }

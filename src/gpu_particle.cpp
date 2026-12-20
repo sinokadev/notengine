@@ -236,7 +236,7 @@ GpuParticleSystem::GpuParticleSystem(GpuParticleSystem&& other) noexcept
       pendingBurst_(other.pendingBurst_), emissionAccumulator_(other.emissionAccumulator_), ssbo_(other.ssbo_), vao_(other.vao_),
       spawnProgram_(other.spawnProgram_), updateProgram_(other.updateProgram_), renderProgram_(other.renderProgram_), texture_(other.texture_),
       spawnUniforms_(other.spawnUniforms_), updateUniforms_(other.updateUniforms_), renderUniforms_(other.renderUniforms_), ready_(other.ready_),
-      initFailed_(other.initFailed_), paused_(other.paused_) {
+      initFailed_(other.initFailed_), paused_(other.paused_), ssboDirty_(other.ssboDirty_), ssboClearPending_(other.ssboClearPending_) {
     other.resetMovedFrom();
 }
 
@@ -266,6 +266,8 @@ GpuParticleSystem& GpuParticleSystem::operator=(GpuParticleSystem&& other) noexc
     ready_ = other.ready_;
     initFailed_ = other.initFailed_;
     paused_ = other.paused_;
+    ssboDirty_ = other.ssboDirty_;
+    ssboClearPending_ = other.ssboClearPending_;
 
     other.resetMovedFrom();
     return *this;
@@ -287,6 +289,22 @@ void GpuParticleSystem::resetMovedFrom() noexcept {
     ready_ = false;
     initFailed_ = false;
     paused_ = false;
+    ssboDirty_ = false;
+    ssboClearPending_ = false;
+}
+
+void GpuParticleSystem::syncSsboState() const {
+    if (!ready_ || ssbo_ == 0 || glfwGetCurrentContext() == nullptr) {
+        return;
+    }
+    if (ssboDirty_) {
+        allocateAndClearSsbo(ssbo_, settings_.maxParticles);
+        ssboDirty_ = false;
+        ssboClearPending_ = false;
+    } else if (ssboClearPending_) {
+        clearSsbo(ssbo_);
+        ssboClearPending_ = false;
+    }
 }
 
 bool GpuParticleSystem::init() {
@@ -426,15 +444,29 @@ void GpuParticleSystem::update(float dt) {
         return;
     }
 
+    syncSsboState();
+
     const EngineConfig& config = getEngineConfig();
     const float maxDeltaTime =
         std::isfinite(config.particle_max_delta_time) && config.particle_max_delta_time > 0.0f ? config.particle_max_delta_time : 0.25f;
     const float clampedDt = std::min(dt, maxDeltaTime);
 
-    emissionAccumulator_ += settings_.emissionRate * clampedDt;
-
-    const std::uint64_t rateSpawn = emissionAccumulator_ >= 1.0f ? static_cast<std::uint64_t>(std::floor(emissionAccumulator_)) : 0u;
-    emissionAccumulator_ -= static_cast<float>(rateSpawn);
+    const double accumulated = static_cast<double>(std::isfinite(emissionAccumulator_) ? emissionAccumulator_ : 0.0f) +
+                               static_cast<double>(settings_.emissionRate) * static_cast<double>(clampedDt);
+    std::uint64_t rateSpawn = 0u;
+    if (accumulated >= 1.0) {
+        const double maxSpawn = static_cast<double>(settings_.maxParticles);
+        if (accumulated >= maxSpawn) {
+            rateSpawn = settings_.maxParticles;
+            emissionAccumulator_ = 0.0f;
+        } else {
+            const double whole = std::floor(accumulated);
+            rateSpawn = static_cast<std::uint64_t>(whole);
+            emissionAccumulator_ = static_cast<float>(accumulated - whole);
+        }
+    } else {
+        emissionAccumulator_ = static_cast<float>(std::max(0.0, accumulated));
+    }
 
     const std::uint64_t requestedSpawn = rateSpawn + static_cast<std::uint64_t>(pendingBurst_);
     pendingBurst_ = 0u;
@@ -501,6 +533,8 @@ void GpuParticleSystem::draw(const Camera& camera, float aspectRatio) const {
     if (!ready_ || settings_.maxParticles == 0 || glfwGetCurrentContext() == nullptr) {
         return;
     }
+
+    syncSsboState();
 
     // Save GL state borrowed by the GPU billboard draw pass.
     GLint previousProgram = 0;
@@ -613,8 +647,13 @@ void GpuParticleSystem::clear() {
     pendingBurst_ = 0u;
     emissionAccumulator_ = 0.0f;
 
-    if (ready_ && ssbo_ != 0 && glfwGetCurrentContext() != nullptr) {
-        clearSsbo(ssbo_);
+    if (ready_ && ssbo_ != 0) {
+        if (glfwGetCurrentContext() != nullptr) {
+            clearSsbo(ssbo_);
+            ssboClearPending_ = false;
+        } else {
+            ssboClearPending_ = true;
+        }
     }
 }
 
@@ -637,8 +676,14 @@ void GpuParticleSystem::setSettings(const GpuParticleSystemSettings& settings) {
         pendingBurst_ = 0u;
         emissionAccumulator_ = 0.0f;
 
-        if (ready_ && ssbo_ != 0 && glfwGetCurrentContext() != nullptr) {
-            allocateAndClearSsbo(ssbo_, settings_.maxParticles);
+        if (ready_ && ssbo_ != 0) {
+            if (glfwGetCurrentContext() != nullptr) {
+                allocateAndClearSsbo(ssbo_, settings_.maxParticles);
+                ssboDirty_ = false;
+                ssboClearPending_ = false;
+            } else {
+                ssboDirty_ = true;
+            }
         }
     }
 }

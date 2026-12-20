@@ -30,13 +30,7 @@ void Renderer::processDirLights(const std::shared_ptr<Shader>& shader, const std
     if (!shader)
         return;
 
-    const DirLight* activeDirLight = nullptr;
-
-    for (const auto* dirLight : dirLights) {
-        if (dirLight && dirLight->intensity > 0.0f && glm::length(dirLight->diffuse) > 0.0001f) {
-            activeDirLight = dirLight;
-        }
-    }
+    const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(dirLights);
 
     // Upload the selected light, or clear the uniforms when none is usable.
     if (activeDirLight) {
@@ -284,9 +278,13 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
     GLboolean depthWriteWasEnabled = GL_TRUE;
     glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWriteWasEnabled);
 
-    GLint previousSrcAlpha = GL_SRC_ALPHA;
+    GLint previousSrcRgb = GL_SRC_ALPHA;
+    GLint previousDstRgb = GL_ONE_MINUS_SRC_ALPHA;
+    GLint previousSrcAlpha = GL_ONE;
     GLint previousDstAlpha = GL_ONE_MINUS_SRC_ALPHA;
 
+    glGetIntegerv(GL_BLEND_SRC_RGB, &previousSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &previousDstRgb);
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &previousSrcAlpha);
     glGetIntegerv(GL_BLEND_DST_ALPHA, &previousDstAlpha);
 
@@ -308,7 +306,8 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
     glBindVertexArray(0);
 
     // Restore the forward-pass state so whatever runs next sees what it expects.
-    glBlendFunc(static_cast<GLenum>(previousSrcAlpha), static_cast<GLenum>(previousDstAlpha));
+    glBlendFuncSeparate(static_cast<GLenum>(previousSrcRgb), static_cast<GLenum>(previousDstRgb), static_cast<GLenum>(previousSrcAlpha),
+                        static_cast<GLenum>(previousDstAlpha));
 
     if (!blendWasEnabled)
         glDisable(GL_BLEND);

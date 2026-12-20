@@ -185,6 +185,9 @@ public:
         : Material(std::move(s)), textureId(textureId), ownsTexture(ownsTexture) {
     }
 
+    TextureMaterial(const TextureMaterial&) = delete;
+    TextureMaterial& operator=(const TextureMaterial&) = delete;
+
     ~TextureMaterial() override {
         if (ownsTexture && textureId != 0) {
             if (glfwGetCurrentContext() != nullptr) {
@@ -281,6 +284,9 @@ public:
         }
     }
 
+    PbrMaterial(const PbrMaterial&) = delete;
+    PbrMaterial& operator=(const PbrMaterial&) = delete;
+
     ~PbrMaterial() override {
         const bool hasContext = (glfwGetCurrentContext() != nullptr);
         if (isAlbedoAllocated && albedoMap != 0) {
@@ -323,46 +329,71 @@ public:
     /** @brief Replaces the albedo map; an owned fallback texture is released. */
     void setAlbedoMap(unsigned int texID) {
         if (isAlbedoAllocated && albedoMap != 0) {
-            glDeleteTextures(1, &albedoMap);
+            if (glfwGetCurrentContext() != nullptr) {
+                glDeleteTextures(1, &albedoMap);
+            }
             isAlbedoAllocated = false;
         }
+        albedoOwner.reset();
         albedoMap = texID;
     }
 
     /** @brief Replaces the metallic map; an owned fallback texture is released. */
     void setMetallicMap(unsigned int texID) {
         if (isMetallicAllocated && metallicMap != 0) {
-            glDeleteTextures(1, &metallicMap);
+            if (glfwGetCurrentContext() != nullptr) {
+                glDeleteTextures(1, &metallicMap);
+            }
             isMetallicAllocated = false;
         }
+        metallicOwner.reset();
         metallicMap = texID;
     }
 
     /** @brief Replaces the roughness map; an owned fallback texture is released. */
     void setRoughnessMap(unsigned int texID) {
         if (isRoughnessAllocated && roughnessMap != 0) {
-            glDeleteTextures(1, &roughnessMap);
+            if (glfwGetCurrentContext() != nullptr) {
+                glDeleteTextures(1, &roughnessMap);
+            }
             isRoughnessAllocated = false;
         }
+        roughnessOwner.reset();
         roughnessMap = texID;
     }
 
     /** @brief Replaces the ambient-occlusion map; an owned fallback texture is released. */
     void setAoMap(unsigned int texID) {
         if (isAoAllocated && aoMap != 0) {
-            glDeleteTextures(1, &aoMap);
+            if (glfwGetCurrentContext() != nullptr) {
+                glDeleteTextures(1, &aoMap);
+            }
             isAoAllocated = false;
         }
+        aoOwner.reset();
         aoMap = texID;
     }
 
     /** @brief Replaces the normal map; an owned fallback texture is released. */
     void setNormalMap(unsigned int texID) {
         if (isNormalAllocated && normalMap != 0) {
-            glDeleteTextures(1, &normalMap);
+            if (glfwGetCurrentContext() != nullptr) {
+                glDeleteTextures(1, &normalMap);
+            }
             isNormalAllocated = false;
         }
+        normalOwner.reset();
         normalMap = texID;
+    }
+
+    /** @brief Attaches shared ownership tokens for externally loaded map textures. */
+    void setTextureOwners(std::shared_ptr<const void> albedo, std::shared_ptr<const void> metallic, std::shared_ptr<const void> roughness,
+                          std::shared_ptr<const void> ao, std::shared_ptr<const void> normal) {
+        albedoOwner = std::move(albedo);
+        metallicOwner = std::move(metallic);
+        roughnessOwner = std::move(roughness);
+        aoOwner = std::move(ao);
+        normalOwner = std::move(normal);
     }
 
     /** @brief Sets the fallback albedo base color. Has no visible effect while an albedo map is set. */
@@ -460,6 +491,12 @@ private:
     bool isRoughnessAllocated = false;
     bool isAoAllocated = false;
     bool isNormalAllocated = false;
+
+    std::shared_ptr<const void> albedoOwner;
+    std::shared_ptr<const void> metallicOwner;
+    std::shared_ptr<const void> roughnessOwner;
+    std::shared_ptr<const void> aoOwner;
+    std::shared_ptr<const void> normalOwner;
 
     // The base* values only reach the shader through the 1x1 fallback textures made in the
     // constructor, so a setter has to rewrite the texel. Done in place so the texture id stays the same.

@@ -184,7 +184,7 @@ vec3 toneMapSoftLegacy(vec3 color) {
     color = max(color, vec3(0.0));
 
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = mix(vec3(luma), color, 1.18);
+    color = max(mix(vec3(luma), color, 1.18), vec3(0.0));
 
     color = pow(color, vec3(0.95));
 

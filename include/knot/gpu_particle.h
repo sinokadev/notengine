@@ -207,6 +207,7 @@ private:
 
     void cacheUniformLocations();
     void resetMovedFrom() noexcept;
+    void syncSsboState() const;
 
     GpuParticleSystemSettings settings_{};
     glm::vec3 origin_{0.0f};
@@ -230,6 +231,8 @@ private:
     bool ready_ = false;
     bool initFailed_ = false;
     bool paused_ = false;
+    mutable bool ssboDirty_ = false;
+    mutable bool ssboClearPending_ = false;
 };
 
 } // namespace knot

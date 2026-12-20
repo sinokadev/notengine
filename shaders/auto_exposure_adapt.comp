@@ -33,6 +33,7 @@ void main() {
 
     // Bin 0 holds zero/near-black pixels; exclude them from the log-luminance average.
     sharedCounts[idx] = (idx == 0u) ? 0u : count;
+    memoryBarrierShared();
     barrier();
 
     if (idx != 0u) {

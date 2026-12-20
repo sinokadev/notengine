@@ -30,6 +30,11 @@ vec3 reconstructViewPosition(vec2 uv, float depth) {
 
 void main() {
     vec4 scene = texture(u_SceneColorTex, v_TexCoord);
+    if (fogDensity <= 0.0) {
+        FragColor = scene;
+        return;
+    }
+
     float surfaceDepth = texture(gNormalDepth, v_TexCoord).a;
 
     vec3 worldPosition;
@@ -50,7 +55,8 @@ void main() {
     float falloff = max(fogHeightFalloff, 0.0);
     float verticalDelta = worldPosition.y - cameraPosition.y;
     float falloffDistance = falloff * verticalDelta;
-    float heightIntegral = abs(falloffDistance) < 0.0001 ? rayDistance : rayDistance * (1.0 - exp(-falloffDistance)) / falloffDistance;
+    float heightIntegral =
+        abs(falloffDistance) < 0.0001 ? rayDistance : rayDistance * (1.0 - exp(clamp(-falloffDistance, -50.0, 50.0))) / falloffDistance;
     float cameraHeightDensity = fogDensity * exp(clamp(-falloff * (cameraPosition.y - fogHeight), -50.0, 50.0));
     float opticalDepth = max(cameraHeightDensity * heightIntegral, 0.0);
     float fogFactor = clamp(1.0 - exp(-opticalDepth), 0.0, 1.0);

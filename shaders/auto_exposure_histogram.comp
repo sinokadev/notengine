@@ -16,6 +16,7 @@ shared uint localHistogram[256];
 void main() {
     uint localIdx = gl_LocalInvocationIndex;
     localHistogram[localIdx] = 0u;
+    memoryBarrierShared();
     barrier();
 
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -33,6 +34,7 @@ void main() {
         }
     }
 
+    memoryBarrierShared();
     barrier();
 
     if (localHistogram[localIdx] > 0u) {

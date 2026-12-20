@@ -295,8 +295,11 @@ void Renderer::renderSSAO(Scene& scene, float aspectRatio) {
 
     glBindVertexArray(0);
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
+    glViewport(0, 0, ssaoWidth, ssaoHeight);
     glClear(GL_COLOR_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
