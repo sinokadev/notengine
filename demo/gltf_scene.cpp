@@ -135,6 +135,7 @@ int main() {
     knot::runtime_settings.sky_ibl_intensity = 0.04f;
     knot::runtime_settings.exposure = 2.0f;
     knot::runtime_settings.tonemap_mode = knot::ToneMapMode::Neutral;
+    knot::runtime_settings.profiling = true;
 
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.0f, 0.0f), 60.0f, 0.05f, 500.0f);
     camera->speed = 0.008f;

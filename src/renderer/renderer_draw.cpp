@@ -325,8 +325,8 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
 
 void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
                              float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass) {
-    const auto dirLights = scene.getLightManager().getDirLights();
-    const auto pointLights = scene.getLightManager().getPointLights();
+    const auto& dirLights = scene.getLightManager().getDirLights();
+    const auto& pointLights = scene.getLightManager().getPointLights();
 
     auto setupSceneUniforms = [&](const std::shared_ptr<Shader>& shader) {
         if (!shader || !shader->isValid())

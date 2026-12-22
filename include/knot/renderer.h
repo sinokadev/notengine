@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <chrono>
+#include <cstdint>
 #include <knot/camera.h>
 #include <knot/error.h>
 #include <knot/resources.h>
@@ -473,6 +475,53 @@ private:
     std::vector<GPUMovingPointLight> gpuPointLights;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> instanceGroups;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> shadowGroups;
+
+    void clearInstanceGroups(std::unordered_map<const Model*, std::vector<VisibleInstance>>& groups);
+
+    enum class ProfilePass : std::uint8_t {
+        CullingAndGrouping = 0,
+        Shadow,
+        PrePass,
+        SSAO,
+        SSGI,
+        SSR,
+        ForwardOpaque,
+        Particles,
+        HeightFog,
+        PostProcessing,
+        Count
+    };
+
+    struct ProfilePassStats {
+        double cpuMs = 0.0;
+        double gpuMs = 0.0;
+        std::uint32_t samples = 0;
+    };
+
+    struct GpuQuerySlot {
+        std::array<GLuint, static_cast<std::size_t>(ProfilePass::Count)> queries{};
+        std::array<bool, static_cast<std::size_t>(ProfilePass::Count)> active{};
+        bool inUse = false;
+    };
+
+    bool profilerEnabled() const;
+    void profilerBeginGpu(ProfilePass pass);
+    void profilerEndGpu(ProfilePass pass);
+    void profilerAddCpu(ProfilePass pass, float ms);
+    void profilerCollectGpuResults();
+    void profilerMaybeLog();
+    static const char* profilePassName(ProfilePass pass);
+
+    static constexpr std::size_t kProfilePassCount = static_cast<std::size_t>(ProfilePass::Count);
+    static constexpr std::size_t kProfileQueryLatencyFrames = 3;
+    std::array<GpuQuerySlot, kProfileQueryLatencyFrames> gpuQuerySlots{};
+    std::array<ProfilePassStats, kProfilePassCount> profileAccum{};
+    std::size_t profileWriteSlot = 0;
+    std::size_t profileFrameIndex = 0;
+    std::uint32_t profileAccumulatedFrames = 0;
+    std::chrono::steady_clock::time_point profileLastLogTime{};
+    bool profileLastLogTimeValid = false;
+    bool profilerInitialized = false;
 
     std::shared_ptr<Shader> particleShader;
 

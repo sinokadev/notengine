@@ -260,6 +260,10 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float point_shadow_slope_bias = 0.03f;
 
+    /** @brief Enables lightweight per-pass CPU/GPU frame profiling logs.
+     *  @details When enabled, renderer logs averaged pass timings about once per second. Default off. */
+    bool profiling = false;
+
     /** @brief PCF kernel radius: 0 = 1x1, 1 = 3x3; clamped to [0, 4].
      *  @details Applied next frame via shader uniform; fragment cost scales with (2 * steps + 1)^2 taps. */
     int shadow_pcf_steps = 1;

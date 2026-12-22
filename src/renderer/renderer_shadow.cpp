@@ -19,7 +19,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     if (!dirShadowShader || !dirShadowShader->isValid() || dirShadowRes == 0 || dirShadowCascadeCount == 0)
         return;
 
-    const auto dirLights = scene.getLightManager().getDirLights();
+    const auto& dirLights = scene.getLightManager().getDirLights();
     glm::vec3 lightDir(0.0f, -1.0f, 0.0f);
 
     if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(dirLights)) {
@@ -377,7 +377,7 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
         return;
     }
 
-    const auto lights = scene.getLightManager().getPointLights();
+    const auto& lights = scene.getLightManager().getPointLights();
 
     GLint maxLayers = 0;
     glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxLayers);
