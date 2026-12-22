@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -56,6 +57,145 @@ std::string loadShaderSource(const std::string& path) {
     std::ostringstream source;
     source << file.rdbuf();
     return source.str();
+}
+
+std::string resolveShaderIncludePath(const std::string& includeName, const std::string& currentPath) {
+    namespace fs = std::filesystem;
+    if (includeName.empty()) {
+        return {};
+    }
+
+    const fs::path includePath(includeName);
+    if (includePath.is_absolute()) {
+        return includePath.lexically_normal().string();
+    }
+
+    if (!currentPath.empty()) {
+        const fs::path current(currentPath);
+        const fs::path fromCurrent = current.has_parent_path() ? (current.parent_path() / includePath) : includePath;
+        if (fs::exists(fromCurrent)) {
+            return fromCurrent.lexically_normal().string();
+        }
+    }
+
+    const fs::path fromEngine = fs::path(getEngineRoot()) / "shaders" / includePath;
+    if (fs::exists(fromEngine)) {
+        return fromEngine.lexically_normal().string();
+    }
+
+    const fs::path fromSource = fs::path(getSourceRoot()) / "shaders" / includePath;
+    if (fs::exists(fromSource)) {
+        return fromSource.lexically_normal().string();
+    }
+
+    // Fallback to engine shader dir path even if not present on disk (embedded/runtime registry may provide it).
+    return (fs::path(getEngineRoot()) / "shaders" / includePath).lexically_normal().string();
+}
+
+std::string preprocessShaderSource(const std::string& source, const std::string& currentPath, std::unordered_set<std::string>& includeStack,
+                                   std::string& errorLog) {
+    if (source.empty()) {
+        return source;
+    }
+
+    std::istringstream input(source);
+    std::ostringstream output;
+    std::string line;
+    std::size_t lineNumber = 0;
+
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        std::string trimmed = line;
+        const auto first = trimmed.find_first_not_of(" \t");
+        if (first == std::string::npos) {
+            output << line << '\n';
+            continue;
+        }
+        trimmed = trimmed.substr(first);
+
+        if (trimmed.rfind("#include", 0) == 0) {
+            auto firstQuote = trimmed.find_first_of("\"<", 8);
+            auto lastQuote = std::string::npos;
+            if (firstQuote != std::string::npos) {
+                const char closeChar = (trimmed[firstQuote] == '<') ? '>' : '"';
+                lastQuote = trimmed.find(closeChar, firstQuote + 1);
+            }
+
+            if (firstQuote == std::string::npos || lastQuote == std::string::npos || lastQuote <= firstQuote + 1) {
+                errorLog = "Invalid shader include directive in " + (currentPath.empty() ? std::string("<shader>") : currentPath) + ":" +
+                           std::to_string(lineNumber);
+                return {};
+            }
+
+            const std::string includeName = trimmed.substr(firstQuote + 1, lastQuote - firstQuote - 1);
+            const std::string includePath = resolveShaderIncludePath(includeName, currentPath);
+            if (includePath.empty()) {
+                errorLog =
+                    "Failed to resolve shader include '" + includeName + "' from " + (currentPath.empty() ? std::string("<shader>") : currentPath);
+                return {};
+            }
+
+            const std::string includeKey = std::filesystem::path(includePath).lexically_normal().string();
+            if (includeStack.count(includeKey)) {
+                errorLog = "Recursive shader include detected: " + includeKey;
+                return {};
+            }
+
+            std::string included = loadShaderSource(includePath);
+            if (included.empty()) {
+                const std::string includeFileName = std::filesystem::path(includePath).filename().string();
+                auto normalizeKey = [](const std::string& key) -> std::string {
+                    std::filesystem::path normalized(key);
+                    return normalized.lexically_normal().generic_string();
+                };
+                auto findRuntime = [&](const std::string& key, std::string& out) -> bool {
+                    std::lock_guard<std::mutex> lock(runtimeShaderSourcesMutex);
+                    const auto found = runtimeShaderSources.find(normalizeKey(key));
+                    if (found == runtimeShaderSources.end()) {
+                        return false;
+                    }
+                    out = found->second;
+                    return true;
+                };
+
+                if (Shaders::Registry.count(includeFileName)) {
+                    included = Shaders::Registry.at(includeFileName);
+                } else if (Shaders::Registry.count(includeName)) {
+                    included = Shaders::Registry.at(includeName);
+                } else if (!findRuntime(includePath, included) && !findRuntime(includeName, included)) {
+                    errorLog = "Failed to load shader include '" + includeName + "' (" + includePath + ")";
+                    return {};
+                }
+            }
+
+            includeStack.insert(includeKey);
+            const std::string processed = preprocessShaderSource(included, includePath, includeStack, errorLog);
+            includeStack.erase(includeKey);
+            if (!errorLog.empty()) {
+                return {};
+            }
+
+            output << "// begin include: " << includeName << '\n';
+            output << processed;
+            if (!processed.empty() && processed.back() != '\n') {
+                output << '\n';
+            }
+            output << "// end include: " << includeName << '\n';
+            continue;
+        }
+
+        output << line << '\n';
+    }
+
+    return output.str();
+}
+
+std::string preprocessShaderSource(const std::string& source, const std::string& currentPath, std::string& errorLog) {
+    std::unordered_set<std::string> includeStack;
+    if (!currentPath.empty()) {
+        includeStack.insert(std::filesystem::path(currentPath).lexically_normal().string());
+    }
+    return preprocessShaderSource(source, currentPath, includeStack, errorLog);
 }
 
 std::string normalizeShaderKey(const std::string& key) {
@@ -170,6 +310,28 @@ ShaderSource::ShaderSource(std::string v, std::string f) : vertexPath(v), fragme
     } else if (!ShaderRegistry::findSource(f, fragmentSourceCode)) {
         fragmentSourceCode = loadShaderSource(f);
     }
+
+    if (!vertexSourceCode.empty()) {
+        std::string preprocessError;
+        const std::string processed = preprocessShaderSource(vertexSourceCode, v, preprocessError);
+        if (!preprocessError.empty()) {
+            std::cerr << "[Error] " << preprocessError << std::endl;
+            vertexSourceCode.clear();
+        } else {
+            vertexSourceCode = processed;
+        }
+    }
+    if (!fragmentSourceCode.empty()) {
+        std::string preprocessError;
+        const std::string processed = preprocessShaderSource(fragmentSourceCode, f, preprocessError);
+        if (!preprocessError.empty()) {
+            std::cerr << "[Error] " << preprocessError << std::endl;
+            fragmentSourceCode.clear();
+        } else {
+            fragmentSourceCode = processed;
+        }
+    }
+
     if (vertexSourceCode.empty()) {
         std::cerr << "[Error] Failed to load vertex shader source: " << v << std::endl;
     }
