@@ -59,14 +59,6 @@ float interleavedGradientNoise(vec2 screenPos) {
     return fract(magic.z * fract(dot(screenPos, magic.xy)));
 }
 
-// Vogel Disk Sample generation in unit disk
-vec2 vogelDiskSample(int sampleIndex, int sampleCount, float phi) {
-    float goldenAngle = 2.39996323; // radians: PI * (3.0 - sqrt(5.0))
-    float r = sqrt((float(sampleIndex) + 0.5) / float(sampleCount));
-    float theta = float(sampleIndex) * goldenAngle + phi;
-    return vec2(r * cos(theta), r * sin(theta));
-}
-
 // Receiver plane depth bias to avoid self-shadowing on slopes during wide-radius sampling
 vec2 getReceiverPlaneDepthBias(vec3 projCoords) {
     vec3 dx = dFdx(projCoords);
@@ -104,18 +96,35 @@ int getDirCascade() {
     return cascade;
 }
 
-float findBlocker(int cascade, vec2 uv, float currentDepth, vec2 dz_duv, float bias, float searchRadius, int sampleCount, float randomAngle) {
+float findBlocker(int cascade, vec2 uv, float currentDepth, vec2 dz_duv, float bias, float searchRadius, int sampleCount, float randomAngle,
+                   ivec2 mapSize) {
     int blockerCount = 0;
     float blockerSum = 0.0;
-    ivec2 mapSize = csmEnabled ? textureSize(csmShadowMapRaw, 0).xy : textureSize(legacyShadowMapRaw, 0);
+
+    const float goldenAngle = 2.39996323;
+    float cosRot = cos(randomAngle);
+    float sinRot = sin(randomAngle);
+    float cosStep = cos(goldenAngle);
+    float sinStep = sin(goldenAngle);
+    float cosA = 1.0;
+    float sinA = 0.0;
 
     for (int i = 0; i < sampleCount; ++i) {
-        vec2 offset = vogelDiskSample(i, sampleCount, randomAngle) * searchRadius;
+        float r = sqrt((float(i) + 0.5) / float(sampleCount));
+        vec2 dir = vec2(cosA * cosRot - sinA * sinRot, sinA * cosRot + cosA * sinRot);
+        vec2 offset = dir * (r * searchRadius);
+
+        // Advance golden-angle rotation by a fixed step (no per-sample trig).
+        float nextCosA = cosA * cosStep - sinA * sinStep;
+        float nextSinA = sinA * cosStep + cosA * sinStep;
+        cosA = nextCosA;
+        sinA = nextSinA;
+
         vec2 sampleUV = uv + offset;
-        if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0)
+        if (any(lessThan(sampleUV, vec2(0.0))) || any(greaterThan(sampleUV, vec2(1.0))))
             continue;
-        ivec2 texelCoord = ivec2(sampleUV * vec2(mapSize));
-        texelCoord = clamp(texelCoord, ivec2(0), mapSize - 1);
+
+        ivec2 texelCoord = clamp(ivec2(sampleUV * vec2(mapSize)), ivec2(0), mapSize - 1);
         float blockerDepth =
             csmEnabled ? texelFetch(csmShadowMapRaw, ivec3(texelCoord, cascade), 0).r : texelFetch(legacyShadowMapRaw, texelCoord, 0).r;
         float expectedDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias);
@@ -136,11 +145,10 @@ float findBlocker(int cascade, vec2 uv, float currentDepth, vec2 dz_duv, float b
 
 // PCSS performs its own disk integration. Compare one depth texel per tap so
 // the shadow-map's GL_LINEAR comparison filter does not blur every tap first.
-float sampleShadowDepthNearest(int cascade, vec2 uv, float receiverDepth) {
+float sampleShadowDepthNearest(int cascade, vec2 uv, float receiverDepth, ivec2 mapSize) {
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
         return 1.0;
 
-    ivec2 mapSize = csmEnabled ? textureSize(csmShadowMapRaw, 0).xy : textureSize(legacyShadowMapRaw, 0);
     ivec2 texelCoord = clamp(ivec2(uv * vec2(mapSize)), ivec2(0), mapSize - 1);
     float storedDepth = csmEnabled ? texelFetch(csmShadowMapRaw, ivec3(texelCoord, cascade), 0).r : texelFetch(legacyShadowMapRaw, texelCoord, 0).r;
     return receiverDepth <= storedDepth ? 1.0 : 0.0;
@@ -159,7 +167,8 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     float currentDepth = projCoords.z;
     float normalLightAlignment = clamp(dot(normal, lightDir), 0.0, 1.0);
 
-    vec2 texelSize = csmEnabled ? 1.0 / vec2(textureSize(csmShadowMap, 0).xy) : 1.0 / vec2(textureSize(legacyShadowMap, 0));
+    ivec2 mapSize = csmEnabled ? textureSize(csmShadowMapRaw, 0).xy : textureSize(legacyShadowMapRaw, 0);
+    vec2 texelSize = 1.0 / vec2(mapSize);
     float receiverTexelStep = dot(abs(dz_duv), texelSize) * 0.75;
     float bias = max(dirShadowSlopeBias * (1.0 - normalLightAlignment), dirShadowBias) + receiverTexelStep;
 
@@ -195,9 +204,11 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
 
     float searchRadiusWorld = lightWorldSize * max(receiverDistance - cascadeNear, 0.0) / max(receiverDistance, 0.001);
     float searchRadius = searchRadiusWorld / cascadeWidth;
-    float maxSearchRadius = 0.5;
+    // Keep search compact to reduce cache misses (0.5 covered large map regions); 0.1 preserves local penumbra.
+    float maxSearchRadius = 0.1;
     searchRadius = clamp(searchRadius, min(texelSize.x * 0.5, maxSearchRadius), maxSearchRadius);
-    float avgBlockerDepth = findBlocker(cascade, projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, randomAngle);
+    float avgBlockerDepth =
+        findBlocker(cascade, projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, randomAngle, mapSize);
 
     // No occluder found -> fully lit
     if (avgBlockerDepth < 0.0)
@@ -210,17 +221,34 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     penumbraRadius = clamp(penumbraRadius, 0.0, 0.5);
 
     if (penumbraRadius <= texelSize.x * 0.5) {
-        float centerDepth = sampleShadowDepthNearest(cascade, projCoords.xy, currentDepth - bias);
+        float centerDepth = sampleShadowDepthNearest(cascade, projCoords.xy, currentDepth - bias, mapSize);
         return 1.0 - centerDepth;
     }
 
     // Step 3: Variable-radius PCF over single-texel depth comparisons
     float shadow = 0.0;
     int pcfSamples = clamp(pcssPCFSamples, 4, 64);
+
+    const float goldenAngle = 2.39996323;
+    float cosRot = cos(randomAngle);
+    float sinRot = sin(randomAngle);
+    float cosStep = cos(goldenAngle);
+    float sinStep = sin(goldenAngle);
+    float cosA = 1.0;
+    float sinA = 0.0;
+
     for (int i = 0; i < pcfSamples; ++i) {
-        vec2 offset = vogelDiskSample(i, pcfSamples, randomAngle) * penumbraRadius;
+        float r = sqrt((float(i) + 0.5) / float(pcfSamples));
+        vec2 dir = vec2(cosA * cosRot - sinA * sinRot, sinA * cosRot + cosA * sinRot);
+        vec2 offset = dir * (r * penumbraRadius);
+
+        float nextCosA = cosA * cosStep - sinA * sinStep;
+        float nextSinA = sinA * cosStep + cosA * sinStep;
+        cosA = nextCosA;
+        sinA = nextSinA;
+
         float receiverDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias) - bias;
-        float lightFactor = sampleShadowDepthNearest(cascade, projCoords.xy + offset, receiverDepth);
+        float lightFactor = sampleShadowDepthNearest(cascade, projCoords.xy + offset, receiverDepth, mapSize);
         shadow += (1.0 - lightFactor);
     }
 
@@ -236,14 +264,16 @@ float calcDirShadow(vec3 normal, vec3 lightDir) {
 
     int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
     if (csmEnabled && cascade + 1 < cascadeCount) {
-        vec3 nextProjCoords = projectDirShadowCoords(cascade + 1);
-        vec2 nextDzDuv = getReceiverPlaneDepthBias(nextProjCoords);
-
         float viewDistance = -((csmViewMatrix * vec4(FragPos, 1.0)).z);
         float nearSplit = (cascade == 0) ? 0.0 : dirShadowCascadeSplits[cascade - 1];
         float farSplit = dirShadowCascadeSplits[cascade];
         float blendBand = max((farSplit - nearSplit) * 0.1, 0.001);
         float blendFactor = smoothstep(farSplit - blendBand, farSplit, viewDistance);
+
+        // Compute next-cascade projection/derivatives unconditionally so dFdx/dFdy
+        // stay in uniform control flow; evaluate the expensive PCF/PCSS only when blending.
+        vec3 nextProjCoords = projectDirShadowCoords(cascade + 1);
+        vec2 nextDzDuv = getReceiverPlaneDepthBias(nextProjCoords);
 
         if (blendFactor > 0.0) {
             float nextShadow = evalCascadeShadow(cascade + 1, nextProjCoords, nextDzDuv, normal, lightDir);
