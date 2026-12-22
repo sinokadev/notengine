@@ -552,10 +552,37 @@ private:
     void shutdownAutoExposure();
     void runAutoExposure(GLuint inputHdrTexture);
 
+    struct AutoExposureReadbackSlot {
+        GLuint buffer = 0;
+        GLsync fence = nullptr;
+        bool pending = false;
+    };
+
+    void pollAutoExposureReadback();
+
     GLuint autoExposureHistogramProgram = 0;
     GLuint autoExposureAdaptProgram = 0;
     GLuint autoExposureHistogramSSBO = 0;
     GLuint autoExposureStateSSBO = 0;
+    std::array<AutoExposureReadbackSlot, 3> autoExposureReadbackSlots{};
+    std::size_t autoExposureReadbackWriteIndex = 0;
+
+    GLint autoExposureHistogramInputTexLoc = -1;
+    GLint autoExposureHistogramResolutionLoc = -1;
+    GLint autoExposureHistogramMinLogLumLoc = -1;
+    GLint autoExposureHistogramInvLogLumRangeLoc = -1;
+
+    GLint autoExposureAdaptMinLogLumLoc = -1;
+    GLint autoExposureAdaptLogLumRangeLoc = -1;
+    GLint autoExposureAdaptDeltaTimeLoc = -1;
+    GLint autoExposureAdaptMinExposureLoc = -1;
+    GLint autoExposureAdaptMaxExposureLoc = -1;
+    GLint autoExposureAdaptAdaptSpeedLoc = -1;
+    GLint autoExposureAdaptCompensationLoc = -1;
+    GLint autoExposureAdaptLowPercentLoc = -1;
+    GLint autoExposureAdaptHighPercentLoc = -1;
+    GLint autoExposureAdaptResetAdaptationLoc = -1;
+
     bool autoExposureReady = false;
     bool autoExposureHasHistory = false;
     bool autoExposureWasEnabled = false;

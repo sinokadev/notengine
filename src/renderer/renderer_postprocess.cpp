@@ -131,6 +131,22 @@ bool Renderer::initAutoExposure() {
         return false;
     }
 
+    autoExposureHistogramInputTexLoc = glGetUniformLocation(autoExposureHistogramProgram, "u_InputTex");
+    autoExposureHistogramResolutionLoc = glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution");
+    autoExposureHistogramMinLogLumLoc = glGetUniformLocation(autoExposureHistogramProgram, "u_MinLogLum");
+    autoExposureHistogramInvLogLumRangeLoc = glGetUniformLocation(autoExposureHistogramProgram, "u_InvLogLumRange");
+
+    autoExposureAdaptMinLogLumLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_MinLogLum");
+    autoExposureAdaptLogLumRangeLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_LogLumRange");
+    autoExposureAdaptDeltaTimeLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_DeltaTime");
+    autoExposureAdaptMinExposureLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_MinExposure");
+    autoExposureAdaptMaxExposureLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_MaxExposure");
+    autoExposureAdaptAdaptSpeedLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_AdaptSpeed");
+    autoExposureAdaptCompensationLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_Compensation");
+    autoExposureAdaptLowPercentLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_LowPercent");
+    autoExposureAdaptHighPercentLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_HighPercent");
+    autoExposureAdaptResetAdaptationLoc = glGetUniformLocation(autoExposureAdaptProgram, "u_ResetAdaptation");
+
     std::array<uint32_t, 256> zeros{};
 
     glGenBuffers(1, &autoExposureHistogramSSBO);
@@ -142,11 +158,22 @@ bool Renderer::initAutoExposure() {
     glGenBuffers(1, &autoExposureStateSSBO);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
     glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug, GL_DYNAMIC_COPY);
+
+    for (AutoExposureReadbackSlot& slot : autoExposureReadbackSlots) {
+        glGenBuffers(1, &slot.buffer);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, slot.buffer);
+        glBufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug, GL_STREAM_READ);
+        slot.fence = nullptr;
+        slot.pending = false;
+    }
+
+    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 
     autoExposureReady = true;
     autoExposureHasHistory = false;
     autoExposureWasEnabled = false;
+    autoExposureReadbackWriteIndex = 0;
 
     return true;
 }
@@ -186,11 +213,75 @@ void Renderer::shutdownAutoExposure() {
         autoExposureStateSSBO = 0;
     }
 
+    for (AutoExposureReadbackSlot& slot : autoExposureReadbackSlots) {
+        if (slot.fence != nullptr) {
+            if (hasContext) {
+                glDeleteSync(slot.fence);
+            }
+            slot.fence = nullptr;
+        }
+        if (slot.buffer != 0) {
+            if (hasContext) {
+                glDeleteBuffers(1, &slot.buffer);
+            }
+            slot.buffer = 0;
+        }
+        slot.pending = false;
+    }
+
+    autoExposureHistogramInputTexLoc = -1;
+    autoExposureHistogramResolutionLoc = -1;
+    autoExposureHistogramMinLogLumLoc = -1;
+    autoExposureHistogramInvLogLumRangeLoc = -1;
+    autoExposureAdaptMinLogLumLoc = -1;
+    autoExposureAdaptLogLumRangeLoc = -1;
+    autoExposureAdaptDeltaTimeLoc = -1;
+    autoExposureAdaptMinExposureLoc = -1;
+    autoExposureAdaptMaxExposureLoc = -1;
+    autoExposureAdaptAdaptSpeedLoc = -1;
+    autoExposureAdaptCompensationLoc = -1;
+    autoExposureAdaptLowPercentLoc = -1;
+    autoExposureAdaptHighPercentLoc = -1;
+    autoExposureAdaptResetAdaptationLoc = -1;
+
     autoExposureReady = false;
     autoExposureHasHistory = false;
     autoExposureWasEnabled = false;
+    autoExposureReadbackWriteIndex = 0;
     hasFrameTimestamp = false;
     autoExposureDebug = AutoExposureDebugInfo{};
+}
+
+void Renderer::pollAutoExposureReadback() {
+    if (!autoExposureReady) {
+        return;
+    }
+
+    for (std::size_t i = 0; i < autoExposureReadbackSlots.size(); ++i) {
+        AutoExposureReadbackSlot& slot = autoExposureReadbackSlots[(autoExposureReadbackWriteIndex + i) % autoExposureReadbackSlots.size()];
+        if (!slot.pending || slot.fence == nullptr || slot.buffer == 0) {
+            continue;
+        }
+
+        const GLenum waitResult = glClientWaitSync(slot.fence, 0, 0);
+        if (waitResult == GL_ALREADY_SIGNALED || waitResult == GL_CONDITION_SATISFIED) {
+            glBindBuffer(GL_COPY_READ_BUFFER, slot.buffer);
+            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug);
+            glBindBuffer(GL_COPY_READ_BUFFER, 0);
+
+            glDeleteSync(slot.fence);
+            slot.fence = nullptr;
+            slot.pending = false;
+            return;
+        }
+
+        if (waitResult == GL_WAIT_FAILED) {
+            glDeleteSync(slot.fence);
+            slot.fence = nullptr;
+            slot.pending = false;
+        }
+        // GL_TIMEOUT_EXPIRED: not ready yet, skip without stalling.
+    }
 }
 
 void Renderer::runAutoExposure(GLuint inputHdrTexture) {
@@ -198,11 +289,9 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
         return;
     }
 
-    // Read back previous completed frame's exposure state without stalling the current dispatch.
+    // Poll a previously completed staging copy without blocking the render thread.
     if (autoExposureHasHistory) {
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoExposureStateSSBO);
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+        pollAutoExposureReadback();
     }
 
     const float manualExp = sanitizeNonNegative(runtime_settings.exposure, 1.0f);
@@ -236,10 +325,10 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, inputHdrTexture);
 
-    glUniform1i(glGetUniformLocation(autoExposureHistogramProgram, "u_InputTex"), 0);
-    glUniform2i(glGetUniformLocation(autoExposureHistogramProgram, "u_Resolution"), renderWidth, renderHeight);
-    glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
-    glUniform1f(glGetUniformLocation(autoExposureHistogramProgram, "u_InvLogLumRange"), 1.0f / kAutoExposureLogLumRange);
+    glUniform1i(autoExposureHistogramInputTexLoc, 0);
+    glUniform2i(autoExposureHistogramResolutionLoc, renderWidth, renderHeight);
+    glUniform1f(autoExposureHistogramMinLogLumLoc, kAutoExposureMinLogLum);
+    glUniform1f(autoExposureHistogramInvLogLumRangeLoc, 1.0f / kAutoExposureLogLumRange);
 
     const GLuint groupsX = static_cast<GLuint>((renderWidth + 15) / 16);
     const GLuint groupsY = static_cast<GLuint>((renderHeight + 15) / 16);
@@ -250,19 +339,40 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
     // Pass 2: Trimmed weighted log-luminance average & exponential temporal adaptation.
     glUseProgram(autoExposureAdaptProgram);
 
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinLogLum"), kAutoExposureMinLogLum);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LogLumRange"), kAutoExposureLogLumRange);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_DeltaTime"), frameDeltaTime);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MinExposure"), minExp);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_MaxExposure"), maxExp);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_AdaptSpeed"), adaptSpeed);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_Compensation"), compensation);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_LowPercent"), kAutoExposureLowPercent);
-    glUniform1f(glGetUniformLocation(autoExposureAdaptProgram, "u_HighPercent"), kAutoExposureHighPercent);
-    glUniform1i(glGetUniformLocation(autoExposureAdaptProgram, "u_ResetAdaptation"), resetAdaptation ? 1 : 0);
+    glUniform1f(autoExposureAdaptMinLogLumLoc, kAutoExposureMinLogLum);
+    glUniform1f(autoExposureAdaptLogLumRangeLoc, kAutoExposureLogLumRange);
+    glUniform1f(autoExposureAdaptDeltaTimeLoc, frameDeltaTime);
+    glUniform1f(autoExposureAdaptMinExposureLoc, minExp);
+    glUniform1f(autoExposureAdaptMaxExposureLoc, maxExp);
+    glUniform1f(autoExposureAdaptAdaptSpeedLoc, adaptSpeed);
+    glUniform1f(autoExposureAdaptCompensationLoc, compensation);
+    glUniform1f(autoExposureAdaptLowPercentLoc, kAutoExposureLowPercent);
+    glUniform1f(autoExposureAdaptHighPercentLoc, kAutoExposureHighPercent);
+    glUniform1i(autoExposureAdaptResetAdaptationLoc, resetAdaptation ? 1 : 0);
 
     glDispatchCompute(1u, 1u, 1u);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+
+    // Copy the updated exposure state to a staging ring buffer and fence it.
+    // CPU readback happens later via pollAutoExposureReadback() (non-blocking).
+    AutoExposureReadbackSlot& slot = autoExposureReadbackSlots[autoExposureReadbackWriteIndex % autoExposureReadbackSlots.size()];
+    if (slot.buffer != 0) {
+        if (slot.fence != nullptr) {
+            glDeleteSync(slot.fence);
+            slot.fence = nullptr;
+            slot.pending = false;
+        }
+
+        glBindBuffer(GL_COPY_READ_BUFFER, autoExposureStateSSBO);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, slot.buffer);
+        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)));
+        glBindBuffer(GL_COPY_READ_BUFFER, 0);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+
+        slot.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        slot.pending = (slot.fence != nullptr);
+        autoExposureReadbackWriteIndex = (autoExposureReadbackWriteIndex + 1) % autoExposureReadbackSlots.size();
+    }
 
     autoExposureHasHistory = true;
     autoExposureWasEnabled = true;
