@@ -257,30 +257,32 @@ void Renderer::pollAutoExposureReadback() {
         return;
     }
 
+    GLuint latestSignaledBuffer = 0;
+
     for (std::size_t i = 0; i < autoExposureReadbackSlots.size(); ++i) {
         AutoExposureReadbackSlot& slot = autoExposureReadbackSlots[(autoExposureReadbackWriteIndex + i) % autoExposureReadbackSlots.size()];
         if (!slot.pending || slot.fence == nullptr || slot.buffer == 0) {
             continue;
         }
 
-        const GLenum waitResult = glClientWaitSync(slot.fence, 0, 0);
+        const GLenum waitResult = glClientWaitSync(slot.fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
         if (waitResult == GL_ALREADY_SIGNALED || waitResult == GL_CONDITION_SATISFIED) {
-            glBindBuffer(GL_COPY_READ_BUFFER, slot.buffer);
-            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug);
-            glBindBuffer(GL_COPY_READ_BUFFER, 0);
-
+            latestSignaledBuffer = slot.buffer;
             glDeleteSync(slot.fence);
             slot.fence = nullptr;
             slot.pending = false;
-            return;
-        }
-
-        if (waitResult == GL_WAIT_FAILED) {
+        } else if (waitResult == GL_WAIT_FAILED) {
             glDeleteSync(slot.fence);
             slot.fence = nullptr;
             slot.pending = false;
         }
         // GL_TIMEOUT_EXPIRED: not ready yet, skip without stalling.
+    }
+
+    if (latestSignaledBuffer != 0) {
+        glBindBuffer(GL_COPY_READ_BUFFER, latestSignaledBuffer);
+        glGetBufferSubData(GL_COPY_READ_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(AutoExposureDebugInfo)), &autoExposureDebug);
+        glBindBuffer(GL_COPY_READ_BUFFER, 0);
     }
 }
 

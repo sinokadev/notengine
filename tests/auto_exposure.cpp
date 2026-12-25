@@ -26,6 +26,7 @@ void renderSolidQuad(knot::Scene& scene, float dt) {
     renderer.beginFrame(64, 64, dt);
     const auto renderResult = renderer.renderScene(scene, 1.0f);
     require(static_cast<bool>(renderResult) && glGetError() == GL_NO_ERROR, "Auto exposure frame failed");
+    glFinish();
 }
 
 void runTests() {
