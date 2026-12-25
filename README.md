@@ -102,13 +102,6 @@ Run the built demos:
 ./build/ninja-release/benchmark
 ```
 
-## Asset Source
-
-- skymap: https://ambientcg.com/view?id=DaySkyHDRI001A
-- test audio (wav): https://commons.wikimedia.org/wiki/File%3AAudio.wav
-- test audio (mp3): https://commons.wikimedia.org/wiki/File%3AUncleSigmund_-_ahhh_(cc0)_(freesound).mp3
-- test gltf models: https://github.com/KhronosGroup/glTF-Sample-Models
-
 ## Star History
 
 <a href="https://www.star-history.com/?repos=sinokadev%2Fnotengine&type=date&legend=top-left">
