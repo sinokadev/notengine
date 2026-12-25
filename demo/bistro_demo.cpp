@@ -173,6 +173,7 @@ int main(int argc, char** argv) {
     knot::runtime_settings.csm = true;
     knot::runtime_settings.ssao = true;
     knot::runtime_settings.ssr = true;
+    knot::Renderer::get().setRenderScale(2.0f);
 
     if (const auto probeRes = scene.setReflectionProbe({2.0f, 4.0f, -15.0f}, {-30.0f, -2.0f, -55.0f}, {35.0f, 22.0f, 25.0f}, 512); !probeRes) {
         std::cerr << "[Warning] Failed to configure reflection probe: " << probeRes.error().message << '\n';
