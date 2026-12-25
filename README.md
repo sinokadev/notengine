@@ -25,82 +25,27 @@ A code-first game engine built on OpenGL, empowering you to build everything fro
 - Play Audio
 - Particle system (CPU simulation, instanced billboard rendering)
 
-## Performance
+## License
 
-| Version | Objects | Model | FPS | VSync |
-|---|---:|---|---:|---|
-| 0.1.5 | 1,000,000 | `notbox.obj` | 1 FPS | ON |
-| 0.1.6 | 1,000,000 | `notbox.obj` | **30 FPS** | OFF |
-| 0.1.10 | 1,000,000 | `notbox.obj` | **46 FPS** | OFF |
+This project's source code is licensed under the [Apache License 2.0](LICENSE).
 
-The same scene was used for both benchmarks.
+Copyright 2026 SinokaDev
 
-Renderer optimization improved performance from **1 FPS to 30 FPS** — approximately **30× faster**.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
 
-### Test Environment
+    http://www.apache.org/licenses/LICENSE-2.0
 
-- CPU: AMD Ryzen 7 7800X3D (16) @ 5.05 GHz
-- GPU: AMD Radeon RX 9070 XT [Discrete]
-- Resolution: 1280×720
-- Monitor: 165Hz
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 
-## Build
+### Third-Party Libraries
 
-You will need the `cmake`, `ninja` (or `make`), and `glfw3` (development) packages to build this project. OpenAL Soft is also required; CMake uses an installed OpenAL package or fetches OpenAL Soft automatically.
-
-A C++23 compiler is required (`std::expected`). Minimum tested versions: GCC 14, Clang 17, MSVC 19.37.
-
-If you don't install third party libraries using package manager, then CMake installs libraries using `FetchContent` module through Git.
-
-### Prerequisites (Linux/Ubuntu)
-
-```bash
-sudo apt update
-sudo apt install cmake ninja-build libglfw3-dev libopenal-dev build-essential
-```
-
-### Instructions
-
-Configure and build using CMake Presets:
-
-```bash
-# Configure (Ninja Release)
-cmake --preset ninja-release
-
-# Build the core library
-cmake --build --preset ninja-release-notengine
-
-# Build the demo executables
-cmake --build --preset ninja-release-all
-```
-
-Run the built demos:
-
-```bash
-# Default demo
-./build/ninja-release/demo
-
-# Spatial audio test scene
-./build/ninja-release/spatial_audio
-
-# Reflection probe test scene (P toggles probe; R recaptures; Space pauses/moves the test reflector)
-./build/ninja-release/reflection_probe
-
-# SSGI color-bleeding comparison (G toggles SSGI; O toggles SSAO)
-./build/ninja-release/ssgi_demo
-
-# Scene file rendering demo
-./build/ninja-release/scene_render
-
-# glTF model demo (Cube)
-./build/ninja-release/gltf_model
-
-# glTF scene demo (Sponza)
-./build/ninja-release/gltf_scene
-
-# Benchmark
-./build/ninja-release/benchmark
-```
+Third-party libraries (e.g., `include/glad`, `include/KHR`) are licensed under their own terms. Please refer to the individual file headers in their respective directories for details.
 
 ## Star History
 
