@@ -530,18 +530,56 @@ void Model::calculateBounds() {
     boundsRadius = std::sqrt(maxDistSq);
 }
 
-glm::mat4 Transform::getWorldMatrix() const {
-    glm::mat4 T = glm::translate(glm::mat4(1.0f), position);
-    glm::mat4 R = glm::mat4_cast(rotation);
-    glm::mat4 S = glm::scale(glm::mat4(1.0f), scale);
-    glm::mat4 toPivot = glm::translate(glm::mat4(1.0f), pivot);
-    glm::mat4 fromPivot = glm::translate(glm::mat4(1.0f), -pivot);
+bool Transform::syncTransformDirty() const {
+    if (!transformDirty) {
+        if (position != cachedPosition || rotation != cachedRotation || scale != cachedScale || pivot != cachedPivot) {
+            transformDirty = true;
+        }
+    }
+    return transformDirty;
+}
 
-    return T * toPivot * R * S * fromPivot;
+bool Transform::isTransformDirty() const {
+    return syncTransformDirty();
+}
+
+glm::mat4 Transform::getWorldMatrix() const {
+    if (syncTransformDirty()) {
+        glm::mat4 T = glm::translate(glm::mat4(1.0f), position);
+        glm::mat4 R = glm::mat4_cast(rotation);
+        glm::mat4 S = glm::scale(glm::mat4(1.0f), scale);
+        glm::mat4 toPivot = glm::translate(glm::mat4(1.0f), pivot);
+        glm::mat4 fromPivot = glm::translate(glm::mat4(1.0f), -pivot);
+
+        cachedWorldMatrix = T * toPivot * R * S * fromPivot;
+        cachedPosition = position;
+        cachedRotation = rotation;
+        cachedScale = scale;
+        cachedPivot = pivot;
+        transformDirty = false;
+        ++transformVersion;
+    }
+
+    return cachedWorldMatrix;
+}
+
+std::uint64_t Object::getWorldVersion() const {
+    getWorldMatrix();
+    return objectWorldVersion;
 }
 
 glm::mat4 Object::getWorldMatrix() const {
-    return groupTransform * Transform::getWorldMatrix();
+    const glm::mat4 localMatrix = Transform::getWorldMatrix();
+    const std::uint64_t localVersion = Transform::getTransformVersion();
+
+    if (groupTransformDirty || cachedLocalVersion != localVersion) {
+        cachedObjectWorldMatrix = groupTransform * localMatrix;
+        cachedLocalVersion = localVersion;
+        groupTransformDirty = false;
+        ++objectWorldVersion;
+    }
+
+    return cachedObjectWorldMatrix;
 }
 
 bool Object::isVisible(const Frustum& frustum) const {

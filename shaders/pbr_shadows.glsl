@@ -23,28 +23,39 @@ float calcPointShadow(int index, vec3 normal, vec3 lightDir) {
     float texelDepthBias = distanceToLight * texelSize * 2.0 * (sinTheta / max(cosTheta, 0.08));
     float worldBias = baseBias + slopeBias + texelDepthBias;
 
+    float invFarPlane = 1.0 / farPlane;
+
+    int pcfSteps = clamp(shadowPCFSteps, 0, 4);
+    if (pcfSteps == 0) {
+        float compareDepth = clamp((distanceToLight - worldBias) * invFarPlane, 0.0, 1.0);
+        return 1.0 - texture(pointShadowMap, vec4(direction, float(shadowLayer)), compareDepth);
+    }
+
     // PCF Sampling
     vec3 up = abs(direction.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 tangent = normalize(cross(up, direction));
     vec3 bitangent = cross(direction, tangent);
     float planeNumerator = dot(fromLight, normal);
+    float tapSpread = texelSize * 1.5;
+    float minSampleDist = distanceToLight - worldBias * 2.0;
+    float maxSampleDist = distanceToLight + worldBias;
 
     float shadow = 0.0;
-    int pcfSteps = clamp(shadowPCFSteps, 0, 4);
     int sampleCount = 0;
     for (int x = -pcfSteps; x <= pcfSteps; ++x) {
+        vec3 offsetX = tangent * (float(x) * tapSpread);
         for (int y = -pcfSteps; y <= pcfSteps; ++y) {
-            vec3 sampleDir = normalize(direction + (tangent * float(x) + bitangent * float(y)) * (texelSize * 1.5));
+            vec3 sampleDir = normalize(direction + offsetX + bitangent * (float(y) * tapSpread));
 
             float denom = dot(sampleDir, normal);
             float sampleDist = distanceToLight;
             if (denom < -0.001 && planeNumerator < 0.0) {
                 float projectedDist = planeNumerator / denom;
                 // Keep (sampleDist - worldBias) <= distanceToLight so taps never self-occlude
-                sampleDist = clamp(projectedDist, distanceToLight - worldBias * 2.0, distanceToLight + worldBias);
+                sampleDist = clamp(projectedDist, minSampleDist, maxSampleDist);
             }
 
-            float sampleCompareDepth = clamp((sampleDist - worldBias) / farPlane, 0.0, 1.0);
+            float sampleCompareDepth = clamp((sampleDist - worldBias) * invFarPlane, 0.0, 1.0);
             float lightFactor = texture(pointShadowMap, vec4(sampleDir, float(shadowLayer)), sampleCompareDepth);
             shadow += (1.0 - lightFactor);
             ++sampleCount;

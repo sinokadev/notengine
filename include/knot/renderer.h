@@ -470,11 +470,32 @@ private:
     unsigned int pointShadowRes = 0;
     int pointShadowCount = 0;
     int pointShadowCapacity = 0;
+    int maxArrayTextureLayers = 0;
+    struct PointShadowCasterKey {
+        const Object* object = nullptr;
+        const Model* model = nullptr;
+        std::uint64_t worldVersion = 0;
+
+        bool operator==(const PointShadowCasterKey& other) const = default;
+    };
+    struct PointShadowCacheEntry {
+        const Scene* scene = nullptr;
+        const PbrPointLight* light = nullptr;
+        glm::vec3 position{0.0f};
+        float farPlane = 0.0f;
+        unsigned int resolution = 0;
+        std::vector<PointShadowCasterKey> casters;
+        bool valid = false;
+    };
+    std::vector<PointShadowCacheEntry> pointShadowCache;
+    std::vector<PointShadowCasterKey> scratchPointShadowCasters;
+    std::vector<InstanceData> shadowInstanceData;
     std::vector<const PbrPointLight*> shadowedPointLights;
     std::unordered_map<const PbrPointLight*, int> pointShadowLayerLookup;
     std::vector<GPUMovingPointLight> gpuPointLights;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> instanceGroups;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> shadowGroups;
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> culledPointShadowGroups;
 
     void clearInstanceGroups(std::unordered_map<const Model*, std::vector<VisibleInstance>>& groups);
 

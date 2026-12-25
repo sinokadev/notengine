@@ -299,16 +299,16 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
         const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
 
         if (useInstancing) {
-            // Upload model transforms once for the instanced shadow draw.
-            std::vector<InstanceData> instanceData;
-            instanceData.reserve(instances.size());
+            // Reuse scratch buffer to upload model transforms for the instanced shadow draw.
+            shadowInstanceData.clear();
+            shadowInstanceData.reserve(instances.size());
 
             for (const auto& inst : instances) {
-                instanceData.push_back({inst.worldMatrix});
+                shadowInstanceData.push_back({inst.worldMatrix});
             }
 
             glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
-            glBufferData(GL_ARRAY_BUFFER, instanceData.size() * sizeof(InstanceData), instanceData.data(), GL_STREAM_DRAW);
+            glBufferData(GL_ARRAY_BUFFER, shadowInstanceData.size() * sizeof(InstanceData), shadowInstanceData.data(), GL_STREAM_DRAW);
 
             shader->set("isInstanced", true);
 
@@ -320,7 +320,8 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
 
                 glBindVertexArray(subMesh.mesh->vao);
-                glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
+                glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr,
+                                        static_cast<GLsizei>(shadowInstanceData.size()));
             }
         } else {
             shader->set("isInstanced", false);
@@ -347,6 +348,9 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
     if (!runtime_settings.shadow) {
         shadowedPointLights.clear();
         pointShadowCount = 0;
+        for (auto& entry : pointShadowCache) {
+            entry.valid = false;
+        }
 
         if (depthMapFBO != 0) {
             glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
@@ -379,22 +383,24 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
 
     const auto& lights = scene.getLightManager().getPointLights();
 
-    GLint maxLayers = 0;
-    glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxLayers);
+    if (maxArrayTextureLayers <= 0) {
+        glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxArrayTextureLayers);
+    }
+    const std::size_t maxPointLights = maxArrayTextureLayers > 0 ? static_cast<std::size_t>(maxArrayTextureLayers / 6) : 0;
 
     for (const auto* light : lights) {
-        if (light->castsShadow && shadowedPointLights.size() < static_cast<std::size_t>(maxLayers / 6)) {
+        if (light->castsShadow && shadowedPointLights.size() < maxPointLights) {
             shadowedPointLights.push_back(light);
         }
     }
 
     const int count = static_cast<int>(shadowedPointLights.size());
 
-    glActiveTexture(GL_TEXTURE12);
-    glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
-
     // Grow cube-array storage only when the number of shadowed lights increases.
     if (count > pointShadowCapacity) {
+        glActiveTexture(GL_TEXTURE12);
+        glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
+
         pointShadowCapacity = std::max(count, std::max(1, pointShadowCapacity * 2));
 
         glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_DEPTH_COMPONENT32F, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes),
@@ -410,6 +416,9 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
         // The PBR shader samples this texture through samplerCubeArrayShadow.
         glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
         glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+
+        // Reallocating storage clears all layers, so invalidate every cached light.
+        pointShadowCache.assign(static_cast<std::size_t>(pointShadowCapacity), PointShadowCacheEntry{});
     }
 
     pointShadowCount = count;
@@ -417,36 +426,29 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     if (count == 0)
         return;
 
+    if (static_cast<int>(pointShadowCache.size()) < pointShadowCapacity) {
+        pointShadowCache.resize(static_cast<std::size_t>(pointShadowCapacity));
+    }
+
     const glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     const glm::vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
 
-    // Prepare the layered framebuffer and point-shadow shader.
-    glViewport(0, 0, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes));
-    glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBO);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-
-    pointShadowShader->use();
-
     const float pointShadowNear = std::max(getEngineConfig().camera_near_plane, 0.15f);
+    bool passBound = false;
 
-    // Model keys belong to this shadow pass. Reuse the groups only across its lights.
-    std::unordered_map<const Model*, std::vector<VisibleInstance>> culledPointShadowGroups;
-
-    // Render all six cube faces for each shadow-casting light.
+    // Render all six cube faces for each shadow-casting light whose inputs changed.
     for (int light = 0; light < count; ++light) {
-        const auto& position = shadowedPointLights[light]->position;
         const auto* pointLight = shadowedPointLights[light];
+        const auto& position = pointLight->position;
         const float farPlane = std::max(pointShadowNear * 2.0f,
                                         pointLight->radius > 0.0f ? pointLight->radius : 5.0f * std::sqrt(std::max(0.0f, pointLight->intensity)));
-
-        const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, pointShadowNear, farPlane);
 
         // Reuse the same grouping storage while culling for each light.
         for (auto& [model, groupedInstances] : culledPointShadowGroups) {
             (void)model;
             groupedInstances.clear();
         }
+        scratchPointShadowCasters.clear();
 
         for (const auto& [model, instances] : instanceGroups) {
             if (!model) {
@@ -463,44 +465,77 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
                 const float dist = glm::distance(position, worldCenter);
                 if (dist <= farPlane + worldRadius) {
                     culledPointShadowGroups[model].push_back(inst);
+                    const std::uint64_t version = inst.object ? inst.object->getWorldVersion() : 0;
+                    scratchPointShadowCasters.push_back(PointShadowCasterKey{inst.object, model, version});
                 }
             }
         }
 
-        // Clear all six layers when this light has no nearby geometry.
-        bool hasVisibleInstances = false;
+        std::sort(scratchPointShadowCasters.begin(), scratchPointShadowCasters.end(),
+                  [](const PointShadowCasterKey& a, const PointShadowCasterKey& b) {
+                      if (a.object != b.object)
+                          return a.object < b.object;
+                      if (a.model != b.model)
+                          return a.model < b.model;
+                      return a.worldVersion < b.worldVersion;
+                  });
 
-        for (const auto& [model, groupedInstances] : culledPointShadowGroups) {
-            (void)model;
-            hasVisibleInstances |= !groupedInstances.empty();
+        PointShadowCacheEntry& cache = pointShadowCache[static_cast<std::size_t>(light)];
+        const bool isClean = cache.valid && cache.scene == &scene && cache.light == pointLight && cache.position == position &&
+                             cache.farPlane == farPlane && cache.resolution == pointShadowRes && cache.casters == scratchPointShadowCasters;
+
+        if (isClean) {
+            continue;
         }
 
-        if (!hasVisibleInstances) {
+        if (!passBound) {
+            glActiveTexture(GL_TEXTURE12);
+            glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
+            glViewport(0, 0, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes));
+            glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBO);
+            glDrawBuffer(GL_NONE);
+            glReadBuffer(GL_NONE);
+            pointShadowShader->use();
+            passBound = true;
+        }
+
+        // Clear all six layers when this light has no nearby geometry.
+        if (scratchPointShadowCasters.empty()) {
             for (int face = 0; face < 6; ++face) {
                 glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
                 glClear(GL_DEPTH_BUFFER_BIT);
             }
+        } else {
+            const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, pointShadowNear, farPlane);
 
-            continue;
+            pointShadowShader->set("lightPos", position);
+            pointShadowShader->set("farPlane", farPlane);
+
+            // Attach and render each cubemap face in turn.
+            for (int face = 0; face < 6; ++face) {
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
+                glClear(GL_DEPTH_BUFFER_BIT);
+
+                pointShadowShader->set("lightSpaceMatrix", projection * glm::lookAt(position, position + directions[face], up[face]));
+
+                renderShadowObjects(culledPointShadowGroups, pointShadowShader);
+            }
         }
 
-        pointShadowShader->set("lightPos", position);
-        pointShadowShader->set("farPlane", farPlane);
-
-        // Attach and render each cubemap face in turn.
-        for (int face = 0; face < 6; ++face) {
-            glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
-            glClear(GL_DEPTH_BUFFER_BIT);
-
-            pointShadowShader->set("lightSpaceMatrix", projection * glm::lookAt(position, position + directions[face], up[face]));
-
-            renderShadowObjects(culledPointShadowGroups, pointShadowShader);
-        }
+        cache.scene = &scene;
+        cache.light = pointLight;
+        cache.position = position;
+        cache.farPlane = farPlane;
+        cache.resolution = pointShadowRes;
+        cache.casters = scratchPointShadowCasters;
+        cache.valid = true;
     }
 
-    glBindVertexArray(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    if (passBound) {
+        glBindVertexArray(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+    }
 }
 
 } // namespace knot

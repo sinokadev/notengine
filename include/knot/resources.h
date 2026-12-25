@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -607,6 +608,25 @@ public:
     /** @brief Local-space point that rotation and scale are applied around. */
     glm::vec3 pivot{0.0f};
 
+    /** @brief Marks the cached world transform as dirty so it is recomputed on next access. */
+    void markTransformDirty() const {
+        transformDirty = true;
+    }
+
+    /** @brief Reports whether position, rotation, scale, or pivot has changed since the last matrix update. */
+    bool isTransformDirty() const;
+
+    /** @brief Returns a monotonically increasing version bumped whenever the local transform changes. */
+    std::uint64_t getTransformVersion() const {
+        syncTransformDirty();
+        return transformVersion;
+    }
+
+    /** @brief Returns a monotonically increasing version bumped whenever the effective world transform changes. */
+    virtual std::uint64_t getWorldVersion() const {
+        return getTransformVersion();
+    }
+
     /** @brief Returns translation * pivot-corrected rotation & scale. */
     virtual glm::mat4 getWorldMatrix() const;
     /** @brief Returns the rotation-derived forward direction. */
@@ -615,6 +635,18 @@ public:
     glm::vec3 getRight() const;
     /** @brief Returns the rotation-derived up direction. */
     glm::vec3 getUp() const;
+
+protected:
+    bool syncTransformDirty() const;
+
+private:
+    mutable glm::vec3 cachedPosition{0.0f};
+    mutable glm::quat cachedRotation{1.0f, 0.0f, 0.0f, 0.0f};
+    mutable glm::vec3 cachedScale{1.0f};
+    mutable glm::vec3 cachedPivot{0.0f};
+    mutable glm::mat4 cachedWorldMatrix{1.0f};
+    mutable bool transformDirty = true;
+    mutable std::uint64_t transformVersion = 1;
 };
 
 /** @brief A transformable scene entity that references a render model. */
@@ -624,6 +656,8 @@ public:
      *  After transformGroup(), position, rotation, scale and pivot describe the
      *  local transform within the accumulated group transform. */
     glm::mat4 getWorldMatrix() const override;
+    /** @brief Returns a version bumped when either the local or group transform changes. */
+    std::uint64_t getWorldVersion() const override;
     /** @brief Object-manager ID, or 0 before registration. */
     unsigned int id = 0;
 
@@ -765,6 +799,10 @@ public:
 private:
     friend class ObjectManager;
     glm::mat4 groupTransform{1.0f};
+    mutable bool groupTransformDirty = true;
+    mutable glm::mat4 cachedObjectWorldMatrix{1.0f};
+    mutable std::uint64_t cachedLocalVersion = 0;
+    mutable std::uint64_t objectWorldVersion = 1;
 };
 
 /** @brief Base class for transformable scene lights. */

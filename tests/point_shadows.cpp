@@ -74,9 +74,21 @@ void runTests() {
         require(survivingFrame < both, "Removed caster was still drawn");
     }
 
-    require(renderFrame(next) == survivingFrame, "Scene switch changed the surviving caster's geometry");
+    const auto nextFirst = renderFrame(next);
+    require(nextFirst > survivingFrame, "Cached surviving light should skip redraw before scene switch");
+    // Second identical frame on the same scene should reuse the cached point shadow map.
+    const auto nextCached = renderFrame(next);
+    require(nextCached < nextFirst, "Static point shadow map was not cached");
+    // Moving the caster must dirty Transform and trigger a point shadow redraw.
+    for (const auto& object : next.getObjectManager().getObjects()) {
+        if (object) {
+            object->position.y += 0.5f;
+        }
+    }
+    const auto nextMoved = renderFrame(next);
+    require(nextMoved == nextFirst, "Moving a caster did not invalidate the point shadow cache");
     next.getLightManager().clear();
-    require(renderFrame(next) < survivingFrame, "Point shadow pass did not draw the surviving caster");
+    require(renderFrame(next) < nextFirst, "Point shadow pass did not draw the surviving caster");
 }
 } // namespace
 

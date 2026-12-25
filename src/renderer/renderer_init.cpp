@@ -290,6 +290,7 @@ VoidResult Renderer::initShadowTargets() {
 
     glGenFramebuffers(1, &pointDepthFBO);
     glGenTextures(1, &pointDepthMap);
+    glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxArrayTextureLayers);
 
     return {};
 }
@@ -761,7 +762,12 @@ void Renderer::shutdown() {
     pointShadowRes = 0;
     pointShadowCount = 0;
     pointShadowCapacity = 0;
+    maxArrayTextureLayers = 0;
 
+    pointShadowCache.clear();
+    scratchPointShadowCasters.clear();
+    shadowInstanceData.clear();
+    culledPointShadowGroups.clear();
     shadowedPointLights.clear();
     pointShadowLayerLookup.clear();
     gpuPointLights.clear();

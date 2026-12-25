@@ -163,6 +163,7 @@ size_t ObjectManager::transformGroup(const std::string& group, const Transform& 
     auto members = getObjectsByGroup(group);
     for (auto* object : members) {
         object->groupTransform = matrix * object->groupTransform;
+        object->groupTransformDirty = true;
     }
     return members.size();
 }
