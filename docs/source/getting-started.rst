@@ -2,8 +2,8 @@
 Getting Started
 ================
 
-This document provides instructions for building Not Engine, running the demos,
-and an overview of its basic features for users who are new to Not Engine.
+This document provides instructions for building Not Engine, running the demos
+and tests, and configuring project roots for new applications.
 
 .. include:: _includes/wip-warning.inc
 
@@ -11,32 +11,31 @@ and an overview of its basic features for users who are new to Not Engine.
 Installation
 --------------------------------
 
-Not Engine does not currently provide pre-built binaries, so you must build it yourself.
+Not Engine does not currently provide pre-built binaries, so you must build it
+from source.
 
 Requirements
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- A graphics card and drivers that supports OpenGL 4.3 or later
-- CMake
-- Git
-- A C/C++ compiler
+- A GPU and driver supporting **OpenGL 4.3 or later**
+- **CMake 3.25 or later**
+- **Git**
+- A **C++23** compiler with ``std::expected`` support:
+
+  - GCC 14 or newer
+  - Clang 17 or newer
+  - MSVC 19.37 (Visual Studio 2022 17.7) or newer
 
 Building
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. note::
 
-   Not Engine has currently only been tested on Linux.
-   Operation and stability on Windows and macOS are not guaranteed.
+   Not Engine is primarily developed and tested on Linux.
+   Operation and stability on Windows are not fully guaranteed.
 
 Linux (Recommended)
 --------------------------------
-
-CMake, Git, Ninja (or Make), and a C/C++ compiler are required to build Not Engine.
-
-Not Engine manages third-party dependencies using CMake.
-If the required dependencies are already installed through a package manager, Not Engine uses them directly.
-Otherwise, CMake downloads them using Git during configuration.
 
 Debian/Ubuntu
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -61,175 +60,143 @@ Arch Linux
    sudo pacman -Syu
    sudo pacman -S cmake ninja git base-devel
 
-After installing the required packages, run the following commands to configure, build, and install the library using CMake presets.
+Configure, build, and install the static library using CMake presets:
 
 .. code-block:: bash
 
    # Configure (Ninja Release)
    cmake --preset ninja-release
 
-   # Build the library in Release mode
+   # Build the engine static library
    cmake --build --preset ninja-release-notengine
 
-   # Install
+   # Install (optional)
    sudo cmake --install build/ninja-release
 
-To build and run the demos, run the following commands.
+To build and run the demos and tests:
 
 .. code-block:: bash
 
-   # Build the demos
+   # Build all demos (notengine_demos) and tests (notengine_tests)
    cmake --build --preset ninja-release-all
 
-   # Run the default demo
+   # Run tests (use -L cpu or -L gl to filter)
+   ctest --preset ninja-release
+
+   # Run demos
    ./build/ninja-release/demo
-
-   # Scene file rendering demo
    ./build/ninja-release/scene_render
+   ./build/ninja-release/gltf_scene
 
-   # SSGI color-bleeding comparison demo
-   ./build/ninja-release/ssgi_demo
-
-   # Bloom post-processing demo
-   ./build/ninja-release/bloom_demo
-
-   # Benchmark
-   ./build/ninja-release/benchmark
-
-The demo build preset (``ninja-release-all``) automatically builds the library dependency as well,
-so you do not need to build or install the library beforehand when you only want to run the demos.
+The ``<preset>-all`` build preset builds ``notengine`` automatically, so you do
+not need to build or install the library first when only running demos or tests.
 
 .. tip::
 
-   You can also use Unix Makefiles presets (``make-release``, ``make-release-notengine``, ``make-release-all``) or Debug presets (``ninja-debug``, etc.).
+   You can also use Unix Makefiles presets (``make-debug``, ``make-release``),
+   Ninja Debug (``ninja-debug``), or Ninja Multi-Config (``ninja-multi``).
 
 .. tip::
-   
-   If the build fails on Linux, the cause may be a missing graphics driver, graphics development package, or Linux window-system backend dependency such as X11 or Wayland.
 
-   You can install the required dependencies individually, or install libglfw3-dev, which usually pulls in the packages needed to build GLFW on a typical Linux desktop system.
+   If the build fails on Linux, a graphics development package or X11/Wayland
+   window-system dependency is likely missing. Installing ``libglfw3-dev``
+   usually pulls in the packages needed to build GLFW on a typical Linux desktop.
 
 Windows
 --------------------------------
 
-CMake, Git, and Visual Studio 2022 or 2026 with C++ development tools are recommended to build Not Engine.
-
-Third-party dependencies may be installed beforehand using a package manager
-such as vcpkg. CMake will use an installed dependency if it can be located through ``find_package()``.
-
-If a required dependency cannot be found, CMake automatically downloads and
-builds it using ``FetchContent``. Git is required when dependencies need to be fetched.
-
-Fetched dependencies are stored under ``_deps`` in the corresponding build directory.
-
-For example:
-
-.. code-block:: text
-
-   build/vs2022/_deps/
-   build/vs2026/_deps/
-
-After installing the required tools, run the following commands to configure, build, and install the library using CMake presets.
+CMake 3.25+, Git, and Visual Studio 2022 (17.7+) or Visual Studio 2026 with C++
+development tools are recommended.
 
 .. code-block:: powershell
 
    # Configure for Visual Studio 2022 (or vs2026)
    cmake --preset vs2022
 
-   # Build the library in Release mode
+   # Build the engine static library in Release mode
    cmake --build --preset vs2022-release-notengine
 
-   # Install (administrator privileges required)
+   # Install (administrator privileges required, optional)
    cmake --install build/vs2022 --config Release
 
-To build and run the demos, run the following commands.
+To build and run the demos and tests:
 
 .. code-block:: powershell
 
-   # Build the demos
+   # Build all demos and tests
    cmake --build --preset vs2022-release-all
 
-   # Run the default demo
+   # Run tests
+   ctest --preset vs2022-release
+
+   # Run demos
    .\build\vs2022\Release\demo.exe
-
-   # Scene file rendering demo
    .\build\vs2022\Release\scene_render.exe
-
-   # SSGI color-bleeding comparison demo
-   .\build\vs2022\Release\ssgi_demo.exe
-
-   # Bloom post-processing demo
-   .\build\vs2022\Release\bloom_demo.exe
-
-   # Benchmark
+   .\build\vs2022\Release\gltf_model.exe
+   .\build\vs2022\Release\gltf_scene.exe
    .\build\vs2022\Release\benchmark.exe
-
-The demo build preset (``vs2022-release-all``) automatically builds the library dependency as well,
-so you do not need to build or install the library beforehand when you only want to run the demos.
-
-Dependency Management
---------------------------------
-
-Not Engine manages supported third-party dependencies through CMake.
-
-During configuration, CMake first attempts to locate an existing installation
-of each dependency using ``find_package()``. This allows dependencies installed
-through system package managers or tools such as vcpkg to be used directly.
-
-If a dependency cannot be found, Not Engine uses CMake's ``FetchContent`` module to download and build the required library automatically.
-
-Dependencies downloaded through ``FetchContent`` are stored under ``_deps`` in the corresponding build directory.
-
-Git is required to download dependencies through ``FetchContent``.
-
-Automatic dependency fetching can be disabled by setting
-``NOTENGINE_FETCH_DEPENDENCIES`` to ``OFF``.
-
-.. code-block:: bash
-
-   cmake -S . -B build -DNOTENGINE_FETCH_DEPENDENCIES=OFF
-
-When automatic fetching is disabled, the required dependencies must be
-installed and discoverable by CMake before configuring Not Engine.
-
-CMake Presets Reference
---------------------------------
-
-Not Engine provides various CMake presets configured in ``CMakePresets.json``:
-
-Configure Presets
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- ``ninja-debug``: Configure using Ninja (Debug) -> ``build/ninja-debug``
-- ``ninja-release``: Configure using Ninja (Release) -> ``build/ninja-release``
-- ``ninja-multi``: Configure using Ninja Multi-Config -> ``build/ninja-multi``
-- ``make-debug``: Configure using Unix Makefiles (Debug) -> ``build/make-debug``
-- ``make-release``: Configure using Unix Makefiles (Release) -> ``build/make-release``
-- ``vs2022``: Configure using Visual Studio 2022 (x64) -> ``build/vs2022``
-- ``vs2026``: Configure using Visual Studio 2026 (x64) -> ``build/vs2026``
-
-Build Presets
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- ``<preset>-notengine``: Builds only the ``notengine`` core static library (e.g., ``ninja-release-notengine``, ``vs2022-release-notengine``)
-- ``<preset>-all``: Builds the selected demos (including ``ssgi_demo`` and ``bloom_demo``) and the engine library (e.g., ``ninja-release-all``, ``vs2022-release-all``)
 
 macOS
 --------------------------------
 
 .. warning::
 
-   Due to Apple's restrictive platform policies, macOS supports OpenGL only up to version 4.1. Not Engine requires OpenGL 4.3 or later and therefore cannot be used on macOS.
+   macOS supports OpenGL only up to version 4.1. Not Engine requires OpenGL 4.3
+   or later and therefore cannot be used on macOS.
+
+Dependency Management
+--------------------------------
+
+During configuration, CMake first attempts to find each supported third-party
+dependency with ``find_package()`` (system packages, vcpkg, etc.). Missing
+dependencies are downloaded and built automatically via ``FetchContent`` into
+``<build-dir>/_deps/``. Git is required when fetching dependencies.
+
+To disable automatic fetching and require pre-installed dependencies:
+
+.. code-block:: bash
+
+   cmake -S . -B build -DNOTENGINE_FETCH_DEPENDENCIES=OFF
+
+CMake Presets Reference
+--------------------------------
+
+Configure Presets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``ninja-debug`` -> ``build/ninja-debug``
+- ``ninja-release`` -> ``build/ninja-release``
+- ``ninja-multi`` -> ``build/ninja-multi``
+- ``make-debug`` -> ``build/make-debug``
+- ``make-release`` -> ``build/make-release``
+- ``vs2022`` -> ``build/vs2022`` (Visual Studio 2022, x64)
+- ``vs2026`` -> ``build/vs2026`` (Visual Studio 2026, x64)
+
+Build Presets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``<preset>-notengine``: Builds only the ``notengine`` static library
+  (e.g., ``ninja-release-notengine``, ``vs2022-release-notengine``).
+- ``<preset>-all``: Builds ``notengine_demos`` (all demos under ``demo/``) and
+  ``notengine_tests`` (all CPU and GL tests).
+- Multi-config presets include the configuration in the build preset name
+  (e.g., ``ninja-multi-release-all``, ``vs2022-debug-notengine``).
+
+Test Presets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``ctest --preset <preset>`` runs the configured test suite with
+  ``outputOnFailure`` enabled (e.g., ``ctest --preset ninja-release``).
+- Filter tests by label using ``-L cpu`` (no GL context required) or ``-L gl``
+  (requires an OpenGL 4.3 context).
 
 --------------------------------
 Quick Start
 --------------------------------
 
 The easiest way to start a new project with Not Engine is to copy ``demo.cpp``,
-which is released under the **Unlicense** (Public Domain) specifically so you can
-use it as a zero-boilerplate template.
-
-Paste the code below into ``src/main.cpp`` in the project root.
+which is released under the **Unlicense** (Public Domain) so you can use it as
+a zero-boilerplate template.
 
 .. dropdown:: View full code for demo.cpp
    :icon: code
@@ -238,21 +205,18 @@ Paste the code below into ``src/main.cpp`` in the project root.
       :language: cpp
       :caption: demo/demo.cpp
 
-If you have built and linked the Not Engine yourself, this code will work without any modifications.
-
-Source and engine roots
+Source and Engine Roots
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The game source root can be set as a CMake default with
-``NOTENGINE_SOURCE_ROOT``. When it is not set, it defaults to the process
-working directory. Configure it with:
+``NOTENGINE_SOURCE_ROOT`` sets the default game source root (empty defaults to
+the process working directory):
 
 .. code-block:: bash
 
    cmake -S . -B build -DNOTENGINE_SOURCE_ROOT="/path/to/game"
 
-You can set both roots from a parent project's ``CMakeLists.txt`` before
-including Not Engine with ``add_subdirectory``:
+When embedding Not Engine via ``add_subdirectory``, configure both roots
+before adding the subdirectory:
 
 .. code-block:: cmake
 
@@ -260,42 +224,20 @@ including Not Engine with ``add_subdirectory``:
    set(NOTENGINE_ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/notengine" CACHE PATH "Not Engine source root")
    add_subdirectory(external/notengine)
 
-The application can override that default at runtime. Use the root when
-constructing paths to game-owned files:
+Both roots can also be overridden at runtime:
 
 .. code-block:: cpp
 
    std::string imagePath = knot::getSourceRoot() + "assets/image.png";
    knot::setSourceRoot("/path/to/game/");
-
-Calling :cpp:func:`knot::setSourceRoot` with an empty path resets to the
-CMake-configured root, or to the process working directory if CMake did not
-configure one.
-
-It is not automatically prepended by every resource-loading function. Scene
-files can refer to it explicitly with the ``{sourceRoot}`` path token; the
-legacy ``{assetRoot}`` token is also supported. Relative scene asset paths are
-resolved from the scene file's directory. The runtime shader registry also
-uses SourceRoot-relative keys.
-
-The Not Engine source root is separate. Built-in engine resources are resolved
-from this root, which CMake defaults to the Not Engine source directory. It can
-also be configured from the command line:
-
-.. code-block:: bash
-
-   cmake -B build -DNOTENGINE_ENGINE_ROOT="/path/to/notengine"
-
-or at runtime:
-
-.. code-block:: cpp
-
    knot::setEngineRoot("/path/to/notengine");
+
+Passing an empty string to :cpp:func:`knot::setSourceRoot` resets to the
+CMake-configured root (or the process working directory). Scene files can refer
+to the source root with ``{sourceRoot}`` (the legacy ``{assetRoot}`` token is
+still accepted); relative scene paths resolve from the scene file's directory.
 
 .. note::
 
    :cpp:func:`knot::getSourceRoot` and :cpp:func:`knot::getEngineRoot` return
    paths with a trailing path separator (usually ``/`` on Linux).
-
-.. toctree::
-   :maxdepth: 2
