@@ -90,13 +90,22 @@ class ExportTest(unittest.TestCase):
         bpy.context.scene.camera = bpy.context.object
         bpy.ops.object.light_add(type='SUN', location=(0, 0, 5))
         bpy.context.object.data.energy = 2
+        bpy.ops.object.light_add(type='POINT', location=(1, 2, 3))
+        point = bpy.context.object.data
+        point.energy = 100
+        if hasattr(point, 'use_temperature'):
+            point.use_temperature = True
+            point.temperature = 3000.0
         with tempfile.TemporaryDirectory() as folder:
             path, _, _ = exporter.export_scene(bpy.context, folder)
             scene = json.loads(path.read_text())
             self.assertEqual(scene['camera']['position'], [0, 2, 5])
             self.assertGreater(scene['camera']['fov'], 0)
-            self.assertEqual(scene['lights'][0]['type'], 'DirLight')
-            self.assertEqual(scene['lights'][0]['intensity'], 2)
+            by_type = {light['type']: light for light in scene['lights']}
+            self.assertEqual(by_type['DirLight']['intensity'], 2)
+            self.assertAlmostEqual(by_type['PbrPointLight']['intensity'], 100 / (4.0 * 3.141592653589793), places=6)
+            if hasattr(point, 'use_temperature'):
+                self.assertGreater(by_type['PbrPointLight']['color'][0], by_type['PbrPointLight']['color'][2])
 
 
 if __name__ == '__main__':
