@@ -409,6 +409,13 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, heightFogTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
 
+    glBindTexture(GL_TEXTURE_2D, refractionColorTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glBindTexture(GL_TEXTURE_2D, refractionDepthTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+
     // Resize each intermediate color target.
     for (GLuint texture : postProcessTextures) {
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -422,6 +429,10 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, heightFogFBO);
     heightFogTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     complete = heightFogTargetsReady && complete;
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, refractionFBO);
+    refractionTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    complete = refractionTargetsReady && complete;
 
     for (GLuint framebuffer : postProcessFBOs) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);

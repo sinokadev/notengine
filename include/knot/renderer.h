@@ -401,6 +401,9 @@ private:
     GLuint sceneDepthTexture = 0;
     GLuint heightFogFBO = 0;
     GLuint heightFogTexture = 0;
+    GLuint refractionFBO = 0;
+    GLuint refractionColorTexture = 0;
+    GLuint refractionDepthTexture = 0;
     std::array<GLuint, 2> postProcessFBOs{};
     std::array<GLuint, 2> postProcessTextures{};
     int ssaoWidth = 0;
@@ -413,6 +416,7 @@ private:
     int postProcessHeight = 0;
     bool postProcessTargetsReady = false;
     bool heightFogTargetsReady = false;
+    bool refractionTargetsReady = false;
     std::array<glm::vec3, 32> ssaoKernel{};
     std::shared_ptr<Shader> prePassShader;
     std::shared_ptr<Shader> ssaoShader;
@@ -424,6 +428,7 @@ private:
     std::shared_ptr<Shader> ssrBlurShader;
     std::shared_ptr<Shader> ssrDebugShader;
     std::shared_ptr<Shader> heightFogShader;
+    std::shared_ptr<Shader> refractionShader;
     std::shared_ptr<Shader> toneMapShader;
     std::vector<PostProcessPass> postProcessPasses;
     std::vector<PostProcessPass> postTonemapPasses;

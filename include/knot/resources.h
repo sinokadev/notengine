@@ -431,6 +431,11 @@ public:
         return roughnessMap != 0 && !isRoughnessAllocated;
     }
 
+    /** @brief Returns whether the bound albedo map uses linear color values (fallback texture). */
+    bool isAlbedoMapLinear() const {
+        return isAlbedoAllocated;
+    }
+
     /** @brief Binds PBR maps to texture units 0 through 4. */
     void bind() override {
         if (!shader)

@@ -206,6 +206,10 @@ VoidResult Renderer::initShaders() {
         return result;
     }
 
+    if (auto result = loadShader("shaders/refraction.vert", "shaders/refraction.frag", "internal.refraction", refractionShader); !result) {
+        return result;
+    }
+
     if (auto result = loadShader("shaders/postprocess.vert", "shaders/tonemap.frag", "internal.toneMap", toneMapShader); !result) {
         return result;
     }
@@ -587,6 +591,28 @@ VoidResult Renderer::initPostProcessTargets() {
 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, heightFogTexture, 0);
 
+    glGenFramebuffers(1, &refractionFBO);
+    glGenTextures(1, &refractionColorTexture);
+    glGenTextures(1, &refractionDepthTexture);
+    glBindFramebuffer(GL_FRAMEBUFFER, refractionFBO);
+
+    glBindTexture(GL_TEXTURE_2D, refractionColorTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, refractionColorTexture, 0);
+
+    glBindTexture(GL_TEXTURE_2D, refractionDepthTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, refractionDepthTexture, 0);
+
     glGenFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
     glGenTextures(static_cast<GLsizei>(postProcessTextures.size()), postProcessTextures.data());
 
@@ -704,6 +730,7 @@ void Renderer::shutdown() {
     deleteFramebuffer(ssrBlurFBO);
     deleteFramebuffer(sceneColorFBO);
     deleteFramebuffer(heightFogFBO);
+    deleteFramebuffer(refractionFBO);
 
     for (GLuint& framebuffer : postProcessFBOs) {
         deleteFramebuffer(framebuffer);
@@ -723,6 +750,9 @@ void Renderer::shutdown() {
     deleteTexture(ssrBlurTexture);
     deleteTexture(sceneColorTexture);
     deleteTexture(sceneDepthTexture);
+    deleteTexture(refractionColorTexture);
+    deleteTexture(refractionDepthTexture);
+    refractionTargetsReady = false;
     deleteTexture(heightFogTexture);
 
     for (GLuint& texture : postProcessTextures) {
@@ -784,6 +814,7 @@ void Renderer::shutdown() {
     ssrBlurShader.reset();
     ssrDebugShader.reset();
     heightFogShader.reset();
+    refractionShader.reset();
     toneMapShader.reset();
     // Custom passes were already shut down at the start of shutdown().
 

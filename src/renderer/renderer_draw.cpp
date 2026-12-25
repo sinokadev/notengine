@@ -536,33 +536,130 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
     // but blended fragments must not prevent farther surfaces from contributing.
     std::stable_sort(translucentDraws.begin(), translucentDraws.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });
 
+    // Prepare screen-space refraction when enabled and at least one translucent PBR material is present.
+    bool useRefraction = false;
+    GLint refractionViewport[4] = {0, 0, renderWidth, renderHeight};
+    if (runtime_settings.refraction && !captureRadiance && refractionTargetsReady && refractionShader && refractionShader->isValid()) {
+        for (const auto& draw : translucentDraws) {
+            if (const auto* pbr = dynamic_cast<const PbrMaterial*>(draw.subMesh->material.get()); pbr && pbr->getOpacity() < 1.0f) {
+                useRefraction = true;
+                break;
+            }
+        }
+    }
+
+    if (useRefraction) {
+        GLint currentDrawFBO = 0;
+        GLint currentReadFBO = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &currentDrawFBO);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &currentReadFBO);
+        glGetIntegerv(GL_VIEWPORT, refractionViewport);
+
+        const GLint blitW = std::min(refractionViewport[2], postProcessWidth);
+        const GLint blitH = std::min(refractionViewport[3], postProcessHeight);
+        if (blitW > 0 && blitH > 0) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(currentDrawFBO));
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, refractionFBO);
+            glBlitFramebuffer(refractionViewport[0], refractionViewport[1], refractionViewport[0] + blitW, refractionViewport[1] + blitH, 0, 0, blitW,
+                              blitH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            glBlitFramebuffer(refractionViewport[0], refractionViewport[1], refractionViewport[0] + blitW, refractionViewport[1] + blitH, 0, 0, blitW,
+                              blitH, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(currentDrawFBO));
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(currentReadFBO));
+
+            glActiveTexture(GL_TEXTURE5);
+            glBindTexture(GL_TEXTURE_2D, refractionColorTexture);
+            glGenerateMipmap(GL_TEXTURE_2D);
+        } else {
+            useRefraction = false;
+        }
+    }
+
     // Blend translucent fragments from far to near without writing depth.
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
 
+    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+    const float refractionStrength = sanitizeNonNegative(runtime_settings.refraction_strength, 0.04f);
+    const float refractionIOR = sanitizeAtLeast(runtime_settings.refraction_ior, 1.0f, 1.52f);
+
     for (const auto& draw : translucentDraws) {
         const auto& subMesh = *draw.subMesh;
+        const auto* pbr = dynamic_cast<const PbrMaterial*>(subMesh.material.get());
+        const bool drawWithRefraction = useRefraction && pbr && pbr->getOpacity() < 1.0f;
 
-        auto shader = subMesh.material->getShader();
         const bool cullWasEnabled = setMaterialCullState(subMesh.material);
-        subMesh.material->bind();
+        if (drawWithRefraction) {
+            glDisable(GL_BLEND);
+            refractionShader->use();
 
-        shader->set("alphaPass", 2);
-        shader->set("reflectionProbeCapture", captureRadiance);
-        shader->set("isInstanced", false);
-        shader->set("model", draw.worldMatrix);
-        shader->set("view", view);
-        shader->set("projection", camera.getProjectionMatrix(aspectRatio));
-        shader->set("cameraPos", camera.position);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, pbr->albedoMap);
+            refractionShader->set("material.albedoMap", 0);
+            refractionShader->set("albedoMapIsLinear", pbr->isAlbedoMapLinear());
 
-        glBindVertexArray(subMesh.mesh->vao);
-        glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, pbr->metallicMap);
+            refractionShader->set("material.metallicMap", 1);
+
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, pbr->roughnessMap);
+            refractionShader->set("material.roughnessMap", 2);
+
+            glActiveTexture(GL_TEXTURE4);
+            glBindTexture(GL_TEXTURE_2D, pbr->normalMap);
+            refractionShader->set("material.normalMap", 4);
+            refractionShader->set("materialOpacity", pbr->getOpacity());
+
+            glActiveTexture(GL_TEXTURE5);
+            glBindTexture(GL_TEXTURE_2D, refractionColorTexture);
+            refractionShader->set("refractionColorTex", 5);
+
+            glActiveTexture(GL_TEXTURE6);
+            glBindTexture(GL_TEXTURE_2D, refractionDepthTexture);
+            refractionShader->set("refractionDepthTex", 6);
+
+            glActiveTexture(GL_TEXTURE9);
+            glBindTexture(GL_TEXTURE_CUBE_MAP, scene.getPrefilterMap());
+            refractionShader->set("prefilterMap", 9);
+
+            refractionShader->set("skyIblIntensity", sanitizeNonNegative(runtime_settings.sky_ibl_intensity, 1.0f));
+            refractionShader->set("refractionScreenSize",
+                                  glm::vec2(static_cast<float>(refractionViewport[2]), static_cast<float>(refractionViewport[3])));
+            refractionShader->set("refractionStrength", refractionStrength);
+            refractionShader->set("refractionIOR", refractionIOR);
+            refractionShader->set("isInstanced", false);
+            refractionShader->set("model", draw.worldMatrix);
+            refractionShader->set("view", view);
+            refractionShader->set("projection", projection);
+            refractionShader->set("cameraPos", camera.position);
+
+            glBindVertexArray(subMesh.mesh->vao);
+            glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        } else {
+            auto shader = subMesh.material->getShader();
+            subMesh.material->bind();
+
+            shader->set("alphaPass", 2);
+            shader->set("reflectionProbeCapture", captureRadiance);
+            shader->set("isInstanced", false);
+            shader->set("model", draw.worldMatrix);
+            shader->set("view", view);
+            shader->set("projection", projection);
+            shader->set("cameraPos", camera.position);
+
+            glBindVertexArray(subMesh.mesh->vao);
+            glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+
+            // Preserve the default behavior of subsequent direct renderSingle calls.
+            shader->set("alphaPass", 0);
+        }
 
         restoreCullState(cullWasEnabled);
-
-        // Preserve the default behavior of subsequent direct renderSingle calls.
-        shader->set("alphaPass", 0);
     }
 
     glBindVertexArray(0);
