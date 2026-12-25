@@ -36,7 +36,11 @@ jobs:
             g++-14 \
             libglfw3-dev \
             xvfb \
-            libgl1-mesa-dri
+            xauth \
+            libgl1-mesa-dri \
+            libglx-mesa0 \
+            libglu1-mesa \
+            mesa-utils
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
@@ -44,8 +48,16 @@ jobs:
       - name: Build Tests
         run: cmake --build build/${{ matrix.preset }} --target notengine_tests
 
-      - name: Run Tests
-        run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build/${{ matrix.preset }} --timeout 60 --output-on-failure
+      - name: Run CPU Tests
+        run: ctest --test-dir build/${{ matrix.preset }} -LE gl --timeout 60 --output-on-failure
+
+      - name: Run GL Tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          MESA_GL_VERSION_OVERRIDE: "4.3"
+        run: |
+          env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x720x24" glxinfo -B
+          env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x720x24" ctest --test-dir build/${{ matrix.preset }} -L gl --timeout 60 --output-on-failure
 
   windows-vs2022:
     name: Windows / VS2022
