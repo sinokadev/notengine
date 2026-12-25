@@ -761,10 +761,21 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
     const float metallicFactor = mat->pbr.metalness.has_value ? static_cast<float>(mat->pbr.metalness.value_real) : 0.0f;
 
     // Maya/FBX Bistro sets fbx.transparency_factor = 1.0 even on opaque surfaces,
-    // so only honour explicit PBR opacity values (alpha cutout comes from albedo.a).
+    // so only honour explicit PBR opacity values or non-zero fbx.transparency_color
+    // (alpha cutout/translucency can also come from albedo.a).
     float opacity = 1.0f;
     if (mat->pbr.opacity.has_value && !mat->pbr.opacity.texture) {
         opacity = glm::clamp(static_cast<float>(mat->pbr.opacity.value_real), 0.0f, 1.0f);
+    } else if (mat->fbx.transparency_color.has_value) {
+        const float factor =
+            mat->fbx.transparency_factor.has_value ? glm::clamp(static_cast<float>(mat->fbx.transparency_factor.value_real), 0.0f, 1.0f) : 1.0f;
+        const glm::vec3 transColor(static_cast<float>(mat->fbx.transparency_color.value_vec4.x),
+                                   static_cast<float>(mat->fbx.transparency_color.value_vec4.y),
+                                   static_cast<float>(mat->fbx.transparency_color.value_vec4.z));
+        const float transLum = glm::dot(transColor, glm::vec3(0.2126f, 0.7152f, 0.0722f)) * factor;
+        if (transLum > 0.001f) {
+            opacity = glm::clamp(1.0f - transLum, 0.0f, 1.0f);
+        }
     }
 
     const bool thinSurface = lowerName.find("foliage") != std::string::npos || lowerName.find("leaf") != std::string::npos ||
@@ -772,7 +783,7 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
                              lowerName.find("ivy") != std::string::npos || lowerName.find("plant") != std::string::npos ||
                              lowerName.find("tree") != std::string::npos || lowerName.find("curtain") != std::string::npos ||
                              lowerName.find("banner") != std::string::npos || lowerName.find("awning") != std::string::npos;
-    const bool doubleSided = ufbx_find_bool(&mat->props, "DoubleSided", false) || thinSurface || textures.hasPartialAlpha(albedoTex);
+    const bool doubleSided = ufbx_find_bool(&mat->props, "DoubleSided", false) || thinSurface || isGlass || textures.hasPartialAlpha(albedoTex);
 
     auto material = std::make_shared<PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, albedoOwner ? albedoOwner->id : 0u,
                                                   metallicOwner ? metallicOwner->id : 0u, roughnessOwner ? roughnessOwner->id : 0u,

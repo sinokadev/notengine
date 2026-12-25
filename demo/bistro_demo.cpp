@@ -72,10 +72,10 @@ int main(int argc, char** argv) {
     }
 
     knot::post::BloomOptions bloomOptions;
-    bloomOptions.threshold = 1.1f;
-    bloomOptions.knee = 0.5f;
-    bloomOptions.intensity = 0.045f;
-    bloomOptions.filterRadius = 0.004f;
+    bloomOptions.threshold = 1.8f;
+    bloomOptions.knee = 0.35f;
+    bloomOptions.intensity = 0.025f;
+    bloomOptions.filterRadius = 0.0025f;
     (void)knot::post::enableBloom(bloomOptions);
     bool bloomEnabled = true;
 
@@ -102,6 +102,22 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (argc <= 1) {
+        const std::string interiorFbxPath = knot::getSourceRoot() + "assets/Bistro_v5_2/BistroInterior.fbx";
+        if (std::filesystem::exists(interiorFbxPath)) {
+            const auto interiorStart = std::chrono::steady_clock::now();
+            const auto beforeInterior = scene.getObjectManager().getObjects().size();
+            std::cout << "[Info] [Experimental FBX] Loading: " << interiorFbxPath << " ...\n";
+            if (const auto interiorResult = scene.loadFBX(interiorFbxPath); !interiorResult) {
+                std::cerr << "[Warning] Failed to load interior FBX scene: " << interiorResult.error().message << '\n';
+            } else {
+                const double interiorSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - interiorStart).count();
+                const auto added = scene.getObjectManager().getObjects().size() - beforeInterior;
+                std::cout << "[Info] [Experimental FBX] Loaded " << added << " interior objects in " << interiorSeconds << "s\n";
+            }
+        }
+    }
+
     const double loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
     const auto objectCount = scene.getObjectManager().getObjects().size();
     std::cout << "[Info] [Experimental FBX] Loaded " << objectCount << " objects in " << loadSeconds << "s\n";
@@ -126,9 +142,21 @@ int main(int argc, char** argv) {
         }
     }
 
+    // BistroInterior.fbx embeds 4 point lights with Maya-scale intensity (400.0) and unbounded radius (~100m),
+    // which blows out the cafe interior and leaks light outside. Clamp them to a cozy indoor scale with
+    // shadow casting so walls block light cleanly.
+    const bool hadImportedPointLights = !scene.getLightManager().getPointLights().empty();
+    for (const auto& lightPtr : scene.getLightManager().getLights()) {
+        if (auto* pl = dynamic_cast<knot::PbrPointLight*>(lightPtr.get())) {
+            pl->intensity = std::min(pl->intensity, 10.0f);
+            pl->radius = 9.0f;
+            pl->castsShadow = true;
+        }
+    }
+
     // BistroExterior.fbx embeds zero point lights; spawn warm point lights at physical lantern and stringlight meshes.
-    if (scene.getLightManager().getPointLights().empty()) {
-        int shadowCasters = 0;
+    {
+        int shadowCasters = hadImportedPointLights ? 4 : 0;
         for (const auto& obj : scene.getObjectManager().getObjects()) {
             if (!obj || !obj->model) {
                 continue;
