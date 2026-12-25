@@ -68,7 +68,7 @@ void Renderer::processPointLights(const std::vector<const PbrPointLight*>& point
 
         gpuLight.position = glm::vec4(light->position, static_cast<float>(shadowLayer));
         gpuLight.color = glm::vec4(light->color, light->intensity);
-        gpuLight.radius = light->radius > 0.0f ? light->radius : 5.0f * std::sqrt(light->intensity);
+        gpuLight.radius = light->radius > 0.0f ? light->radius : 5.0f * std::sqrt(std::max(0.0f, light->intensity));
 
         gpuLight.constant = 1.0f;
         gpuLight.linear = 0.09f;

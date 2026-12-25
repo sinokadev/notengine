@@ -46,6 +46,11 @@ public:
      */
     ~Engine();
 
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+    Engine(Engine&&) = delete;
+    Engine& operator=(Engine&&) = delete;
+
     /**
      * @brief Initializes the engine.
      *

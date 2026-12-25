@@ -401,7 +401,9 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
         glActiveTexture(GL_TEXTURE12);
         glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
 
-        pointShadowCapacity = std::max(count, std::max(1, pointShadowCapacity * 2));
+        const int maxCap = static_cast<int>(maxPointLights);
+        const int grown = std::max(count, std::max(1, pointShadowCapacity * 2));
+        pointShadowCapacity = maxCap > 0 ? std::min(grown, maxCap) : grown;
 
         glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_DEPTH_COMPONENT32F, static_cast<GLsizei>(pointShadowRes), static_cast<GLsizei>(pointShadowRes),
                      pointShadowCapacity * 6, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
@@ -434,13 +436,14 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     const glm::vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
 
     const float pointShadowNear = std::max(getEngineConfig().camera_near_plane, 0.15f);
+    const float minPointShadowFarPlane = std::max(pointShadowNear * 2.0f, 0.2f);
     bool passBound = false;
 
     // Render all six cube faces for each shadow-casting light whose inputs changed.
     for (int light = 0; light < count; ++light) {
         const auto* pointLight = shadowedPointLights[light];
         const auto& position = pointLight->position;
-        const float farPlane = std::max(pointShadowNear * 2.0f,
+        const float farPlane = std::max(minPointShadowFarPlane,
                                         pointLight->radius > 0.0f ? pointLight->radius : 5.0f * std::sqrt(std::max(0.0f, pointLight->intensity)));
 
         // Reuse the same grouping storage while culling for each light.

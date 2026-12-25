@@ -16,6 +16,13 @@ Result<unsigned int> ObjectManager::registerObject(std::shared_ptr<Object> newOb
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot register a null object"));
     }
 
+    if (id == -1 && newObject->id != 0) {
+        auto existing = idToIterator.find(newObject->id);
+        if (existing != idToIterator.end() && *existing->second == newObject) {
+            return std::unexpected(make_error(ErrorCode::AlreadyExists, "Object is already registered: " + std::to_string(newObject->id)));
+        }
+    }
+
     unsigned int finalId = 0;
     if (id == -1) {
         finalId = allocateId();

@@ -407,6 +407,10 @@ void Shader::use() {
 }
 
 int Shader::uniformLocation(const std::string& name) const {
+    if (!valid || shaderProgram == 0) {
+        return -1;
+    }
+
     auto cached = uniformLocations.find(name);
     if (cached != uniformLocations.end()) {
         return cached->second;

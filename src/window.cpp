@@ -9,6 +9,10 @@ Window::~Window() {
 }
 
 VoidResult Window::init(int width, int height, const std::string& title) {
+    if (windowHandle || initialized) {
+        shutdown();
+    }
+
     if (!glfwInit()) {
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to initialize GLFW"));
     }

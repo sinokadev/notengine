@@ -119,9 +119,15 @@ unsigned int loadEXRTexture(const std::string& path) {
         const Imath::Box2i dw = file.dataWindow();
         const int width = dw.max.x - dw.min.x + 1;
         const int height = dw.max.y - dw.min.y + 1;
+        if (width <= 0 || height <= 0) {
+            std::cout << "[Error] EXR Texture has invalid dimensions at path: " << path << std::endl;
+            return 0;
+        }
 
         Imf::Array2D<Imf::Rgba> pixels(height, width);
-        file.setFrameBuffer(&pixels[0][0] - dw.min.x - dw.min.y * width, 1, width);
+        const std::ptrdiff_t baseOffset =
+            -static_cast<std::ptrdiff_t>(dw.min.x) - static_cast<std::ptrdiff_t>(dw.min.y) * static_cast<std::ptrdiff_t>(width);
+        file.setFrameBuffer(&pixels[0][0] + baseOffset, 1, static_cast<std::size_t>(width));
         file.readPixels(dw.min.y, dw.max.y);
 
         // Flip vertically to match OpenGL's bottom-left origin (like stbi_set_flip_vertically_on_load).
