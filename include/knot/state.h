@@ -94,6 +94,10 @@ struct EngineConfig {
      *  @details Values > 1.0 render offscreen targets at higher resolution and downsample to the default framebuffer
      *           with linear filtering. Requires finite value in [0.5, 2.0]; internal dimensions are clamped to GL_MAX_TEXTURE_SIZE. */
     float render_scale = 1.0f;
+
+    /** @brief Requests an OpenGL 4.3 debug context and enables synchronous debug message logging.
+     *  @details Useful with RenderDoc and GPU debuggers. Defaults to false for zero runtime overhead. */
+    bool gl_debug_context = false;
 };
 
 /**

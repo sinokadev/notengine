@@ -159,7 +159,7 @@
 - [ ] Light Complexity Visualization
 - [ ] Shadow Map Debugger
 - [ ] GPU Timing Profiler
-- [ ] RenderDoc 디버깅 지원
+- [x] RenderDoc 디버깅 지원
 
 #### 투명한 물체
 - [x] 굴절되는 물체 (유리, 물 등)

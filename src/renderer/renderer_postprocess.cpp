@@ -892,6 +892,7 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
 
     if (useAutoExposure) {
         if (!capturingScreenshot) {
+            renderer_detail::ScopedDebugGroup debugGroup("AutoExposure");
             runAutoExposure(currentInputTexture);
         }
     } else {
@@ -903,6 +904,7 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     }
 
     const auto drawToneMap = [&](GLuint targetFramebuffer, int viewportWidth, int viewportHeight) {
+        renderer_detail::ScopedDebugGroup debugGroup("ToneMap");
         prepareFullscreenPass(targetFramebuffer, viewportWidth, viewportHeight);
 
         if (autoExposureReady) {

@@ -349,7 +349,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         profilerBeginGpu(ProfilePass::Shadow);
         cpuBegin = Clock::now();
     }
-    renderShadow(scene, shadowGroups);
+    {
+        renderer_detail::ScopedDebugGroup debugGroup("Shadow");
+        renderShadow(scene, shadowGroups);
+    }
     if (profilingEnabled) {
         profilerEndGpu(ProfilePass::Shadow);
         profilerAddCpu(ProfilePass::Shadow, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -373,7 +376,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             profilerBeginGpu(ProfilePass::PrePass);
             cpuBegin = Clock::now();
         }
-        renderPrePass(scene, instanceGroups, aspectRatio);
+        {
+            renderer_detail::ScopedDebugGroup debugGroup("PrePass");
+            renderPrePass(scene, instanceGroups, aspectRatio);
+        }
         if (profilingEnabled) {
             profilerEndGpu(ProfilePass::PrePass);
             profilerAddCpu(ProfilePass::PrePass, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -385,7 +391,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             profilerBeginGpu(ProfilePass::SSAO);
             cpuBegin = Clock::now();
         }
-        renderSSAO(scene, aspectRatio);
+        {
+            renderer_detail::ScopedDebugGroup debugGroup("SSAO");
+            renderSSAO(scene, aspectRatio);
+        }
         if (profilingEnabled) {
             profilerEndGpu(ProfilePass::SSAO);
             profilerAddCpu(ProfilePass::SSAO, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -397,7 +406,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             profilerBeginGpu(ProfilePass::SSGI);
             cpuBegin = Clock::now();
         }
-        renderSSGI(scene, instanceGroups, aspectRatio);
+        {
+            renderer_detail::ScopedDebugGroup debugGroup("SSGI");
+            renderSSGI(scene, instanceGroups, aspectRatio);
+        }
         if (profilingEnabled) {
             profilerEndGpu(ProfilePass::SSGI);
             profilerAddCpu(ProfilePass::SSGI, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -409,7 +421,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             profilerBeginGpu(ProfilePass::SSR);
             cpuBegin = Clock::now();
         }
-        renderSSR(scene, aspectRatio, runSSGI);
+        {
+            renderer_detail::ScopedDebugGroup debugGroup("SSR");
+            renderSSR(scene, aspectRatio, runSSGI);
+        }
         if (profilingEnabled) {
             profilerEndGpu(ProfilePass::SSR);
             profilerAddCpu(ProfilePass::SSR, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -473,11 +488,17 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         profilerBeginGpu(ProfilePass::ForwardOpaque);
         cpuBegin = Clock::now();
     }
-    renderObjects(scene, instanceGroups, camera, aspectRatio, true, true, false, false);
+    {
+        renderer_detail::ScopedDebugGroup debugGroup("Forward Opaque");
+        renderObjects(scene, instanceGroups, camera, aspectRatio, true, true, false, false);
+    }
 
     // Skybox is drawn after opaque objects with depth test LEQUAL so it only shades
     // background pixels (skybox shader outputs depth 1.0 via pos.xyww).
-    renderSkybox(scene.getCubeMap(), camera, aspectRatio);
+    {
+        renderer_detail::ScopedDebugGroup debugGroup("Skybox");
+        renderSkybox(scene.getCubeMap(), camera, aspectRatio);
+    }
     if (profilingEnabled) {
         profilerEndGpu(ProfilePass::ForwardOpaque);
         profilerAddCpu(ProfilePass::ForwardOpaque, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -489,11 +510,14 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         profilerBeginGpu(ProfilePass::Particles);
         cpuBegin = Clock::now();
     }
-    renderParticles(scene.getParticleSystems(), camera, aspectRatio);
+    {
+        renderer_detail::ScopedDebugGroup debugGroup("Particles");
+        renderParticles(scene.getParticleSystems(), camera, aspectRatio);
 
-    for (const GpuParticleSystem* gpuParticles : scene.getGpuParticleSystems()) {
-        if (gpuParticles) {
-            gpuParticles->draw(camera, aspectRatio);
+        for (const GpuParticleSystem* gpuParticles : scene.getGpuParticleSystems()) {
+            if (gpuParticles) {
+                gpuParticles->draw(camera, aspectRatio);
+            }
         }
     }
     if (profilingEnabled) {
@@ -510,7 +534,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             profilerBeginGpu(ProfilePass::HeightFog);
             cpuBegin = Clock::now();
         }
-        renderHeightFog(scene, aspectRatio);
+        {
+            renderer_detail::ScopedDebugGroup debugGroup("HeightFog");
+            renderHeightFog(scene, aspectRatio);
+        }
         if (profilingEnabled) {
             profilerEndGpu(ProfilePass::HeightFog);
             profilerAddCpu(ProfilePass::HeightFog, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
@@ -522,7 +549,12 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         profilerBeginGpu(ProfilePass::PostProcessing);
         cpuBegin = Clock::now();
     }
-    if (auto postResult = renderPostProcessing(static_cast<GLuint>(outputFramebuffer), postProcessInput); !postResult) {
+    VoidResult postResult;
+    {
+        renderer_detail::ScopedDebugGroup debugGroup("PostProcessing");
+        postResult = renderPostProcessing(static_cast<GLuint>(outputFramebuffer), postProcessInput);
+    }
+    if (!postResult) {
         if (profilingEnabled) {
             profilerEndGpu(ProfilePass::PostProcessing);
             profilerCollectGpuResults();

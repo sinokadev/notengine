@@ -19,6 +19,8 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     if (!dirShadowShader || !dirShadowShader->isValid() || dirShadowRes == 0 || dirShadowCascadeCount == 0)
         return;
 
+    renderer_detail::ScopedDebugGroup debugGroup("Directional Shadow");
+
     const auto& dirLights = scene.getLightManager().getDirLights();
     glm::vec3 lightDir(0.0f, -1.0f, 0.0f);
 
@@ -374,6 +376,7 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
 }
 
 void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
+    renderer_detail::ScopedDebugGroup debugGroup("Point Shadow");
     shadowedPointLights.clear();
 
     if (!pointShadowShader || !pointShadowShader->isValid()) {
