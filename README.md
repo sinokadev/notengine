@@ -1,7 +1,6 @@
 # Not Engine Beta
 
-![GitHub commit activity](https://img.shields.io/github/commit-activity/t/sinokadev/notengine) [![GitHub Actions Workflow Status](https://github.com/sinokadev/notengine/actions/workflows/build.yml/badge.svg)](https://github.com/sinokadev/notengine/actions) [![Read the Docs](https://img.shields.io/readthedocs/notengine)](https://notengine.readthedocs.io/en/latest/) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/sinokadev/notengine/total) [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/sinokadev/notengine)
-](https://github.com/sinokadev/notengine/pulls) [![GitHub License](https://img.shields.io/github/license/sinokadev/notengine)](https://github.com/sinokadev/notengine/blob/main/LICENSE) 
+![GitHub commit activity](https://img.shields.io/github/commit-activity/t/sinokadev/notengine) [![GitHub Actions Workflow Status](https://github.com/sinokadev/notengine/actions/workflows/build.yml/badge.svg)](https://github.com/sinokadev/notengine/actions) [![Read the Docs](https://img.shields.io/readthedocs/notengine)](https://notengine.readthedocs.io/en/latest/) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/sinokadev/notengine/total) [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/sinokadev/notengine)](https://github.com/sinokadev/notengine/pulls) [![GitHub License](https://img.shields.io/github/license/sinokadev/notengine)](https://github.com/sinokadev/notengine/blob/main/LICENSE) 
 
 > Everything as code!
 
@@ -13,17 +12,47 @@ A code-first game engine built on OpenGL, empowering you to build everything fro
 
 <img width="1282" height="749" alt="image" src="/images/reflection_probe.png" /><br>
 
+## Getting Started
+
+- **Docs & Build Guide:** [Read the Docs](https://notengine.readthedocs.io/en/latest/)
+- **Example Code:** Check out [`demo/demo.cpp`](https://github.com/sinokadev/notengine/blob/main/demo/demo.cpp) to see how the engine is used.
+
 ## Supported Features
 
-- Skymap
-- PBR shader
-- Event system
-- 3D positional audio with EFX reverb environments
-- OBJ file import
-- MTL material import (albedo, roughness, metallic, normal maps)
-- Submesh support
-- Play Audio
-- Particle system (CPU simulation, instanced billboard rendering)
+### Rendering & Lighting
+- Linear HDR rendering pipeline with configurable tone mapping and gamma encoding
+- PBR shader with diffuse and specular Image-Based Lighting (IBL)
+- Skymap and reflection probes (with HDR/EXR environment map support)
+- Directional shadow maps, Cascaded Shadow Maps (CSM), point-light shadow maps, and PCSS
+- Screen-Space Ambient Occlusion (SSAO)
+- Screen-Space Global Illumination (SSGI)
+- Screen-Space Reflections (SSR)
+- Transparent objects and transmission/refraction rendering
+- Distance and height fog
+- GPU instancing and frustum culling
+
+### Post-Processing & Anti-Aliasing
+- Bloom
+- Screen-space god rays
+- Histogram auto exposure (compute shader)
+- Vignette
+- SMAA, FXAA, and resolution-scale SSAA
+
+### Assets & Scene
+- OBJ + MTL material import (albedo, roughness, metallic, normal maps) with submesh support
+- glTF model and scene import (meshes, materials, lights, object names)
+- Experimental FBX scene import (via `ufbx`)
+- Custom Seno (`.seno`) scene format loading
+- HDR/EXR texture loading (OpenEXR)
+
+### Engine Systems
+- Event system and timer callbacks (with cancellation)
+- Camera system (perspective, orthographic, and object tracking with optional follow lag)
+- Tween animations
+- CPU particle system (instanced billboard rendering with velocity streaks)
+- GPU compute particle simulation
+- 3D positional audio with EFX reverb environments (OpenAL)
+- Debug UI, font rendering, splash scenes, and PNG screenshot capture
 
 ## License
 
