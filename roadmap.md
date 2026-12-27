@@ -179,6 +179,19 @@
 - [x] 빌드시 셰이더를 소스코드에 자동으로 포함하도록 하기(Cmake)
 - [x] Seno (ScEne format for NOt engine) 로딩
 - [ ] 렌더 패스 커스텀 가능하게 하기
+- [ ] 입력 액션 매핑 (Input Action System)
+- [ ] 게임패드 / 컨트롤러 지원
+- [ ] 입력 상태 구분 (Pressed / Held(방금 누르고 나서 다음 프레임에도 계속 지속중) / Released) (지금 있는 REPEAT은 Held랑 다른 기능)
+- [ ] Fixed Timestep (`fixedUpdate`)
+- [ ] Time Scale / 일시정지
+- [ ] 씬 전환 (Scene Transition) 및 비동기 로딩
+- [ ] 오브젝트 계층 구조 (Parent-Child Transform) / 프리팹 (Prefab)
+- [ ] 씬 직렬화 / 역직렬화 (`saveSeno`)
+- [ ] 셰이더 핫 리로딩 (및 데이터/리소스 핫 리로딩 내장 검토)
+- [ ] 리소스 캐싱 및 참조 카운팅 (정식 `Texture` 클래스 등 소유권 통합)
+- [ ] 가상 파일 시스템 (VFS) / 에셋 아카이브 패키징
+- [ ] 로깅 시스템 (레벨별 출력, 파일 저장 등)
+- [ ] 개발자 콘솔 / 커맨드 시스템 (TCP 등 포트 열어서 외부 입력으로 수신)
 
 #### 카메라
 - [x] 직교 투영 카메라
@@ -248,3 +261,5 @@
 - [x] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지
 
 ### 계획되지 않음
+- [ ] AABB/콜라이더 (게임 개발자가 직접 구현, script/AABB.cpp 참고)
+- [ ] 물리엔진 연동 (게임 개발자가 직접 구현, script/physics_scene_demo.cpp 참고)
