@@ -368,6 +368,9 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
         return;
     }
 
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 
