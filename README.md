@@ -10,7 +10,7 @@ A code-first game engine built on OpenGL, empowering you to build everything fro
 
 2026-10-12: Anyway, it works.
 
-![](/images/reflection_probe.png)  
+![](./images/reflection_probe.png)  
 
 ## Getting Started
 
