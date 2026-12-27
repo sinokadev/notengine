@@ -10,7 +10,7 @@ A code-first game engine built on OpenGL, empowering you to build everything fro
 
 2026-10-12: Anyway, it works.
 
-<img width="1282" height="749" alt="image" src="/images/reflection_probe.png" /><br>
+<img alt="image" src="/images/reflection_probe.png" /><br>
 
 ## Getting Started
 
