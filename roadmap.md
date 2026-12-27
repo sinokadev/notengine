@@ -46,7 +46,7 @@
 - [ ] MSAA
 - [x] FXAA
 - [ ] TAA (Temporal Anti-Aliasing)
-- [ ] SMAA
+- [x] SMAA
 - [ ] Motion Vector Buffer
 - [ ] Temporal Reprojection
 - [ ] Temporal Upscaling
@@ -88,7 +88,7 @@
 - [ ] Detail Normal Mapping
 - [ ] glTF tangent handedness를 보존해 미러링 UV의 Normal Map 방향 수정
 - [ ] Subsurface Scattering (Screen Space)
-- [ ] Transmission / Refraction
+- [x] Transmission / Refraction
 - [ ] Emissive Materials 개선
 
 ### Environment Rendering
@@ -162,7 +162,7 @@
 - [ ] RenderDoc 디버깅 지원
 
 #### 투명한 물체
-- [ ] 굴절되는 물체 (유리, 물 등)
+- [x] 굴절되는 물체 (유리, 물 등)
 - [x] 투명/반투명한 오브젝트
 
 #### 파티클
@@ -191,7 +191,7 @@
 
 ### 리팩토링
 - [ ] resources.h 분리
-- [ ] Renderer 분리 - 12월
+- [x] Renderer 분리 - 12월
 - [ ] 커스텀 셰이더를 더 자유롭게 만들수있도록 수정하기(제공되는 유니폼 목록 정리하고 더 다양한 셰이더를 만들수 있도록 많은 유니폼을 제공)
 - [ ] Scene::loadSeno를 리팩토링하기, 하나의 함수가 너무 길어져있음 또한 버전별로 다르게 로딩하는 것 구현
 - [x] Audio를 싱글톤으로 만들기
