@@ -46,7 +46,7 @@ void main() {
     } else {
         vec4 clipPosition = vec4(v_TexCoord * 2.0 - 1.0, 1.0, 1.0);
         vec4 viewFar = inverseProjection * clipPosition;
-        vec3 viewDirection = normalize(viewFar.xyz / max(abs(viewFar.w), 0.00001));
+        vec3 viewDirection = orthographicProjection ? vec3(0.0, 0.0, -1.0) : normalize(viewFar.xyz / max(abs(viewFar.w), 0.00001));
         vec3 worldDirection = normalize(mat3(inverseView) * viewDirection);
         rayDistance = maxFogDistance;
         worldPosition = cameraPosition + worldDirection * rayDistance;

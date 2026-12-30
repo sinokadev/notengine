@@ -870,7 +870,8 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
         return result;
     }
 
-    if (!fs::exists(filePath)) {
+    std::error_code existsEc;
+    if (!fs::exists(filePath, existsEc) || existsEc) {
         std::cerr << "[Error] FBX: File not found: " << filePath << '\n';
         return result;
     }
@@ -911,7 +912,7 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
 
     for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
         const ufbx_node* node = scene->nodes.data[ni];
-        if (!node) {
+        if (!node || !node->visible) {
             continue;
         }
 

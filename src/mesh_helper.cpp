@@ -348,9 +348,12 @@ std::shared_ptr<Mesh> loadModelOBJ(const std::string& filePath) {
         }
     }
 
-    if (!mesh->indices.empty()) {
-        calculateMeshTangents(mesh->vertices, mesh->indices);
+    if (mesh->vertices.empty() || mesh->indices.empty()) {
+        std::cerr << "[Error] OBJ file contains no mesh geometry: " << filePath << std::endl;
+        return nullptr;
     }
+
+    calculateMeshTangents(mesh->vertices, mesh->indices);
 
     mesh->indexCount = static_cast<unsigned int>(mesh->indices.size());
     mesh->setup();
@@ -584,8 +587,7 @@ bool validGLTFStorage(const cgltf_data& data) {
 
 using GLTFData = std::unique_ptr<cgltf_data, decltype(&cgltf_free)>;
 
-cgltf_result readContainedGLTFFile(const cgltf_memory_options*, const cgltf_file_options*, const char* path,
-                                   cgltf_size* size, void** data) {
+cgltf_result readContainedGLTFFile(const cgltf_memory_options*, const cgltf_file_options*, const char* path, cgltf_size* size, void** data) {
     if (!path || !size || !data)
         return cgltf_result_invalid_options;
 

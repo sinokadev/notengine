@@ -15,10 +15,12 @@ uniform Material material;
 uniform int alphaPass;
 uniform float materialOpacity;
 uniform float materialRoughness;
+uniform bool hasAlbedoMap;
 uniform bool hasRoughnessMap;
 
 void main() {
-    float alpha = texture(material.albedoMap, TexCoords).a * materialOpacity;
+    float texAlpha = hasAlbedoMap ? texture(material.albedoMap, TexCoords).a : 1.0;
+    float alpha = texAlpha * materialOpacity;
     if (alpha <= 0.0 || (alphaPass == 1 && alpha < 1.0)) {
         discard;
     }

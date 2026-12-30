@@ -46,7 +46,7 @@ void main() {
 
     vec3 viewPos = reconstructViewPosition(TexCoords, surfaceDepth);
     vec3 viewNormal = surface.rgb / normalLength;
-    vec3 I = normalize(viewPos);
+    vec3 I = orthographicProjection ? vec3(0.0, 0.0, -1.0) : normalize(viewPos);
     vec3 R = normalize(reflect(I, viewNormal));
     float viewNormalDot = max(dot(-I, viewNormal), 0.0);
     float grazingFade = smoothstep(0.02, 0.25, viewNormalDot);

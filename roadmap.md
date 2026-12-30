@@ -250,13 +250,13 @@
 - [x] `smaa.frag`의 `u_MaxSearchSteps` 상한(`16`)과 `SmaaOptions::maxSearchSteps` C++ 문서·클램프(`[1, 32]`) 불일치 통일
 - [x] 포인트 라이트 그림자 `farPlane` 최소값 불일치(`renderer_shadow.cpp` vs `pbr.frag`의 `0.2`) 정리 및 `renderer_draw.cpp` `std::sqrt(light->intensity)` 음수 방어
 - [x] `Renderer::renderPointShadow()` 용량 2배 확장 시 `GL_MAX_ARRAY_TEXTURE_LAYERS` 초과 방지 클램프 추가
-- [ ] `Renderer::renderShadowObjects()`에서 `PbrMaterial::doubleSided` 컬링 상태 반영
-- [ ] CSM 텍셀 스냅(`renderer_shadow.cpp`)을 이동하는 프러스텀 중심 기준이 아닌 월드 공간 기준으로 안정화(카메라 이동 시 그림자 경계 떨림 완화)
-- [ ] `Renderer::renderPrePass()`에서 albedo 텍스처를 바인딩하지 않는 일반 `Material` 렌더 시 `GL_TEXTURE0` 이전 바인딩 잔류 방지
-- [ ] 직교 투영(`orthographicProjection`) 시 `ssr.frag`(입사 뷰 벡터 `I`) 및 `height_fog.frag`(배경 레이 방향) 계산 보정
-- [ ] `PbrMaterial` 생성자 멤버 초기화 순서 경고(`-Wreorder`) 수정 및 `set*Map(0)` 호출 시 fallback 복구 / 자기 대입(`setAlbedoMap(albedoMap)`) 방어
-- [ ] `loadModelOBJ()`에서 빈 OBJ 파일일 때 `vao == 0` 미준비 `Mesh` 대신 `nullptr` 반환하도록 통일
-- [ ] `fbx_loader.cpp`의 `fs::exists(filePath)` no-throw 오버로드 사용 및 `!node->visible` 숨김 노드 처리 검토
+- [x] `Renderer::renderShadowObjects()`에서 `PbrMaterial::doubleSided` 컬링 상태 반영
+- [x] CSM 텍셀 스냅(`renderer_shadow.cpp`)을 이동하는 프러스텀 중심 기준이 아닌 월드 공간 기준으로 안정화(카메라 이동 시 그림자 경계 떨림 완화)
+- [x] `Renderer::renderPrePass()`에서 albedo 텍스처를 바인딩하지 않는 일반 `Material` 렌더 시 `GL_TEXTURE0` 이전 바인딩 잔류 방지
+- [x] 직교 투영(`orthographicProjection`) 시 `ssr.frag`(입사 뷰 벡터 `I`) 및 `height_fog.frag`(배경 레이 방향) 계산 보정
+- [x] `PbrMaterial` 생성자 멤버 초기화 순서 경고(`-Wreorder`) 수정 및 `set*Map(0)` 호출 시 fallback 복구 / 자기 대입(`setAlbedoMap(albedoMap)`) 방어
+- [x] `loadModelOBJ()`에서 빈 OBJ 파일일 때 `vao == 0` 미준비 `Mesh` 대신 `nullptr` 반환하도록 통일
+- [x] `fbx_loader.cpp`의 `fs::exists(filePath)` no-throw 오버로드 사용 및 `!node->visible` 숨김 노드 처리 검토
 - [x] `loadEXRTexture()`에서 `width <= 0 || height <= 0` 검증 및 `dw.min.y * width` 64-bit 오프셋 연산 적용
 - [x] `Shader::uniformLocation()`에서 무효 셰이더(`!valid || shaderProgram == 0`) 조기 반환 처리
 - [x] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지

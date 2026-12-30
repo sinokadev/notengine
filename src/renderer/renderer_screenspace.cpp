@@ -253,6 +253,14 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
             activePrePass->set("material.albedoMap", 0);
 
             const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
+            const auto textureMaterial = std::dynamic_pointer_cast<TextureMaterial>(subMesh.material);
+            const bool hasAlbedoMap = (pbrMaterial && pbrMaterial->albedoMap && pbrMaterial->albedoMap->isValid()) ||
+                                      (textureMaterial && textureMaterial->getTexture() && textureMaterial->getTexture()->isValid());
+            if (!hasAlbedoMap) {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
+            activePrePass->set("hasAlbedoMap", hasAlbedoMap);
             activePrePass->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
 
             glActiveTexture(GL_TEXTURE1);

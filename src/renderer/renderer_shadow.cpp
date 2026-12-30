@@ -13,7 +13,9 @@
 #include "renderer_internal.h"
 
 namespace knot {
+using renderer_detail::restoreCullState;
 using renderer_detail::sanitizeAtLeast;
+using renderer_detail::setMaterialCullState;
 
 namespace {
 
@@ -262,8 +264,14 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         extent += extent / shadowMapSize * 2.0f;
 
         const float texelWorld = extent / shadowMapSize;
-        float centerX = std::floor(((minX + maxX) * 0.5f) / texelWorld) * texelWorld;
-        float centerY = std::floor(((minY + maxY) * 0.5f) / texelWorld) * texelWorld;
+        const float centerDotRight = glm::dot(center, lightRight);
+        const float centerDotUp = glm::dot(center, lightUp);
+        const float worldCenterX = centerDotRight + (minX + maxX) * 0.5f;
+        const float worldCenterY = centerDotUp + (minY + maxY) * 0.5f;
+        const float snappedWorldX = std::floor(worldCenterX / texelWorld + 0.5f) * texelWorld;
+        const float snappedWorldY = std::floor(worldCenterY / texelWorld + 0.5f) * texelWorld;
+        const float centerX = snappedWorldX - centerDotRight;
+        const float centerY = snappedWorldY - centerDotUp;
         const float halfExtent = extent * 0.5f;
 
         // glm::ortho takes positive distances. Light-view z is negative in front of the eye,
@@ -352,11 +360,13 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
                     shader->set("isInstanced", true);
                 }
 
+                const bool cullWasEnabled = setMaterialCullState(subMesh.material);
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
 
                 glBindVertexArray(subMesh.mesh->vao);
                 glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr,
                                         static_cast<GLsizei>(shadowInstanceData.size()));
+                restoreCullState(cullWasEnabled);
             }
         } else {
             shader->set("isInstanced", false);
@@ -384,8 +394,10 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
                         }
                     }
 
+                    const bool cullWasEnabled = setMaterialCullState(subMesh.material);
                     glBindVertexArray(subMesh.mesh->vao);
                     glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+                    restoreCullState(cullWasEnabled);
                 }
             }
         }
