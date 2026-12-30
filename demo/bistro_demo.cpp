@@ -124,11 +124,13 @@ int main(int argc, char** argv) {
 
     // Configure a crisp warm-afternoon directional sun angled diagonally across the street.
     const glm::vec3 sunDir = glm::normalize(glm::vec3(-0.45f, -0.72f, -0.52f));
-    const glm::vec3 sunDiffuse(2.4f, 2.15f, 1.75f);
+    const glm::vec3 sunBaseTint(1.0f, 2.15f / 2.4f, 1.75f / 2.4f);
+    float sunIntensity = 1.0f;
+    const glm::vec3 sunDiffuse = sunBaseTint * sunIntensity;
     auto dirLights = scene.getLightManager().getDirLights();
     if (dirLights.empty()) {
         auto sunLight = std::make_shared<knot::DirLight>(sunDir, glm::vec3(0.05f), sunDiffuse, glm::vec3(1.0f));
-        sunLight->intensity = 2.4f;
+        sunLight->intensity = sunIntensity;
         (void)scene.getLightManager().registerLight(sunLight);
     } else {
         for (const auto& lightPtr : scene.getLightManager().getLights()) {
@@ -137,7 +139,7 @@ int main(int argc, char** argv) {
                 dl->ambient = glm::vec3(0.05f);
                 dl->diffuse = sunDiffuse;
                 dl->color = sunDiffuse;
-                dl->intensity = 2.4f;
+                dl->intensity = sunIntensity;
             }
         }
     }
@@ -201,6 +203,7 @@ int main(int argc, char** argv) {
     knot::runtime_settings.csm = true;
     knot::runtime_settings.ssao = true;
     knot::runtime_settings.ssr = true;
+    knot::runtime_settings.volumetric_fog = true;
     knot::Renderer::get().setRenderScale(2.0f);
 
     if (const auto probeRes = scene.setReflectionProbe({2.0f, 4.0f, -15.0f}, {-30.0f, -2.0f, -55.0f}, {35.0f, 22.0f, 25.0f}, 512); !probeRes) {
@@ -219,8 +222,30 @@ int main(int argc, char** argv) {
     bool firstMouse = true;
     bool paused = false;
     bool godRaysEnabled = false;
+    bool fxaaEnabled = false;
+    bool smaaEnabled = false;
+    bool vignetteEnabled = false;
+    float sunElevationDeg = 46.0f;
+    float sunAzimuthDeg = -139.0f;
     int frameCount = 0;
     int fps = 0;
+
+    auto updateSunLight = [&]() {
+        const float elevRad = glm::radians(sunElevationDeg);
+        const float azimRad = glm::radians(sunAzimuthDeg);
+        // Light travels from sun toward origin, so light direction is -toSun.
+        const glm::vec3 toSun(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
+        const glm::vec3 lightDir = glm::normalize(-toSun);
+        const glm::vec3 scaledDiffuse = sunBaseTint * sunIntensity;
+        for (const auto& lightPtr : scene.getLightManager().getLights()) {
+            if (auto* dl = dynamic_cast<knot::DirLight*>(lightPtr.get())) {
+                dl->rotation = knot::lookRotation(lightDir);
+                dl->intensity = sunIntensity;
+                dl->diffuse = scaledDiffuse;
+                dl->color = scaledDiffuse;
+            }
+        }
+    };
 
     engine.repeat(1000, PRINT_FPS);
 
@@ -296,6 +321,18 @@ int main(int argc, char** argv) {
                 } else if (ev.key == knot::ScanCode::T) {
                     cycleToneMapMode();
                     ev.handled = true;
+                } else if (ev.key == knot::ScanCode::NUM_1) {
+                    knot::runtime_settings.atmospheric_scattering = !knot::runtime_settings.atmospheric_scattering;
+                    std::cout << "[Info] [Exp] Atmospheric Scattering: " << (knot::runtime_settings.atmospheric_scattering ? "ON\n" : "OFF\n");
+                    ev.handled = true;
+                } else if (ev.key == knot::ScanCode::NUM_2) {
+                    knot::runtime_settings.volumetric_fog = !knot::runtime_settings.volumetric_fog;
+                    std::cout << "[Info] [Exp] Volumetric Fog: " << (knot::runtime_settings.volumetric_fog ? "ON\n" : "OFF\n");
+                    ev.handled = true;
+                } else if (ev.key == knot::ScanCode::NUM_3) {
+                    knot::runtime_settings.color_grading = !knot::runtime_settings.color_grading;
+                    std::cout << "[Info] [Exp] Color Grading: " << (knot::runtime_settings.color_grading ? "ON\n" : "OFF\n");
+                    ev.handled = true;
                 }
                 keys[ev.key] = true;
             } else if (ev.action == knot::KeyState::RELEASE) {
@@ -348,35 +385,209 @@ int main(int argc, char** argv) {
 
     engine.setRenderLoopCallback([&](float) {
         auto* windowHandle = engine.getWindow().getHandle();
+        auto toggleLabel = [](const char* name, bool on) { return std::string(name) + (on ? ": ON " : ": OFF"); };
+
         knot::utility::drawText(12, 12,
                                 "[Experimental FBX] Bistro | Objects: " + std::to_string(objectCount) +
                                     " | PointLights: " + std::to_string(pointLightCount) + " | FPS: " + std::to_string(fps));
-        knot::utility::drawText(12, 32,
-                                "ESC: Cursor | WASD/EQ+Shift | O:SSAO " + std::string(knot::runtime_settings.ssao ? "ON" : "OFF") + " C:CSM " +
-                                    (knot::runtime_settings.csm ? "ON" : "OFF") + " H:SSR " + (knot::runtime_settings.ssr ? "ON" : "OFF") +
-                                    " B:Bloom " + (bloomEnabled ? "ON" : "OFF") + " G:GodRays " + (godRaysEnabled ? "ON" : "OFF"));
-        knot::utility::drawText(12, 52,
-                                "P:Probe " + std::string(knot::runtime_settings.reflection_probe ? "ON" : "OFF") + " | R:Recapture | K:Sky " +
-                                    (useDaySky ? "Day" : "Dusk") + " | F2:Shot");
-        knot::utility::drawText(12, 72, "Sky IBL: " + std::to_string(knot::runtime_settings.sky_ibl_intensity));
-        knot::utility::drawSlider(windowHandle, 12, 92, 192, knot::runtime_settings.sky_ibl_intensity, 0.0f, 5.0f);
-        knot::utility::drawText(12, 116, "Probe intensity: " + std::to_string(knot::runtime_settings.reflection_probe_intensity));
-        knot::utility::drawSlider(windowHandle, 12, 136, 192, knot::runtime_settings.reflection_probe_intensity, 0.0f, 3.0f);
+        knot::utility::drawText(12, 30, "ESC: Toggle Cursor (click buttons) | WASD/EQ+Shift | 1:Atmo 2:VolFog 3:Grade | F2:Shot");
+
+        // --- Left column: Sliders & Tonemap ---
+        int y = 54;
+        knot::utility::drawText(12, y, "Sky IBL: " + std::to_string(knot::runtime_settings.sky_ibl_intensity));
+        knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.sky_ibl_intensity, 0.0f, 5.0f);
+        y += 42;
+
+        knot::utility::drawText(12, y, "Probe intensity: " + std::to_string(knot::runtime_settings.reflection_probe_intensity));
+        knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.reflection_probe_intensity, 0.0f, 3.0f);
+        y += 42;
+
         const auto ae = knot::Renderer::get().getAutoExposureDebugInfo();
-        knot::utility::drawText(12, 160,
-                                "U:AutoExp " + std::string(knot::runtime_settings.auto_exposure ? "ON" : "OFF") +
-                                    " | Adapted:" + std::to_string(ae.adaptedExposure) + " | Target:" + std::to_string(ae.targetExposure) +
-                                    " | AvgLum:" + std::to_string(ae.averageLuminance));
+        knot::utility::drawText(12, y, "AutoExp Adapted: " + std::to_string(ae.adaptedExposure));
+        y += 18;
         if (knot::runtime_settings.auto_exposure) {
-            knot::utility::drawText(12, 180, "Exp Comp: " + std::to_string(knot::runtime_settings.exposure_compensation));
-            knot::utility::drawSlider(windowHandle, 12, 200, 192, knot::runtime_settings.exposure_compensation, 0.1f, 3.0f);
+            knot::utility::drawText(12, y, "Exp Comp: " + std::to_string(knot::runtime_settings.exposure_compensation));
+            knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.exposure_compensation, 0.1f, 3.0f);
         } else {
-            knot::utility::drawText(12, 180, "Exposure: " + std::to_string(knot::runtime_settings.exposure));
-            knot::utility::drawSlider(windowHandle, 12, 200, 192, knot::runtime_settings.exposure, 0.1f, 3.0f);
+            knot::utility::drawText(12, y, "Exposure: " + std::to_string(knot::runtime_settings.exposure));
+            knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.exposure, 0.1f, 3.0f);
         }
-        knot::utility::drawText(12, 224, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
-        if (knot::utility::drawButton(windowHandle, 12, 244, "Cycle tonemap (T)"))
+        y += 42;
+
+        knot::utility::drawText(12, y, std::string("Tonemap: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
+        if (knot::utility::drawButton(windowHandle, 12, y + 18, "Cycle Tonemap (T)")) {
             cycleToneMapMode();
+        }
+        y += 46;
+
+        if (knot::runtime_settings.color_grading) {
+            knot::utility::drawText(12, y, "CG Contrast: " + std::to_string(knot::runtime_settings.color_grading_contrast));
+            knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.color_grading_contrast, 0.5f, 1.6f);
+            y += 42;
+            knot::utility::drawText(12, y, "CG Temp: " + std::to_string(knot::runtime_settings.color_grading_temperature));
+            knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.color_grading_temperature, -0.5f, 0.5f);
+            y += 42;
+            knot::utility::drawText(12, y, "CG Sat: " + std::to_string(knot::runtime_settings.color_grading_saturation));
+            knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.color_grading_saturation, 0.0f, 2.0f);
+        }
+
+        // --- Right column 1 (x = 240): Experimental & Lighting/Shadow toggles ---
+        const int col1 = 240;
+        int by = 54;
+        const int rowStep = 22;
+
+        knot::utility::drawText(col1, by, "-- Experimental --");
+        by += 20;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("1:AtmoSky", knot::runtime_settings.atmospheric_scattering)))
+            knot::runtime_settings.atmospheric_scattering = !knot::runtime_settings.atmospheric_scattering;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("2:VolFog", knot::runtime_settings.volumetric_fog)))
+            knot::runtime_settings.volumetric_fog = !knot::runtime_settings.volumetric_fog;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("3:ColorGrade", knot::runtime_settings.color_grading)))
+            knot::runtime_settings.color_grading = !knot::runtime_settings.color_grading;
+        by += rowStep + 8;
+
+        knot::utility::drawText(col1, by, "-- Lighting / Env --");
+        by += 20;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("Shadow", knot::runtime_settings.shadow)))
+            knot::runtime_settings.shadow = !knot::runtime_settings.shadow;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("C:CSM", knot::runtime_settings.csm)))
+            knot::runtime_settings.csm = !knot::runtime_settings.csm;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("PCSS", knot::runtime_settings.pcss)))
+            knot::runtime_settings.pcss = !knot::runtime_settings.pcss;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("Skymap", knot::runtime_settings.skymap)))
+            knot::runtime_settings.skymap = !knot::runtime_settings.skymap;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("P:Probe", knot::runtime_settings.reflection_probe)))
+            knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("U:AutoExp", knot::runtime_settings.auto_exposure)))
+            knot::runtime_settings.auto_exposure = !knot::runtime_settings.auto_exposure;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, std::string("K:HDR ") + (useDaySky ? "Day" : "Dusk"))) {
+            useDaySky = !useDaySky;
+            const std::string& nextHdr = useDaySky ? dayHdr : duskHdr;
+            if (std::filesystem::exists(nextHdr)) {
+                if (const auto hdrRes = scene.loadHDRMap(nextHdr); hdrRes) {
+                    knot::runtime_settings.sky_ibl_intensity = useDaySky ? 0.45f : 1.4f;
+                    (void)knot::Renderer::get().captureReflectionProbe(scene);
+                }
+            }
+        }
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, "R:Recapture Probe")) {
+            (void)knot::Renderer::get().captureReflectionProbe(scene);
+        }
+
+        // --- Right column 2 (x = 430): Screen-Space & Post-Processing toggles ---
+        const int col2 = 430;
+        int cy = 54;
+
+        knot::utility::drawText(col2, cy, "-- Screen Space --");
+        cy += 20;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("O:SSAO", knot::runtime_settings.ssao)))
+            knot::runtime_settings.ssao = !knot::runtime_settings.ssao;
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("SSGI", knot::runtime_settings.ssgi)))
+            knot::runtime_settings.ssgi = !knot::runtime_settings.ssgi;
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("H:SSR", knot::runtime_settings.ssr)))
+            knot::runtime_settings.ssr = !knot::runtime_settings.ssr;
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("HeightFog", knot::runtime_settings.height_fog)))
+            knot::runtime_settings.height_fog = !knot::runtime_settings.height_fog;
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("Refraction", knot::runtime_settings.refraction)))
+            knot::runtime_settings.refraction = !knot::runtime_settings.refraction;
+        cy += rowStep + 8;
+
+        knot::utility::drawText(col2, cy, "-- Post Process --");
+        cy += 20;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("B:Bloom", bloomEnabled))) {
+            bloomEnabled = !bloomEnabled;
+            if (bloomEnabled) {
+                (void)knot::post::enableBloom(bloomOptions);
+            } else {
+                (void)knot::post::disableBloom();
+            }
+        }
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("G:GodRays", godRaysEnabled))) {
+            godRaysEnabled = !godRaysEnabled;
+            if (godRaysEnabled) {
+                (void)knot::post::enableGodRays();
+            } else {
+                (void)knot::post::disableGodRays();
+            }
+        }
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("FXAA", fxaaEnabled))) {
+            fxaaEnabled = !fxaaEnabled;
+            if (fxaaEnabled) {
+                (void)knot::post::enableFxaa();
+            } else {
+                (void)knot::post::disableFxaa();
+            }
+        }
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("SMAA", smaaEnabled))) {
+            smaaEnabled = !smaaEnabled;
+            if (smaaEnabled) {
+                (void)knot::post::enableSmaa();
+            } else {
+                (void)knot::post::disableSmaa();
+            }
+        }
+        cy += rowStep;
+        if (knot::utility::drawButton(windowHandle, col2, cy, toggleLabel("Vignette", vignetteEnabled))) {
+            vignetteEnabled = !vignetteEnabled;
+            if (vignetteEnabled) {
+                (void)knot::post::enableVignette();
+            } else {
+                (void)knot::post::disableVignette();
+            }
+        }
+
+        // --- Column 3 (x = 610): Directional Light & Volumetric Fog sliders ---
+        const int col3 = 610;
+        int dy = 54;
+
+        knot::utility::drawText(col3, dy, "-- DirLight --");
+        dy += 20;
+        knot::utility::drawText(col3, dy, "Sun Elev (deg): " + std::to_string(static_cast<int>(sunElevationDeg)));
+        if (knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, sunElevationDeg, -5.0f, 80.0f)) {
+            updateSunLight();
+        }
+        dy += 42;
+
+        knot::utility::drawText(col3, dy, "Sun Azim (deg): " + std::to_string(static_cast<int>(sunAzimuthDeg)));
+        if (knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, sunAzimuthDeg, -180.0f, 180.0f)) {
+            updateSunLight();
+        }
+        dy += 42;
+
+        knot::utility::drawText(col3, dy, "Sun Intensity: " + std::to_string(sunIntensity));
+        if (knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, sunIntensity, 0.0f, 8.0f)) {
+            updateSunLight();
+        }
+        dy += 48;
+
+        knot::utility::drawText(col3, dy, "-- Volumetric Fog --");
+        dy += 20;
+        knot::utility::drawText(col3, dy, "Haze Density: " + std::to_string(knot::runtime_settings.volumetric_fog_density));
+        knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, knot::runtime_settings.volumetric_fog_density, 0.0f, 0.03f);
+        dy += 42;
+
+        knot::utility::drawText(col3, dy, "Anisotropy (g): " + std::to_string(knot::runtime_settings.volumetric_fog_anisotropy));
+        knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, knot::runtime_settings.volumetric_fog_anisotropy, 0.0f, 0.95f);
+        dy += 42;
+
+        knot::utility::drawText(col3, dy, "Max Distance: " + std::to_string(static_cast<int>(knot::runtime_settings.volumetric_fog_max_distance)));
+        knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, knot::runtime_settings.volumetric_fog_max_distance, 10.0f, 250.0f);
     });
 
     engine.setStartupLoopCallback([&]() {
