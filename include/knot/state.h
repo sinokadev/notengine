@@ -254,7 +254,11 @@ struct RuntimeSettings {
 
     /** @brief Blend between practical and logarithmic directional-shadow cascade splits.
      *  @details Applied next frame when cascade distances are recalculated; clamped to [0, 1]. */
-    float dir_shadow_cascade_split_lambda = 0.65f;
+    float dir_shadow_cascade_split_lambda = 0.85f;
+
+    /** @brief Maximum view distance covered by CSM cascades in world units.
+     *  @details Caps shadow coverage independently of camera.farPlane so near cascades retain high texel density; clamped to >= 1.0f. */
+    float dir_shadow_max_distance = 120.0f;
 
     /** @brief Minimum point-shadow depth bias in world units.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */

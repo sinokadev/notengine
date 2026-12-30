@@ -192,38 +192,41 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     }
 
     // --- PCSS (Percentage-Closer Soft Shadows) ---
+    // Directional lights are orthographic (sun at infinity): penumbra grows linearly with
+    // receiver-to-blocker distance along the light ray, scaled by the sun's angular radius,
+    // independent of the arbitrary light-camera pullback (cascadeNear).
     float layer = float(cascade);
     float randomAngle = interleavedGradientNoise(gl_FragCoord.xy) * 6.28318530718;
     vec2 baseDir = vec2(cos(randomAngle), sin(randomAngle));
 
-    // Step 1: Blocker Search across the light source footprint.
     int blockerSamples = clamp(pcssBlockerSamples, 4, 64);
     float cascadeNear = csmEnabled ? dirShadowCascadeNear[cascade] : dirShadowNearPlane;
     float cascadeFar = csmEnabled ? dirShadowCascadeFar[cascade] : dirShadowFarPlane;
     float cascadeWidth = csmEnabled ? max(dirShadowCascadeWidth[cascade], 0.001) : max(dirShadowFrustumWidth, 0.001);
     float depthRange = max(cascadeFar - cascadeNear, 0.001);
-    float receiverDistance = cascadeNear + currentDepth * depthRange;
     float lightWorldSize = max(pcssLightWorldSize, 0.0);
+    // Convert configured emitter width (default ~0.4m) into an angular tangent (~0.032 rad -> ~1.8 deg).
+    float lightAngularTan = lightWorldSize * 0.08;
 
-    float searchRadiusWorld = lightWorldSize * max(receiverDistance - cascadeNear, 0.0) / max(receiverDistance, 0.001);
-    float searchRadius = searchRadiusWorld / cascadeWidth;
-    // Keep search and penumbra compact to preserve L1/L2 shadow-map cache locality.
-    const float maxSearchRadius = 0.1;
-    searchRadius = clamp(searchRadius, min(texelSize.x * 0.5, maxSearchRadius), maxSearchRadius);
+    // Step 1: Blocker Search across a world-space footprint around the receiver.
+    const float maxSearchRadius = 0.08;
+    float searchRadiusWorld = max(lightWorldSize, lightAngularTan * 12.0);
+    float searchRadius = clamp(searchRadiusWorld / cascadeWidth, texelSize.x * 1.5, maxSearchRadius);
     float avgBlockerDepth = findBlocker(layer, projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, baseDir);
 
     // No occluder found -> fully lit
     if (avgBlockerDepth < 0.0)
         return 0.0;
 
-    // Step 2: Penumbra Estimation (Fernando PCSS formula)
-    float blockerDistance = cascadeNear + avgBlockerDepth * depthRange;
-    float penumbraWorld = lightWorldSize * max(receiverDistance - blockerDistance, 0.0) / max(blockerDistance, 0.001);
+    // Step 2: Orthographic Penumbra Estimation (contact hardening + linear growth with gap)
+    float blockerGapWorld = max(currentDepth - avgBlockerDepth, 0.0) * depthRange;
+    float penumbraWorld = blockerGapWorld * lightAngularTan;
     float penumbraRadius = clamp(penumbraWorld / cascadeWidth, 0.0, maxSearchRadius);
 
     if (penumbraRadius <= texelSize.x * 0.5) {
-        float centerDepth = sampleShadowDepthNearest(layer, projCoords.xy, currentDepth - bias);
-        return 1.0 - centerDepth;
+        float lightFactor = csmEnabled ? texture(csmShadowMap, vec4(projCoords.xy, layer, currentDepth - bias))
+                                       : texture(legacyShadowMap, vec3(projCoords.xy, currentDepth - bias));
+        return 1.0 - lightFactor;
     }
 
     // Step 3: Variable-radius PCF over single-texel depth comparisons
@@ -251,27 +254,38 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
 
 float calcDirShadow(vec3 normal, vec3 lightDir) {
     float viewDistance = csmEnabled ? -((csmViewMatrix * vec4(FragPos, 1.0)).z) : 0.0;
+    int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
+    float maxShadowDist = dirShadowCascadeSplits[cascadeCount - 1];
+    if (csmEnabled && viewDistance > maxShadowDist)
+        return 0.0;
+
     int cascade = getDirCascade(viewDistance);
     vec3 projCoords = projectDirShadowCoords(cascade);
     vec2 dz_duv = getReceiverPlaneDepthBias(projCoords);
 
     float shadow = evalCascadeShadow(cascade, projCoords, dz_duv, normal, lightDir);
 
-    int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
-    if (csmEnabled && cascade + 1 < cascadeCount) {
-        float nearSplit = (cascade == 0) ? 0.0 : dirShadowCascadeSplits[cascade - 1];
-        float farSplit = dirShadowCascadeSplits[cascade];
-        float blendBand = max((farSplit - nearSplit) * 0.1, 0.001);
-        float blendFactor = smoothstep(farSplit - blendBand, farSplit, viewDistance);
+    if (csmEnabled) {
+        if (cascade + 1 < cascadeCount) {
+            float nearSplit = (cascade == 0) ? 0.0 : dirShadowCascadeSplits[cascade - 1];
+            float farSplit = dirShadowCascadeSplits[cascade];
+            float blendBand = max((farSplit - nearSplit) * 0.1, 0.001);
+            float blendFactor = smoothstep(farSplit - blendBand, farSplit, viewDistance);
 
-        // Compute next-cascade projection/derivatives unconditionally so dFdx/dFdy
-        // stay in uniform control flow; evaluate the expensive PCF/PCSS only when blending.
-        vec3 nextProjCoords = projectDirShadowCoords(cascade + 1);
-        vec2 nextDzDuv = getReceiverPlaneDepthBias(nextProjCoords);
+            // Compute next-cascade projection/derivatives unconditionally so dFdx/dFdy
+            // stay in uniform control flow; evaluate the expensive PCF/PCSS only when blending.
+            vec3 nextProjCoords = projectDirShadowCoords(cascade + 1);
+            vec2 nextDzDuv = getReceiverPlaneDepthBias(nextProjCoords);
 
-        if (blendFactor > 0.0) {
-            float nextShadow = evalCascadeShadow(cascade + 1, nextProjCoords, nextDzDuv, normal, lightDir);
-            shadow = mix(shadow, nextShadow, blendFactor);
+            if (blendFactor > 0.0) {
+                float nextShadow = evalCascadeShadow(cascade + 1, nextProjCoords, nextDzDuv, normal, lightDir);
+                shadow = mix(shadow, nextShadow, blendFactor);
+            }
+        } else {
+            // Smoothly fade out directional shadows near the end of the farthest cascade.
+            float fadeStart = maxShadowDist * 0.9;
+            float fadeFactor = 1.0 - smoothstep(fadeStart, maxShadowDist, viewDistance);
+            shadow *= fadeFactor;
         }
     }
 

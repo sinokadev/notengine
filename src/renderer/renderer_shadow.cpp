@@ -46,8 +46,13 @@ std::array<glm::vec4, 6> extractClipPlanes(const glm::mat4& clipFromWorld) {
     return planes;
 }
 
-bool sphereIntersectsClipVolume(const std::array<glm::vec4, 6>& planes, const glm::vec3& center, float radius) {
-    for (const glm::vec4& plane : planes) {
+bool sphereIntersectsCascadeCasterVolume(const std::array<glm::vec4, 6>& planes, const glm::vec3& center, float radius) {
+    // Test Left (0), Right (1), Bottom (2), Top (3), and Far (5).
+    // Skip Near (4): casters between the sun and the cascade slice sit in front of zNear
+    // and are kept by GL_DEPTH_CLAMP so overhead roofs/buildings still cast shadows into near cascades.
+    static constexpr std::array<std::size_t, 5> kCasterPlanes = {0, 1, 2, 3, 5};
+    for (std::size_t idx : kCasterPlanes) {
+        const glm::vec4& plane = planes[idx];
         if (glm::dot(glm::vec3(plane), center) + plane.w < -radius) {
             return false;
         }
@@ -262,17 +267,19 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     const Camera& camera = scene.getCamera();
     const float nearPlane = std::max(camera.nearPlane, 0.0001f);
     const float farPlane = std::max(camera.farPlane, nearPlane + 0.0001f);
+    const float shadowFarPlane =
+        std::min(farPlane, std::max(nearPlane + 1.0f, sanitizeAtLeast(runtime_settings.dir_shadow_max_distance, 1.0f, 120.0f)));
     const float splitLambda = std::clamp(runtime_settings.dir_shadow_cascade_split_lambda, 0.0f, 1.0f);
     const unsigned int cascadeCount = std::min(runtime_settings.csm ? dirShadowCascadeCount : 1u, EngineConfig::renderer_max_dir_shadow_cascades);
 
-    dirShadowCascadeSplits.fill(farPlane);
-    dirShadowCascadeSplits[cascadeCount - 1] = farPlane;
+    dirShadowCascadeSplits.fill(shadowFarPlane);
+    dirShadowCascadeSplits[cascadeCount - 1] = shadowFarPlane;
 
     for (unsigned int i = 1; i < cascadeCount; ++i) {
         const float fraction = static_cast<float>(i) / static_cast<float>(cascadeCount);
-        const float uniformSplit = nearPlane + (farPlane - nearPlane) * fraction;
-        const float logarithmicSplit = nearPlane * std::pow(farPlane / nearPlane, fraction);
-        dirShadowCascadeSplits[i - 1] = std::clamp(splitLambda * logarithmicSplit + (1.0f - splitLambda) * uniformSplit, nearPlane, farPlane);
+        const float uniformSplit = nearPlane + (shadowFarPlane - nearPlane) * fraction;
+        const float logarithmicSplit = nearPlane * std::pow(shadowFarPlane / nearPlane, fraction);
+        dirShadowCascadeSplits[i - 1] = std::clamp(splitLambda * logarithmicSplit + (1.0f - splitLambda) * uniformSplit, nearPlane, shadowFarPlane);
     }
 
     const float aspectRatio =
@@ -307,9 +314,9 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     const glm::vec3 lightUp = glm::normalize(glm::cross(lightRight, lightDir));
 
     // Casters sitting between the light and the camera slice still need to land in the map.
-    // The eye is pulled back by the camera far distance; the ortho range itself stays on the slice
+    // The eye is pulled back by the shadow far distance; the ortho range itself stays on the slice
     // so depth precision is not spent on that empty gap. GL_DEPTH_CLAMP keeps the nearer casters.
-    const float casterReach = std::max(farPlane, 1.0f);
+    const float casterReach = std::max(shadowFarPlane, 1.0f);
 
     bool passBound = false;
     bool cullEnabled = true;
@@ -456,7 +463,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         scratchCascadeInstances.clear();
 
         for (const ShadowBoundsInstance& candidate : cascadeShadowBounds) {
-            if (!sphereIntersectsClipVolume(cascadePlanes, candidate.center, candidate.radius)) {
+            if (!sphereIntersectsCascadeCasterVolume(cascadePlanes, candidate.center, candidate.radius)) {
                 continue;
             }
             if (candidate.model != runModel) {
