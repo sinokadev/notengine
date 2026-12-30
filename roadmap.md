@@ -106,15 +106,15 @@
 - [ ] Procedural Vegetation
 
 ### Post-processing
-- [ ] Depth of Field (DOF)
-- [ ] Motion Blur
+- [x] Depth of Field (DOF) (실험적 기능)
+- [x] Motion Blur (실험적 기능)
 - [ ] Chromatic Aberration
 - [x] Vignette
 - [x] Color Grading (실험적 기능)
 - [ ] Film Grain
 - [x] Auto Exposure
 - [x] HDR Tonemapping 개선
-- [ ] Lens Flare
+- [x] Lens Flare (실험적 기능)
 - [x] Screen Space God Rays
 - [ ] Sharpening Filter
 - [ ] Depth-based Outline

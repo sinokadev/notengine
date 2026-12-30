@@ -225,6 +225,10 @@ int main(int argc, char** argv) {
     bool fxaaEnabled = false;
     bool smaaEnabled = false;
     bool vignetteEnabled = false;
+    bool dofEnabled = false;
+    bool dofAutoFocus = true;
+    bool motionBlurEnabled = false;
+    bool lensFlareEnabled = false;
     float sunElevationDeg = 46.0f;
     float sunAzimuthDeg = -139.0f;
     int frameCount = 0;
@@ -446,6 +450,44 @@ int main(int argc, char** argv) {
         by += rowStep;
         if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("3:ColorGrade", knot::runtime_settings.color_grading)))
             knot::runtime_settings.color_grading = !knot::runtime_settings.color_grading;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("DOF", dofEnabled))) {
+            dofEnabled = !dofEnabled;
+            if (dofEnabled) {
+                knot::post::DepthOfFieldOptions opts;
+                opts.autoFocus = dofAutoFocus;
+                (void)knot::post::enableDepthOfField(opts);
+            } else {
+                (void)knot::post::disableDepthOfField();
+            }
+        }
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("DOF Auto", dofAutoFocus))) {
+            dofAutoFocus = !dofAutoFocus;
+            if (dofEnabled) {
+                knot::post::DepthOfFieldOptions opts;
+                opts.autoFocus = dofAutoFocus;
+                (void)knot::post::enableDepthOfField(opts);
+            }
+        }
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("MotionBlur", motionBlurEnabled))) {
+            motionBlurEnabled = !motionBlurEnabled;
+            if (motionBlurEnabled) {
+                (void)knot::post::enableMotionBlur();
+            } else {
+                (void)knot::post::disableMotionBlur();
+            }
+        }
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("LensFlare", lensFlareEnabled))) {
+            lensFlareEnabled = !lensFlareEnabled;
+            if (lensFlareEnabled) {
+                (void)knot::post::enableLensFlare();
+            } else {
+                (void)knot::post::disableLensFlare();
+            }
+        }
         by += rowStep + 8;
 
         knot::utility::drawText(col1, by, "-- Lighting / Env --");

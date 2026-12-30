@@ -22,6 +22,9 @@ constexpr const char* fxaaPassKey = "knot.post.fxaa";
 constexpr const char* smaaPassKey = "knot.post.smaa";
 constexpr const char* godRaysPassKey = "knot.post.godrays";
 constexpr const char* vignettePassKey = "knot.post.vignette";
+constexpr const char* dofPassKey = "knot.post.dof";
+constexpr const char* motionBlurPassKey = "knot.post.motionblur";
+constexpr const char* lensFlarePassKey = "knot.post.lensflare";
 
 constexpr int maxBloomMipLevels = 6;
 
@@ -76,6 +79,32 @@ VignetteOptions sanitizeVignetteOptions(const VignetteOptions& options) {
     sanitized.radius = sanitizeNonNegative(options.radius, 0.75f);
     sanitized.softness = sanitizeNonNegative(options.softness, 0.45f);
     sanitized.color = glm::clamp(options.color, glm::vec3(0.0f), glm::vec3(1.0f));
+    return sanitized;
+}
+
+DepthOfFieldOptions sanitizeDepthOfFieldOptions(const DepthOfFieldOptions& options) {
+    DepthOfFieldOptions sanitized = options;
+    sanitized.autoFocusSpeed = std::isfinite(options.autoFocusSpeed) && options.autoFocusSpeed > 0.0f ? options.autoFocusSpeed : 6.0f;
+    sanitized.focusDistance = std::isfinite(options.focusDistance) && options.focusDistance > 0.0f ? options.focusDistance : 12.0f;
+    sanitized.focusRange = std::isfinite(options.focusRange) && options.focusRange > 0.0f ? options.focusRange : 8.0f;
+    sanitized.maxBlur = sanitizeNonNegative(options.maxBlur, 6.0f);
+    return sanitized;
+}
+
+MotionBlurOptions sanitizeMotionBlurOptions(const MotionBlurOptions& options) {
+    MotionBlurOptions sanitized = options;
+    sanitized.strength = sanitizeNonNegative(options.strength, 0.6f);
+    sanitized.samples = std::clamp(options.samples, 4, 24);
+    return sanitized;
+}
+
+LensFlareOptions sanitizeLensFlareOptions(const LensFlareOptions& options) {
+    LensFlareOptions sanitized = options;
+    sanitized.intensity = sanitizeNonNegative(options.intensity, 0.25f);
+    sanitized.threshold = sanitizeNonNegative(options.threshold, 1.4f);
+    sanitized.ghosts = std::clamp(options.ghosts, 1, 8);
+    sanitized.ghostDispersal = std::isfinite(options.ghostDispersal) ? options.ghostDispersal : 0.35f;
+    sanitized.haloWidth = sanitizeNonNegative(options.haloWidth, 0.45f);
     return sanitized;
 }
 
@@ -691,6 +720,283 @@ void BloomPass::setOptions(const BloomOptions& options) {
 
 const BloomOptions& BloomPass::getOptions() const {
     return impl->options;
+}
+
+class DepthOfFieldPass final : public IPostProcessPass {
+public:
+    explicit DepthOfFieldPass(const DepthOfFieldOptions& options = {})
+        : options(sanitizeDepthOfFieldOptions(options)), currentFocusDistance(this->options.focusDistance) {
+    }
+
+    void setOptions(const DepthOfFieldOptions& newOptions) {
+        options = sanitizeDepthOfFieldOptions(newOptions);
+        if (!options.autoFocus) {
+            currentFocusDistance = options.focusDistance;
+        }
+    }
+
+    void onShutdown() override {
+        if (depthReadFBO != 0) {
+            glDeleteFramebuffers(1, &depthReadFBO);
+            depthReadFBO = 0;
+        }
+        shader.reset();
+        loadError.reset();
+    }
+
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.sceneDepthTex || !ctx.drawFullscreenQuad) {
+            return {};
+        }
+
+        const bool orthographic = std::abs(ctx.projectionMatrix[3][3]) > 0.5f;
+        float nearPlane = 0.1f;
+        if (orthographic) {
+            if (std::abs(ctx.projectionMatrix[2][2]) > 1e-6f) {
+                nearPlane = (ctx.projectionMatrix[3][2] + 1.0f) / ctx.projectionMatrix[2][2];
+            }
+        } else {
+            const float denom = ctx.projectionMatrix[2][2] - 1.0f;
+            if (std::abs(denom) > 1e-6f) {
+                nearPlane = ctx.projectionMatrix[3][2] / denom;
+            }
+        }
+        nearPlane = std::max(nearPlane, 0.001f);
+        const float farPlane = std::max(ctx.farPlane, nearPlane + 0.1f);
+
+        float activeFocusDistance = options.focusDistance;
+        if (options.autoFocus) {
+            if (depthReadFBO == 0) {
+                glGenFramebuffers(1, &depthReadFBO);
+            }
+            GLint prevRead = 0;
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, depthReadFBO);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, ctx.sceneDepthTex, 0);
+            float centerRawDepth = 1.0f;
+            glReadPixels(std::max(ctx.resolution.x / 2, 0), std::max(ctx.resolution.y / 2, 0), 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &centerRawDepth);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevRead));
+
+            float targetFocus = farPlane;
+            if (centerRawDepth < 0.9999f) {
+                if (orthographic) {
+                    targetFocus = nearPlane + (farPlane - nearPlane) * centerRawDepth;
+                } else {
+                    const float z = centerRawDepth * 2.0f - 1.0f;
+                    targetFocus = (2.0f * nearPlane * farPlane) / std::max(farPlane + nearPlane - z * (farPlane - nearPlane), 1e-5f);
+                }
+            }
+            targetFocus = std::clamp(targetFocus, nearPlane, farPlane);
+
+            const float dt = std::clamp(ctx.deltaTime, 0.0f, 0.1f);
+            const float blend = dt > 0.0f ? (1.0f - std::exp(-options.autoFocusSpeed * dt)) : 1.0f;
+            currentFocusDistance = glm::mix(currentFocusDistance, targetFocus, blend);
+            activeFocusDistance = currentFocusDistance;
+        }
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_DepthTex", 1);
+        shader->set("u_TexelSize", ctx.texelSize);
+        shader->set("u_NearPlane", nearPlane);
+        shader->set("u_FarPlane", farPlane);
+        shader->set("u_Orthographic", orthographic);
+        shader->set("u_FocusDistance", activeFocusDistance);
+        shader->set("u_FocusRange", options.focusRange);
+        shader->set("u_MaxBlur", options.maxBlur);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, ctx.sceneDepthTex);
+        glActiveTexture(GL_TEXTURE0);
+        ctx.drawFullscreenQuad();
+        return {};
+    }
+
+private:
+    VoidResult ensureShader() {
+        if (shader && shader->isValid()) {
+            return {};
+        }
+        if (loadError) {
+            return std::unexpected(*loadError);
+        }
+        auto loaded = loadInternalShader("shaders/dof.frag", "internal.post.dof");
+        if (!loaded) {
+            loadError = loaded.error();
+            return std::unexpected(*loadError);
+        }
+        shader = *loaded;
+        return {};
+    }
+
+    DepthOfFieldOptions options;
+    float currentFocusDistance = 12.0f;
+    GLuint depthReadFBO = 0;
+    std::shared_ptr<Shader> shader;
+    std::optional<Error> loadError;
+};
+
+class MotionBlurPass final : public IPostProcessPass {
+public:
+    explicit MotionBlurPass(const MotionBlurOptions& options = {}) : options(sanitizeMotionBlurOptions(options)) {
+    }
+
+    void setOptions(const MotionBlurOptions& newOptions) {
+        options = sanitizeMotionBlurOptions(newOptions);
+    }
+
+    void onShutdown() override {
+        shader.reset();
+        loadError.reset();
+        hasPrevViewProjection = false;
+    }
+
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.sceneDepthTex || !ctx.drawFullscreenQuad) {
+            return {};
+        }
+
+        const glm::mat4 currentVP = ctx.projectionMatrix * ctx.viewMatrix;
+        if (!hasPrevViewProjection) {
+            prevViewProjection = currentVP;
+            hasPrevViewProjection = true;
+        }
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_DepthTex", 1);
+        shader->set("u_InvViewProjection", glm::inverse(currentVP));
+        shader->set("u_PrevViewProjection", prevViewProjection);
+        shader->set("u_Strength", options.strength);
+        shader->set("u_Samples", options.samples);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, ctx.sceneDepthTex);
+        glActiveTexture(GL_TEXTURE0);
+        ctx.drawFullscreenQuad();
+
+        prevViewProjection = currentVP;
+        return {};
+    }
+
+private:
+    VoidResult ensureShader() {
+        if (shader && shader->isValid()) {
+            return {};
+        }
+        if (loadError) {
+            return std::unexpected(*loadError);
+        }
+        auto loaded = loadInternalShader("shaders/motion_blur.frag", "internal.post.motionblur");
+        if (!loaded) {
+            loadError = loaded.error();
+            return std::unexpected(*loadError);
+        }
+        shader = *loaded;
+        return {};
+    }
+
+    MotionBlurOptions options;
+    glm::mat4 prevViewProjection{1.0f};
+    bool hasPrevViewProjection = false;
+    std::shared_ptr<Shader> shader;
+    std::optional<Error> loadError;
+};
+
+class LensFlarePass final : public IPostProcessPass {
+public:
+    explicit LensFlarePass(const LensFlareOptions& options = {}) : options(sanitizeLensFlareOptions(options)) {
+    }
+
+    void setOptions(const LensFlareOptions& newOptions) {
+        options = sanitizeLensFlareOptions(newOptions);
+    }
+
+    void onShutdown() override {
+        shader.reset();
+        loadError.reset();
+    }
+
+    VoidResult execute(const PostProcessContext& ctx) override {
+        auto ready = ensureShader();
+        if (!ready) {
+            return ready;
+        }
+        if (!ctx.inputColorTex || !ctx.drawFullscreenQuad) {
+            return {};
+        }
+
+        shader->use();
+        shader->set("u_InputTex", 0);
+        shader->set("u_TexelSize", ctx.texelSize);
+        shader->set("u_Intensity", options.intensity);
+        shader->set("u_Threshold", options.threshold);
+        shader->set("u_Ghosts", options.ghosts);
+        shader->set("u_GhostDispersal", options.ghostDispersal);
+        shader->set("u_HaloWidth", options.haloWidth);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ctx.inputColorTex);
+        ctx.drawFullscreenQuad();
+        return {};
+    }
+
+private:
+    VoidResult ensureShader() {
+        if (shader && shader->isValid()) {
+            return {};
+        }
+        if (loadError) {
+            return std::unexpected(*loadError);
+        }
+        auto loaded = loadInternalShader("shaders/lens_flare.frag", "internal.post.lensflare");
+        if (!loaded) {
+            loadError = loaded.error();
+            return std::unexpected(*loadError);
+        }
+        shader = *loaded;
+        return {};
+    }
+
+    LensFlareOptions options;
+    std::shared_ptr<Shader> shader;
+    std::optional<Error> loadError;
+};
+
+VoidResult enableDepthOfField(const DepthOfFieldOptions& options) {
+    return enablePass<DepthOfFieldPass>(dofPassKey, options, PostProcessStage::PreTonemap);
+}
+
+VoidResult disableDepthOfField() {
+    return disablePass<DepthOfFieldPass>(dofPassKey);
+}
+
+VoidResult enableMotionBlur(const MotionBlurOptions& options) {
+    return enablePass<MotionBlurPass>(motionBlurPassKey, options, PostProcessStage::PreTonemap);
+}
+
+VoidResult disableMotionBlur() {
+    return disablePass<MotionBlurPass>(motionBlurPassKey);
+}
+
+VoidResult enableLensFlare(const LensFlareOptions& options) {
+    return enablePass<LensFlarePass>(lensFlarePassKey, options, PostProcessStage::PreTonemap);
+}
+
+VoidResult disableLensFlare() {
+    return disablePass<LensFlarePass>(lensFlarePassKey);
 }
 
 VoidResult enableBloom(const BloomOptions& options) {

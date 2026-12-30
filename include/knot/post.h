@@ -69,6 +69,42 @@ struct VignetteOptions {
     glm::vec3 color{0.0f, 0.0f, 0.0f};
 };
 
+/** @brief [Experimental] Parameters for the built-in Depth of Field pass. */
+struct DepthOfFieldOptions {
+    /** @brief Automatically tracks focus distance at the screen center. */
+    bool autoFocus = true;
+    /** @brief Exponential adaptation speed when @ref autoFocus is enabled. */
+    float autoFocusSpeed = 6.0f;
+    /** @brief Manual focus plane distance in world units (used when @ref autoFocus is false). */
+    float focusDistance = 12.0f;
+    /** @brief Full focus range width around the focus plane in world units. */
+    float focusRange = 8.0f;
+    /** @brief Maximum circle-of-confusion blur radius in pixels. */
+    float maxBlur = 6.0f;
+};
+
+/** @brief [Experimental] Parameters for the built-in camera Motion Blur pass. */
+struct MotionBlurOptions {
+    /** @brief Velocity scale multiplier; clamped to >= 0.0f. */
+    float strength = 0.6f;
+    /** @brief Number of samples along the velocity vector; clamped to [4, 24]. */
+    int samples = 8;
+};
+
+/** @brief [Experimental] Parameters for the built-in screen-space Lens Flare pass. */
+struct LensFlareOptions {
+    /** @brief Additive intensity multiplier; clamped to >= 0.0f. */
+    float intensity = 0.25f;
+    /** @brief HDR luminance threshold before bright pixels generate flare ghosts. */
+    float threshold = 1.4f;
+    /** @brief Number of ghost images mirrored across screen center; clamped to [1, 8]. */
+    int ghosts = 4;
+    /** @brief Spacing between consecutive ghosts along the center axis. */
+    float ghostDispersal = 0.35f;
+    /** @brief Normalized radius of the circular halo ring. */
+    float haloWidth = 0.45f;
+};
+
 /** @brief Mip-chain bloom implemented as an owning multi-pass IPostProcessPass.
  *
  * The pass extracts bright highlights, builds and upsamples a mip chain, then
@@ -161,6 +197,21 @@ VoidResult enableVignette(const VignetteOptions& options = {});
  *  @return Success or NotFound when no vignette pass was registered.
  */
 VoidResult disableVignette();
+
+/** @brief [Experimental] Enables the built-in Depth of Field pass at the PreTonemap stage. */
+VoidResult enableDepthOfField(const DepthOfFieldOptions& options = {});
+/** @brief [Experimental] Removes the built-in Depth of Field pass if present. */
+VoidResult disableDepthOfField();
+
+/** @brief [Experimental] Enables the built-in camera Motion Blur pass at the PreTonemap stage. */
+VoidResult enableMotionBlur(const MotionBlurOptions& options = {});
+/** @brief [Experimental] Removes the built-in camera Motion Blur pass if present. */
+VoidResult disableMotionBlur();
+
+/** @brief [Experimental] Enables the built-in screen-space Lens Flare pass at the PreTonemap stage. */
+VoidResult enableLensFlare(const LensFlareOptions& options = {});
+/** @brief [Experimental] Removes the built-in screen-space Lens Flare pass if present. */
+VoidResult disableLensFlare();
 
 } // namespace post
 } // namespace knot
