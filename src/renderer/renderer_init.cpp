@@ -709,6 +709,8 @@ void Renderer::shutdown() {
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
     shutdownAutoExposure();
+    elapsedTime = 0.0;
+    frameCount = 0;
 
     instanceGroups.clear();
     shadowGroups.clear();

@@ -718,25 +718,40 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
     // need scene-space information, such as screen-space god rays.
     glm::mat4 passViewMatrix(1.0f);
     glm::mat4 passProjectionMatrix(1.0f);
+    glm::mat4 passInvViewMatrix(1.0f);
+    glm::mat4 passInvProjectionMatrix(1.0f);
+    glm::mat4 passInvViewProjectionMatrix(1.0f);
     glm::vec3 passCameraPosition(0.0f);
+    glm::vec3 passCameraFront(0.0f, 0.0f, -1.0f);
     glm::vec3 passSunDirection(0.0f, 1.0f, 0.0f);
     glm::vec3 passSunColor(1.0f, 0.9f, 0.7f);
+    float passNearPlane = 0.1f;
     float passFarPlane = 100.0f;
+    float passAspectRatio = framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
+    bool passOrthographic = false;
 
     if (activeScene) {
         const Camera& camera = activeScene->getCamera();
-        const float aspectRatio = framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : 1.0f;
 
         passViewMatrix = camera.getViewMatrix();
-        passProjectionMatrix = camera.getProjectionMatrix(aspectRatio);
+        passProjectionMatrix = camera.getProjectionMatrix(passAspectRatio);
+        passInvViewMatrix = glm::inverse(passViewMatrix);
+        passInvProjectionMatrix = glm::inverse(passProjectionMatrix);
+        passInvViewProjectionMatrix = glm::inverse(passProjectionMatrix * passViewMatrix);
         passCameraPosition = camera.position;
+        passCameraFront = camera.getFront();
+        passNearPlane = camera.nearPlane;
         passFarPlane = camera.farPlane;
+        passOrthographic = std::abs(passProjectionMatrix[3][3]) > 0.5f;
 
         if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(activeScene->getLightManager().getDirLights())) {
             passSunDirection = glm::normalize(-activeDirLight->getDirection());
             passSunColor = glm::clamp(activeDirLight->diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
         }
     }
+
+    const float passExposure =
+        runtime_settings.auto_exposure ? autoExposureDebug.adaptedExposure : sanitizeNonNegative(runtime_settings.exposure, 1.0f);
 
     // Every full-screen pass starts and ends from this known baseline so passes
     // cannot leak their viewport, blend, depth, cull, or sRGB state.
@@ -761,6 +776,33 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         const glm::ivec2 passResolution(viewportWidth, viewportHeight);
         const std::shared_ptr<Shader>& shader = pass.shader;
         shader->use();
+
+        // Supply timing, camera, and environment uniforms before pass.setup so
+        // custom callbacks (e.g., godrays) may override values such as u_SunColor
+        // or u_Exposure when needed.
+        shader->set("u_Time", static_cast<float>(elapsedTime));
+        shader->set("u_DeltaTime", frameDeltaTime);
+        shader->set("u_FrameCount", static_cast<int>(frameCount));
+        shader->set("u_AspectRatio", passAspectRatio);
+        shader->set("u_NearPlane", passNearPlane);
+        shader->set("u_FarPlane", passFarPlane);
+        shader->set("u_CameraPos", passCameraPosition);
+        shader->set("u_CameraFront", passCameraFront);
+        shader->set("u_ViewMatrix", passViewMatrix);
+        shader->set("u_ProjectionMatrix", passProjectionMatrix);
+        shader->set("u_InvViewMatrix", passInvViewMatrix);
+        shader->set("u_InvProjectionMatrix", passInvProjectionMatrix);
+        shader->set("u_InvViewProjectionMatrix", passInvViewProjectionMatrix);
+        shader->set("u_SunDirection", passSunDirection);
+        shader->set("u_SunColor", passSunColor);
+        shader->set("u_Exposure", passExposure);
+        shader->set("u_OrthographicProjection", passOrthographic);
+
+        if (prePassTexture != 0 && shader->hasUniform("u_NormalDepthTex")) {
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, prePassTexture);
+            shader->set("u_NormalDepthTex", 3);
+        }
 
         // Allow custom setup to populate pass-specific uniforms and textures.
         if (pass.setup) {
@@ -854,6 +896,9 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         ctx.sunDirection = passSunDirection;
         ctx.sunColor = passSunColor;
         ctx.farPlane = passFarPlane;
+        ctx.elapsedTime = static_cast<float>(elapsedTime);
+        ctx.deltaTime = frameDeltaTime;
+        ctx.frameCount = static_cast<int>(frameCount);
 
         ctx.targetFBO = targetFramebuffer;
         ctx.quadVAO = quadVAO;

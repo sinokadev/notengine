@@ -160,6 +160,43 @@ void testPostProcessRegistryAndOptions() {
     checkLifecycle([] { return knot::post::enableVignette(); }, [] { return knot::post::disableVignette(); }, "vignette lifecycle");
 }
 
+void testMaterialCustomUniforms() {
+    knot::Material material(nullptr);
+    require(material.getUniformCount() == 0, "new material should have no custom uniforms");
+    require(!material.hasUniform("uDissolve"), "missing uniform should report false");
+
+    material.setUniform("uDissolve", 0.5f);
+    material.setUniform("uTint", glm::vec3(1.0f, 0.5f, 0.25f));
+    material.setUniform("uEnabled", true);
+    material.setUniform("uMode", 2);
+    material.setUniform("uFlags", 4u);
+    material.setUniform("uRange", glm::vec2(0.0f, 1.0f));
+    material.setUniform("uColor", glm::vec4(1.0f));
+    material.setUniform("uGrid", glm::ivec2(4, 4));
+    material.setUniform("uNormalMat", glm::mat3(1.0f));
+    material.setUniform("uCustomMat", glm::mat4(1.0f));
+
+    require(material.getUniformCount() == 10, "material should store all 10 custom uniforms");
+    require(material.hasUniform("uDissolve"), "stored uniform should be reported as present");
+
+    material.setUniform("uDissolve", 0.75f);
+    require(material.getUniformCount() == 10, "overwriting a uniform should not increase count");
+
+    material.removeUniform("uDissolve");
+    require(!material.hasUniform("uDissolve"), "removed uniform should no longer exist");
+    require(material.getUniformCount() == 9, "uniform count should decrement after removal");
+
+    material.setTexture("uNoiseTex", 42u, 0);
+    material.removeTexture("uNoiseTex");
+    material.clearTextures();
+
+    material.setUniformCallback([](knot::Shader&) {});
+    material.applyCustomUniforms(); // safe no-op with null shader
+
+    material.clearUniforms();
+    require(material.getUniformCount() == 0, "clearUniforms should remove all custom uniforms");
+}
+
 } // namespace
 
 int main() {
@@ -167,6 +204,7 @@ int main() {
         testIsValidTriangleList();
         testCalculateMeshTangents();
         testPostProcessRegistryAndOptions();
+        testMaterialCustomUniforms();
         std::cout << "[PASS] Mesh helper and post-process registry tests\n";
     } catch (const std::exception& error) {
         std::cerr << "[FAIL] " << error.what() << '\n';

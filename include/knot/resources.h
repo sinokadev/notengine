@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include <glad/gl.h>
@@ -104,15 +106,29 @@ public:
     void set(const std::string& name, bool value) const;
     /** @brief Sets an integer uniform. */
     void set(const std::string& name, int value) const;
+    /** @brief Sets an unsigned integer uniform. */
+    void set(const std::string& name, unsigned int value) const;
     /** @brief Sets a floating-point uniform. */
     void set(const std::string& name, float value) const;
     /** @brief Sets a two-component vector uniform. */
     void set(const std::string& name, const glm::vec2& value) const;
     /** @brief Sets a three-component vector uniform. */
     void set(const std::string& name, const glm::vec3& value) const;
+    /** @brief Sets a four-component vector uniform. */
+    void set(const std::string& name, const glm::vec4& value) const;
+    /** @brief Sets a two-component integer vector uniform. */
+    void set(const std::string& name, const glm::ivec2& value) const;
+    /** @brief Sets a three-component integer vector uniform. */
+    void set(const std::string& name, const glm::ivec3& value) const;
+    /** @brief Sets a four-component integer vector uniform. */
+    void set(const std::string& name, const glm::ivec4& value) const;
+    /** @brief Sets a 3x3 matrix uniform. */
+    void set(const std::string& name, const glm::mat3& value) const;
     /** @brief Sets a 4x4 matrix uniform. */
     void set(const std::string& name, const glm::mat4& value) const;
     ///@}
+    /** @brief Reports whether the linked program exposes an active uniform named @p name. */
+    bool hasUniform(const std::string& name) const;
     /** @brief Returns the resource-manager ID assigned to this shader. */
     unsigned int getId() const;
     /** @brief Returns the underlying OpenGL program ID. */
@@ -149,19 +165,34 @@ public:
     static ShaderSource GetSource();
 };
 
-/** @brief Base material that binds an associated shader program. */
+/** @brief Base material that binds an associated shader program and optional custom uniforms/textures. */
 class Material {
 public:
+    /** @brief Value types accepted by Material::setUniform(). */
+    using UniformValue =
+        std::variant<bool, int, unsigned int, float, glm::vec2, glm::vec3, glm::vec4, glm::ivec2, glm::ivec3, glm::ivec4, glm::mat3, glm::mat4>;
+
+    /** @brief Optional callback invoked with the bound shader during bind(). */
+    using UniformCallback = std::function<void(Shader&)>;
+
+    /** @brief Texture binding entry applied during bind(). */
+    struct TextureBinding {
+        unsigned int textureId = 0;
+        int unit = 0;
+        GLenum target = GL_TEXTURE_2D;
+    };
+
     /** @brief Creates a material using @p shader. */
     explicit Material(std::shared_ptr<Shader> shader) : shader(std::move(shader)) {
     }
 
     virtual ~Material() = default;
 
-    /** @brief Binds the material's shader program when available. */
+    /** @brief Binds the material's shader program and applies custom uniforms/textures when available. */
     virtual void bind() {
         if (shader) {
             shader->use();
+            applyCustomUniforms();
         }
     }
 
@@ -170,9 +201,83 @@ public:
         return shader;
     }
 
+    /** @brief Stores a custom uniform value to upload whenever this material is bound. */
+    void setUniform(const std::string& name, UniformValue value) {
+        customUniforms[name] = std::move(value);
+    }
+
+    /** @brief Removes a stored custom uniform by name. */
+    void removeUniform(const std::string& name) {
+        customUniforms.erase(name);
+    }
+
+    /** @brief Removes all stored custom uniforms. */
+    void clearUniforms() {
+        customUniforms.clear();
+    }
+
+    /** @brief Reports whether a custom uniform named @p name is stored on this material. */
+    bool hasUniform(const std::string& name) const {
+        return customUniforms.find(name) != customUniforms.end();
+    }
+
+    /** @brief Returns the number of stored custom uniforms. */
+    std::size_t getUniformCount() const {
+        return customUniforms.size();
+    }
+
+    /** @brief Stores a custom texture binding (sampler uniform, OpenGL texture ID, unit, and target). */
+    void setTexture(const std::string& name, unsigned int textureId, int unit = 0, GLenum target = GL_TEXTURE_2D) {
+        customTextures[name] = TextureBinding{textureId, unit, target};
+    }
+
+    /** @brief Removes a stored custom texture binding by name. */
+    void removeTexture(const std::string& name) {
+        customTextures.erase(name);
+    }
+
+    /** @brief Removes all stored custom texture bindings. */
+    void clearTextures() {
+        customTextures.clear();
+    }
+
+    /** @brief Sets an optional callback run every time this material is bound (e.g., for per-frame uniforms). */
+    void setUniformCallback(UniformCallback callback) {
+        uniformCallback = std::move(callback);
+    }
+
+    /** @brief Applies stored custom uniforms, textures, and the optional callback to the bound shader. */
+    void applyCustomUniforms() const {
+        if (!shader || !shader->isValid()) {
+            return;
+        }
+
+        for (const auto& [name, binding] : customTextures) {
+            if (binding.unit < 0) {
+                continue;
+            }
+            glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(binding.unit));
+            glBindTexture(binding.target, binding.textureId);
+            shader->set(name, binding.unit);
+        }
+
+        for (const auto& [name, value] : customUniforms) {
+            std::visit([this, &name](const auto& v) { shader->set(name, v); }, value);
+        }
+
+        if (uniformCallback) {
+            uniformCallback(*shader);
+        }
+    }
+
 protected:
     /** @brief Shader program used when binding this material. */
     std::shared_ptr<Shader> shader;
+
+private:
+    std::unordered_map<std::string, UniformValue> customUniforms;
+    std::unordered_map<std::string, TextureBinding> customTextures;
+    UniformCallback uniformCallback;
 };
 
 /** @brief Diffuse texture material for the built-in alpha shader. */
@@ -209,6 +314,7 @@ public:
         glBindTexture(GL_TEXTURE_2D, textureId);
 
         shader->set("material.diffuse", 0);
+        applyCustomUniforms();
     }
 
 private:
@@ -465,6 +571,7 @@ public:
         glBindTexture(GL_TEXTURE_2D, normalMap);
         shader->set("material.normalMap", 4);
         shader->set("materialOpacity", opacity);
+        applyCustomUniforms();
     }
 
 public:

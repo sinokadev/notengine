@@ -283,6 +283,8 @@ void Renderer::beginFrame(int fbWidth, int fbHeight, float deltaTime) {
 
     lastFrameTimestamp = now;
     hasFrameTimestamp = true;
+    elapsedTime += static_cast<double>(frameDeltaTime);
+    ++frameCount;
 
     framebufferWidth = fbWidth;
     framebufferHeight = fbHeight;

@@ -89,6 +89,54 @@ void Renderer::processPointLights(const std::vector<const PbrPointLight*>& point
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 
+void Renderer::uploadCameraAndFrameUniforms(const std::shared_ptr<Shader>& shader, const Camera& camera, float aspectRatio, bool isInstanced,
+                                            bool captureRadiance, const glm::mat4* modelMatrix) const {
+    if (!shader || !shader->isValid())
+        return;
+
+    const glm::mat4 view = camera.getViewMatrix();
+    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+    const glm::mat4 viewProjection = projection * view;
+    const glm::mat4 invView = glm::inverse(view);
+    const glm::mat4 invProjection = glm::inverse(projection);
+    const glm::mat4 invViewProjection = glm::inverse(viewProjection);
+
+    // Draw mode flags.
+    shader->set("isInstanced", isInstanced);
+    shader->set("reflectionProbeCapture", captureRadiance);
+
+    // Object transform (non-instanced draws only).
+    if (modelMatrix != nullptr) {
+        shader->set("model", *modelMatrix);
+        shader->set("normalMatrix", glm::mat3(glm::transpose(glm::inverse(*modelMatrix))));
+    }
+
+    // Camera matrices and basis vectors.
+    shader->set("view", view);
+    shader->set("projection", projection);
+    shader->set("viewProjection", viewProjection);
+    shader->set("invView", invView);
+    shader->set("invProjection", invProjection);
+    shader->set("invViewProjection", invViewProjection);
+    shader->set("cameraPos", camera.position);
+    shader->set("cameraFront", camera.getFront());
+    shader->set("cameraRight", camera.getRight());
+    shader->set("cameraUp", camera.getUp());
+    shader->set("nearPlane", camera.nearPlane);
+    shader->set("farPlane", camera.farPlane);
+    shader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+
+    // Viewport and timing uniforms.
+    const float safeW = static_cast<float>(std::max(1, renderWidth));
+    const float safeH = static_cast<float>(std::max(1, renderHeight));
+    shader->set("resolution", glm::vec2(safeW, safeH));
+    shader->set("texelSize", glm::vec2(1.0f / safeW, 1.0f / safeH));
+    shader->set("aspectRatio", aspectRatio);
+    shader->set("time", static_cast<float>(elapsedTime));
+    shader->set("deltaTime", frameDeltaTime);
+    shader->set("frameCount", static_cast<int>(frameCount));
+}
+
 void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::vector<VisibleInstance>& instances, const Camera& camera,
                                float aspectRatio, bool captureRadiance) {
     if (!model || model->subMeshes.empty() || instances.empty())
@@ -119,13 +167,8 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
         shader->use();
         subMesh.material->bind();
 
-        // Set the per-draw mode and camera uniforms.
-        shader->set("isInstanced", true);
-        shader->set("reflectionProbeCapture", captureRadiance);
-
-        shader->set("view", camera.getViewMatrix());
-        shader->set("projection", camera.getProjectionMatrix(aspectRatio));
-        shader->set("cameraPos", camera.position);
+        // Set the per-draw mode, camera, viewport, and timing uniforms.
+        uploadCameraAndFrameUniforms(shader, camera, aspectRatio, true, captureRadiance);
 
         subMesh.mesh->setupInstanceAttributes(instanceVBO);
 
@@ -157,14 +200,8 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
         shader->use();
         subMesh.material->bind();
 
-        // Set the object transform and camera uniforms.
-        shader->set("isInstanced", false);
-        shader->set("reflectionProbeCapture", captureRadiance);
-
-        shader->set("model", worldMatrix);
-        shader->set("view", camera.getViewMatrix());
-        shader->set("projection", camera.getProjectionMatrix(aspectRatio));
-        shader->set("cameraPos", camera.position);
+        // Set the object transform, camera, viewport, and timing uniforms.
+        uploadCameraAndFrameUniforms(shader, camera, aspectRatio, false, captureRadiance, &worldMatrix);
 
         glBindVertexArray(subMesh.mesh->vao);
 
@@ -336,8 +373,19 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         // Upload the scene's directional and point-light data.
         processDirLights(shader, dirLights);
+        const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(dirLights);
+        shader->set("hasDirLight", activeDirLight != nullptr);
+        shader->set("dirLightIntensity", activeDirLight ? activeDirLight->intensity : 0.0f);
+        shader->set("dirLightColor", activeDirLight ? activeDirLight->diffuse : glm::vec3(0.0f));
 
         shader->set("activePointLightCount", static_cast<int>(pointLights.size()));
+
+        // Bind environment skybox cubemap only for shaders that request it.
+        if (shader->hasUniform("skyboxMap")) {
+            glActiveTexture(GL_TEXTURE19);
+            glBindTexture(GL_TEXTURE_CUBE_MAP, scene.getCubeMap());
+            shader->set("skyboxMap", 19);
+        }
 
         // Bind image-based lighting resources.
         // Irradiance Map
@@ -457,10 +505,19 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         shader->set("skyIblIntensity", sanitizeNonNegative(runtime_settings.sky_ibl_intensity, 1.0f));
 
-        // Set the remaining global lighting uniforms.
+        // Set the remaining global lighting, exposure, and fog uniforms.
         shader->set("maxReflectionLOD", 4.0f);
-
         shader->set("ambientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
+        shader->set("exposure",
+                    runtime_settings.auto_exposure ? autoExposureDebug.adaptedExposure : sanitizeNonNegative(runtime_settings.exposure, 1.0f));
+
+        shader->set("fogEnabled", runtime_settings.height_fog);
+        shader->set("fogColor", runtime_settings.fog_color);
+        shader->set("fogSunColor", runtime_settings.fog_sun_color);
+        shader->set("fogDensity", sanitizeNonNegative(runtime_settings.fog_density, 0.035f));
+        shader->set("fogHeight", std::isfinite(runtime_settings.fog_height) ? runtime_settings.fog_height : 2.0f);
+        shader->set("fogHeightFalloff", sanitizeNonNegative(runtime_settings.fog_height_falloff, 0.25f));
+        shader->set("maxFogDistance", sanitizeAtLeast(runtime_settings.fog_max_distance, 0.01f, 300.0f));
     };
 
     struct TranslucentDraw {
@@ -502,7 +559,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             if (preparedShaders.insert(shader->getShaderProgram()).second) {
                 setupSceneUniforms(shader);
 
-                const bool supportsAlphaPass = glGetUniformLocation(shader->getShaderProgram(), "alphaPass") >= 0;
+                const bool supportsAlphaPass = shader->hasUniform("alphaPass");
                 alphaShaders[shader->getShaderProgram()] = supportsAlphaPass;
                 shader->set("alphaPass", 1);
             }
@@ -645,12 +702,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             subMesh.material->bind();
 
             shader->set("alphaPass", 2);
-            shader->set("reflectionProbeCapture", captureRadiance);
-            shader->set("isInstanced", false);
-            shader->set("model", draw.worldMatrix);
-            shader->set("view", view);
-            shader->set("projection", projection);
-            shader->set("cameraPos", camera.position);
+            uploadCameraAndFrameUniforms(shader, camera, aspectRatio, false, captureRadiance, &draw.worldMatrix);
 
             glBindVertexArray(subMesh.mesh->vao);
             glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);

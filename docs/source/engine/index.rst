@@ -7,4 +7,5 @@ Engine behavior
    :maxdepth: 2
 
    instancing
+   custom-shaders
    post-processing

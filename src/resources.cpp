@@ -435,6 +435,13 @@ void Shader::set(const std::string& name, int value) const {
     }
 }
 
+void Shader::set(const std::string& name, unsigned int value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform1ui(location, value);
+    }
+}
+
 void Shader::set(const std::string& name, float value) const {
     const int location = uniformLocation(name);
     if (location >= 0) {
@@ -456,11 +463,50 @@ void Shader::set(const std::string& name, const glm::vec3& value) const {
     }
 }
 
+void Shader::set(const std::string& name, const glm::vec4& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform4fv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::ivec2& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform2iv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::ivec3& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform3iv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::ivec4& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform4iv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::mat3& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniformMatrix3fv(location, 1, GL_FALSE, &value[0][0]);
+    }
+}
+
 void Shader::set(const std::string& name, const glm::mat4& value) const {
     const int location = uniformLocation(name);
     if (location >= 0) {
         glUniformMatrix4fv(location, 1, GL_FALSE, &value[0][0]);
     }
+}
+
+bool Shader::hasUniform(const std::string& name) const {
+    return uniformLocation(name) >= 0;
 }
 
 unsigned int Shader::getId() const {

@@ -33,7 +33,12 @@ Each pass receives these standard uniforms and textures:
 Use the optional :cpp:type:`knot::Renderer::PostProcessSetup` callback to set
 pass-specific uniforms and bind additional textures on units 3 and above. The
 callback also receives the original scene color/depth texture IDs and
-framebuffer resolution.
+framebuffer resolution. Additional frame, camera, and environment uniforms
+(``u_Time``, ``u_DeltaTime``, ``u_FrameCount``, ``u_ViewMatrix``,
+``u_InvViewProjectionMatrix``, ``u_SunDirection``, ``u_SunColor``,
+``u_Exposure``, and optional ``u_NormalDepthTex`` on unit 3) are populated
+before the callback so it can override them if needed; see
+:doc:`custom-shaders` for the complete list.
 :cpp:func:`knot::Renderer::removePostProcessShader` removes the first matching
 pass; :cpp:func:`knot::Renderer::clearPostProcessShaders` removes all registered
 single-shader passes (custom passes are left intact).

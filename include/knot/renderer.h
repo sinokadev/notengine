@@ -55,6 +55,12 @@ struct PostProcessContext {
     glm::vec3 sunColor{1.0f, 0.9f, 0.7f};
     /** @brief Far clipping plane distance of the active camera. */
     float farPlane = 100.0f;
+    /** @brief Elapsed time in seconds accumulated across rendered frames. */
+    float elapsedTime = 0.0f;
+    /** @brief Delta time in seconds of the current frame. */
+    float deltaTime = 0.016f;
+    /** @brief Monotonically increasing frame counter. */
+    int frameCount = 0;
     /** @brief Framebuffer the pass must render its final result into. */
     GLuint targetFBO = 0;
     /** @brief Engine-owned full-screen quad VAO, or 0 if unavailable. */
@@ -334,6 +340,21 @@ public:
         return renderHeight;
     }
 
+    /** @brief Returns the elapsed time in seconds accumulated across frames. */
+    float getElapsedTime() const {
+        return static_cast<float>(elapsedTime);
+    }
+
+    /** @brief Returns the delta time in seconds recorded for the current frame. */
+    float getFrameDeltaTime() const {
+        return frameDeltaTime;
+    }
+
+    /** @brief Returns the number of frames begun since renderer initialization. */
+    int getFrameCount() const {
+        return static_cast<int>(frameCount);
+    }
+
 private:
     Renderer() = default;
 
@@ -350,6 +371,8 @@ private:
 
     void renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
                        float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false);
+    void uploadCameraAndFrameUniforms(const std::shared_ptr<Shader>& shader, const Camera& camera, float aspectRatio, bool isInstanced,
+                                      bool captureRadiance, const glm::mat4* modelMatrix = nullptr) const;
     void renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
                              const std::shared_ptr<Shader>& shader);
     void renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
@@ -614,6 +637,8 @@ private:
     bool autoExposureWasEnabled = false;
     bool capturingScreenshot = false;
     float frameDeltaTime = 0.016f;
+    double elapsedTime = 0.0;
+    std::uint64_t frameCount = 0;
     std::chrono::steady_clock::time_point lastFrameTimestamp{};
     bool hasFrameTimestamp = false;
     AutoExposureDebugInfo autoExposureDebug{};
