@@ -766,21 +766,7 @@ void Renderer::shutdown() {
     shadowGroups.clear();
 
     const bool hasContextForQueries = (glfwGetCurrentContext() != nullptr);
-    for (auto& slot : gpuQuerySlots) {
-        for (GLuint& q : slot.queries) {
-            if (q != 0 && hasContextForQueries && glDeleteQueries != nullptr) {
-                glDeleteQueries(1, &q);
-            }
-            q = 0;
-        }
-        slot.active.fill(false);
-        slot.inUse = false;
-    }
-    profileAccum.fill(ProfilePassStats{});
-    profileWriteSlot = 0;
-    profileFrameIndex = 0;
-    profileAccumulatedFrames = 0;
-    profileLastLogTimeValid = false;
+    profiler.shutdown(hasContextForQueries);
 
     const bool hasContext = (glfwGetCurrentContext() != nullptr);
 

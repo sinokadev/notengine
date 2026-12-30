@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <knot/camera.h>
 #include <knot/error.h>
+#include <knot/profiler.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 
@@ -368,6 +369,43 @@ public:
         return frameDeltaTime;
     }
 
+    /** @brief Identifies a timed rendering pass in the built-in frame profiler. */
+    using ProfilePass = knot::ProfilePass;
+
+    /** @brief Number of timed passes tracked by the renderer profiler. */
+    static constexpr std::size_t kProfilePassCount = knot::kProfilePassCount;
+
+    /** @brief Averaged CPU and GPU timings for a single rendering pass. */
+    using ProfilePassSnapshot = knot::ProfilePassSnapshot;
+
+    /** @brief Snapshot of accumulated per-pass CPU/GPU timings since the last reset or auto-log. */
+    using ProfileSnapshot = knot::ProfileSnapshot;
+
+    /** @brief Returns the underlying frame profiler instance owned by this renderer. */
+    FrameProfiler& getProfiler() {
+        return profiler;
+    }
+
+    /** @brief Returns the underlying frame profiler instance owned by this renderer. */
+    const FrameProfiler& getProfiler() const {
+        return profiler;
+    }
+
+    /** @brief Returns averaged per-pass CPU/GPU timings accumulated so far. */
+    ProfileSnapshot getProfileSnapshot() const {
+        return profiler.getSnapshot();
+    }
+
+    /** @brief Clears accumulated per-pass profiler counters and drains pending GPU query state markers. */
+    void resetProfileStats() {
+        profiler.reset();
+    }
+
+    /** @brief Enables or disables automatic periodic logging of profile averages to stdout. */
+    void setProfileAutoLog(bool enabled) {
+        profiler.setAutoLog(enabled);
+    }
+
     /** @brief Returns the number of frames begun since renderer initialization. */
     int getFrameCount() const {
         return static_cast<int>(frameCount);
@@ -579,50 +617,8 @@ private:
 
     void clearInstanceGroups(std::unordered_map<const Model*, std::vector<VisibleInstance>>& groups);
 
-    enum class ProfilePass : std::uint8_t {
-        CullingAndGrouping = 0,
-        Shadow,
-        PrePass,
-        SSAO,
-        SSGI,
-        SSR,
-        ForwardOpaque,
-        Particles,
-        HeightFog,
-        PostProcessing,
-        Count
-    };
-
-    struct ProfilePassStats {
-        double cpuMs = 0.0;
-        double gpuMs = 0.0;
-        std::uint32_t samples = 0;
-    };
-
-    struct GpuQuerySlot {
-        std::array<GLuint, static_cast<std::size_t>(ProfilePass::Count)> queries{};
-        std::array<bool, static_cast<std::size_t>(ProfilePass::Count)> active{};
-        bool inUse = false;
-    };
-
     bool profilerEnabled() const;
-    void profilerBeginGpu(ProfilePass pass);
-    void profilerEndGpu(ProfilePass pass);
-    void profilerAddCpu(ProfilePass pass, float ms);
-    void profilerCollectGpuResults();
-    void profilerMaybeLog();
-    static const char* profilePassName(ProfilePass pass);
-
-    static constexpr std::size_t kProfilePassCount = static_cast<std::size_t>(ProfilePass::Count);
-    static constexpr std::size_t kProfileQueryLatencyFrames = 3;
-    std::array<GpuQuerySlot, kProfileQueryLatencyFrames> gpuQuerySlots{};
-    std::array<ProfilePassStats, kProfilePassCount> profileAccum{};
-    std::size_t profileWriteSlot = 0;
-    std::size_t profileFrameIndex = 0;
-    std::uint32_t profileAccumulatedFrames = 0;
-    std::chrono::steady_clock::time_point profileLastLogTime{};
-    bool profileLastLogTimeValid = false;
-    bool profilerInitialized = false;
+    FrameProfiler profiler;
 
     std::shared_ptr<Shader> particleShader;
 

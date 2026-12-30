@@ -17,34 +17,6 @@
 namespace knot {
 using renderer_detail::sanitizeAtLeast;
 
-const char* Renderer::profilePassName(ProfilePass pass) {
-    switch (pass) {
-    case ProfilePass::CullingAndGrouping:
-        return "Cull+Group";
-    case ProfilePass::Shadow:
-        return "Shadow";
-    case ProfilePass::PrePass:
-        return "PrePass";
-    case ProfilePass::SSAO:
-        return "SSAO";
-    case ProfilePass::SSGI:
-        return "SSGI";
-    case ProfilePass::SSR:
-        return "SSR";
-    case ProfilePass::ForwardOpaque:
-        return "Forward";
-    case ProfilePass::Particles:
-        return "Particles";
-    case ProfilePass::HeightFog:
-        return "HeightFog";
-    case ProfilePass::PostProcessing:
-        return "Post";
-    case ProfilePass::Count:
-        break;
-    }
-    return "Unknown";
-}
-
 Renderer& Renderer::get() {
     ShaderManager::get();
     TextureManager::get();
@@ -69,160 +41,6 @@ void Renderer::clearInstanceGroups(std::unordered_map<const Model*, std::vector<
 
 bool Renderer::profilerEnabled() const {
     return runtime_settings.profiling && initialized;
-}
-
-void Renderer::profilerBeginGpu(ProfilePass pass) {
-    if (!profilerEnabled()) {
-        return;
-    }
-
-    const std::size_t slotIndex = profileWriteSlot % kProfileQueryLatencyFrames;
-    GpuQuerySlot& slot = gpuQuerySlots[slotIndex];
-    const std::size_t passIndex = static_cast<std::size_t>(pass);
-
-    if (slot.queries[passIndex] == 0) {
-        glGenQueries(1, &slot.queries[passIndex]);
-        if (slot.queries[passIndex] == 0) {
-            return;
-        }
-    }
-
-    glBeginQuery(GL_TIME_ELAPSED, slot.queries[passIndex]);
-    slot.active[passIndex] = true;
-    slot.inUse = true;
-}
-
-void Renderer::profilerEndGpu(ProfilePass pass) {
-    if (!profilerEnabled()) {
-        return;
-    }
-
-    const std::size_t slotIndex = profileWriteSlot % kProfileQueryLatencyFrames;
-    GpuQuerySlot& slot = gpuQuerySlots[slotIndex];
-    const std::size_t passIndex = static_cast<std::size_t>(pass);
-
-    if (slot.queries[passIndex] == 0 || !slot.active[passIndex]) {
-        return;
-    }
-
-    glEndQuery(GL_TIME_ELAPSED);
-}
-
-void Renderer::profilerAddCpu(ProfilePass pass, float ms) {
-    if (!profilerEnabled() || !std::isfinite(ms) || ms < 0.0f) {
-        return;
-    }
-
-    ProfilePassStats& stats = profileAccum[static_cast<std::size_t>(pass)];
-    stats.cpuMs += static_cast<double>(ms);
-    stats.samples += 1;
-}
-
-void Renderer::profilerCollectGpuResults() {
-    if (!profilerEnabled()) {
-        return;
-    }
-
-    // Read the oldest completed slot (latency of kProfileQueryLatencyFrames-1 frames) to avoid stalls.
-    if (profileFrameIndex + 1 < kProfileQueryLatencyFrames) {
-        profileFrameIndex += 1;
-        profileWriteSlot = (profileWriteSlot + 1) % kProfileQueryLatencyFrames;
-        return;
-    }
-
-    const std::size_t readSlotIndex = (profileWriteSlot + 1) % kProfileQueryLatencyFrames;
-    GpuQuerySlot& slot = gpuQuerySlots[readSlotIndex];
-
-    if (slot.inUse) {
-        for (std::size_t i = 0; i < kProfilePassCount; ++i) {
-            if (!slot.active[i] || slot.queries[i] == 0) {
-                continue;
-            }
-
-            GLuint available = 0;
-            glGetQueryObjectuiv(slot.queries[i], GL_QUERY_RESULT_AVAILABLE, &available);
-            if (available == GL_FALSE) {
-                // Keep slot for a later try; don't advance read pointer aggressively.
-                break;
-            }
-
-            GLuint64 ns = 0;
-            glGetQueryObjectui64v(slot.queries[i], GL_QUERY_RESULT, &ns);
-            profileAccum[i].gpuMs += static_cast<double>(ns) / 1000000.0;
-            // samples are counted by CPU pass invocations; GPU may be missing if pass skipped.
-            slot.active[i] = false;
-        }
-
-        bool anyActive = false;
-        for (bool active : slot.active) {
-            anyActive = anyActive || active;
-        }
-        if (!anyActive) {
-            slot.inUse = false;
-            profileAccumulatedFrames += 1;
-        }
-    } else {
-        profileAccumulatedFrames += 1;
-    }
-
-    profileFrameIndex += 1;
-    profileWriteSlot = (profileWriteSlot + 1) % kProfileQueryLatencyFrames;
-}
-
-void Renderer::profilerMaybeLog() {
-    if (!profilerEnabled()) {
-        return;
-    }
-
-    const auto now = std::chrono::steady_clock::now();
-    if (!profileLastLogTimeValid) {
-        profileLastLogTime = now;
-        profileLastLogTimeValid = true;
-        return;
-    }
-
-    const float elapsedSec = std::chrono::duration<float>(now - profileLastLogTime).count();
-    if (elapsedSec < 1.0f && profileAccumulatedFrames < 60) {
-        return;
-    }
-
-    const std::uint32_t frames = profileAccumulatedFrames > 0 ? profileAccumulatedFrames : 1;
-    std::string line;
-    line.reserve(256);
-    line += "[Profile avg ";
-    line += std::to_string(frames);
-    line += "f]";
-
-    for (std::size_t i = 0; i < kProfilePassCount; ++i) {
-        const ProfilePassStats& stats = profileAccum[i];
-        if (stats.samples == 0 && stats.gpuMs <= 0.0) {
-            continue;
-        }
-
-        const double cpuAvg = stats.samples > 0 ? (stats.cpuMs / static_cast<double>(stats.samples)) : 0.0;
-        const double gpuAvg = stats.gpuMs > 0.0 ? (stats.gpuMs / static_cast<double>(frames)) : 0.0;
-
-        char buf[96];
-        if (gpuAvg > 0.0) {
-            std::snprintf(buf, sizeof(buf), " %s cpu=%.2fms gpu=%.2fms |", profilePassName(static_cast<ProfilePass>(i)), cpuAvg, gpuAvg);
-        } else {
-            std::snprintf(buf, sizeof(buf), " %s cpu=%.2fms |", profilePassName(static_cast<ProfilePass>(i)), cpuAvg);
-        }
-        line += buf;
-    }
-
-    if (!line.empty() && line.back() == '|') {
-        line.pop_back();
-    }
-
-    std::cout << line << '\n';
-
-    for (auto& stats : profileAccum) {
-        stats = {};
-    }
-    profileAccumulatedFrames = 0;
-    profileLastLogTime = now;
-    profileLastLogTimeValid = true;
 }
 
 void Renderer::updateRenderResolution() {
@@ -317,8 +135,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     const auto& dirLights = lightManager.getDirLights();
     const auto& pointLights = lightManager.getPointLights();
 
-    const bool profilingEnabled = runtime_settings.profiling && profilerEnabled();
-    const auto profileCpuBegin = std::chrono::steady_clock::now;
+    const bool profilingEnabled = profilerEnabled();
     using Clock = std::chrono::steady_clock;
 
     auto cpuBegin = Clock::now();
@@ -344,12 +161,12 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         instanceGroups[object->model.get()].push_back(VisibleInstance{object.get(), worldMatrix});
     }
     if (profilingEnabled) {
-        profilerAddCpu(ProfilePass::CullingAndGrouping, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+        profiler.addCpu(ProfilePass::CullingAndGrouping, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
     }
 
     // Run shadow and shared normal/depth pre-passes before the forward pass.
     if (profilingEnabled) {
-        profilerBeginGpu(ProfilePass::Shadow);
+        profiler.beginGpu(ProfilePass::Shadow, true);
         cpuBegin = Clock::now();
     }
     {
@@ -357,8 +174,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         renderShadow(scene, shadowGroups);
     }
     if (profilingEnabled) {
-        profilerEndGpu(ProfilePass::Shadow);
-        profilerAddCpu(ProfilePass::Shadow, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+        profiler.endGpu(ProfilePass::Shadow, true);
+        profiler.addCpu(ProfilePass::Shadow, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
     }
 
     // Upload the layer mapping selected for this frame, including unshadowed lights.
@@ -378,7 +195,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
 
     if ((runSSAO || runSSGI || runSSR || runHeightFog || runVolumetricFog) && prePassShader && prePassShader->isValid()) {
         if (profilingEnabled) {
-            profilerBeginGpu(ProfilePass::PrePass);
+            profiler.beginGpu(ProfilePass::PrePass, true);
             cpuBegin = Clock::now();
         }
         {
@@ -386,14 +203,14 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             renderPrePass(scene, instanceGroups, aspectRatio);
         }
         if (profilingEnabled) {
-            profilerEndGpu(ProfilePass::PrePass);
-            profilerAddCpu(ProfilePass::PrePass, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+            profiler.endGpu(ProfilePass::PrePass, true);
+            profiler.addCpu(ProfilePass::PrePass, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
         }
     }
 
     if (runSSAO) {
         if (profilingEnabled) {
-            profilerBeginGpu(ProfilePass::SSAO);
+            profiler.beginGpu(ProfilePass::SSAO, true);
             cpuBegin = Clock::now();
         }
         {
@@ -401,14 +218,14 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             renderSSAO(scene, aspectRatio);
         }
         if (profilingEnabled) {
-            profilerEndGpu(ProfilePass::SSAO);
-            profilerAddCpu(ProfilePass::SSAO, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+            profiler.endGpu(ProfilePass::SSAO, true);
+            profiler.addCpu(ProfilePass::SSAO, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
         }
     }
 
     if (runSSGI) {
         if (profilingEnabled) {
-            profilerBeginGpu(ProfilePass::SSGI);
+            profiler.beginGpu(ProfilePass::SSGI, true);
             cpuBegin = Clock::now();
         }
         {
@@ -416,14 +233,14 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             renderSSGI(scene, instanceGroups, aspectRatio);
         }
         if (profilingEnabled) {
-            profilerEndGpu(ProfilePass::SSGI);
-            profilerAddCpu(ProfilePass::SSGI, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+            profiler.endGpu(ProfilePass::SSGI, true);
+            profiler.addCpu(ProfilePass::SSGI, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
         }
     }
 
     if (runSSR) {
         if (profilingEnabled) {
-            profilerBeginGpu(ProfilePass::SSR);
+            profiler.beginGpu(ProfilePass::SSR, true);
             cpuBegin = Clock::now();
         }
         {
@@ -431,8 +248,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             renderSSR(scene, aspectRatio, runSSGI);
         }
         if (profilingEnabled) {
-            profilerEndGpu(ProfilePass::SSR);
-            profilerAddCpu(ProfilePass::SSR, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+            profiler.endGpu(ProfilePass::SSR, true);
+            profiler.addCpu(ProfilePass::SSR, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
         }
     }
 
@@ -454,8 +271,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         if (profilingEnabled) {
-            profilerCollectGpuResults();
-            profilerMaybeLog();
+            profiler.collectGpuResults(true);
+            profiler.maybeLog(true);
         }
         return {};
     }
@@ -477,8 +294,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         if (profilingEnabled) {
-            profilerCollectGpuResults();
-            profilerMaybeLog();
+            profiler.collectGpuResults(true);
+            profiler.maybeLog(true);
         }
         return {};
     }
@@ -490,7 +307,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
 
     // Draw opaque geometry first to populate depth, then skybox to reduce overdraw.
     if (profilingEnabled) {
-        profilerBeginGpu(ProfilePass::ForwardOpaque);
+        profiler.beginGpu(ProfilePass::ForwardOpaque, true);
         cpuBegin = Clock::now();
     }
     {
@@ -505,14 +322,14 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         renderSkybox(scene.getCubeMap(), camera, aspectRatio);
     }
     if (profilingEnabled) {
-        profilerEndGpu(ProfilePass::ForwardOpaque);
-        profilerAddCpu(ProfilePass::ForwardOpaque, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+        profiler.endGpu(ProfilePass::ForwardOpaque, true);
+        profiler.addCpu(ProfilePass::ForwardOpaque, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
     }
 
     // Particles go last: they are translucent, depth-test against the scene and
     // blend over both the skybox and the geometry without writing depth.
     if (profilingEnabled) {
-        profilerBeginGpu(ProfilePass::Particles);
+        profiler.beginGpu(ProfilePass::Particles, true);
         cpuBegin = Clock::now();
     }
     {
@@ -526,8 +343,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         }
     }
     if (profilingEnabled) {
-        profilerEndGpu(ProfilePass::Particles);
-        profilerAddCpu(ProfilePass::Particles, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+        profiler.endGpu(ProfilePass::Particles, true);
+        profiler.addCpu(ProfilePass::Particles, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
     }
 
     sceneColorHistoryValid = true;
@@ -536,7 +353,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
 
     if (runHeightFog) {
         if (profilingEnabled) {
-            profilerBeginGpu(ProfilePass::HeightFog);
+            profiler.beginGpu(ProfilePass::HeightFog, true);
             cpuBegin = Clock::now();
         }
         {
@@ -544,20 +361,30 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             renderHeightFog(scene, aspectRatio);
         }
         if (profilingEnabled) {
-            profilerEndGpu(ProfilePass::HeightFog);
-            profilerAddCpu(ProfilePass::HeightFog, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
+            profiler.endGpu(ProfilePass::HeightFog, true);
+            profiler.addCpu(ProfilePass::HeightFog, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
         }
         postProcessInput = heightFogTexture;
     }
 
     if (runVolumetricFog) {
-        renderer_detail::ScopedDebugGroup debugGroup("VolumetricFog");
-        renderVolumetricFog(scene, aspectRatio, postProcessInput);
+        if (profilingEnabled) {
+            profiler.beginGpu(ProfilePass::VolumetricFog, true);
+            cpuBegin = Clock::now();
+        }
+        {
+            renderer_detail::ScopedDebugGroup debugGroup("VolumetricFog");
+            renderVolumetricFog(scene, aspectRatio, postProcessInput);
+        }
+        if (profilingEnabled) {
+            profiler.endGpu(ProfilePass::VolumetricFog, true);
+            profiler.addCpu(ProfilePass::VolumetricFog, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
+        }
         postProcessInput = volumetricCompositeTexture;
     }
 
     if (profilingEnabled) {
-        profilerBeginGpu(ProfilePass::PostProcessing);
+        profiler.beginGpu(ProfilePass::PostProcessing, true);
         cpuBegin = Clock::now();
     }
     VoidResult postResult;
@@ -567,16 +394,16 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     }
     if (!postResult) {
         if (profilingEnabled) {
-            profilerEndGpu(ProfilePass::PostProcessing);
-            profilerCollectGpuResults();
+            profiler.endGpu(ProfilePass::PostProcessing, true);
+            profiler.collectGpuResults(true);
         }
         return postResult;
     }
     if (profilingEnabled) {
-        profilerEndGpu(ProfilePass::PostProcessing);
-        profilerAddCpu(ProfilePass::PostProcessing, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
-        profilerCollectGpuResults();
-        profilerMaybeLog();
+        profiler.endGpu(ProfilePass::PostProcessing, true);
+        profiler.addCpu(ProfilePass::PostProcessing, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
+        profiler.collectGpuResults(true);
+        profiler.maybeLog(true);
     }
 
     return {};
