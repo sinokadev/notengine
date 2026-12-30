@@ -230,6 +230,54 @@ if(NOTENGINE_BUILD_PHYSICS_DEMO)
     add_custom_target(notengine_physics_demos DEPENDS ${NOTENGINE_PHYSICS_DEMO_TARGETS})
 endif()
 
+# Optional Dear ImGui demo (keeps notengine core free of ImGui dependencies)
+option(NOTENGINE_BUILD_GUI_DEMO "Build optional Dear ImGui demo (demo/gui/)" OFF)
+if(NOTENGINE_BUILD_GUI_DEMO)
+    if(NOT NOTENGINE_FETCH_DEPENDENCIES)
+        message(FATAL_ERROR "Dear ImGui requires NOTENGINE_FETCH_DEPENDENCIES=ON.")
+    endif()
+    message(STATUS "Fetching Dear ImGui for demo/gui/...")
+    FetchContent_Declare(
+        imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG        v1.91.9
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(imgui)
+
+    add_library(imgui_glfw_gl3 STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/imgui_demo.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+    )
+    target_include_directories(imgui_glfw_gl3 PUBLIC
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+    )
+    target_link_libraries(imgui_glfw_gl3 PUBLIC
+        $<BUILD_INTERFACE:glfw>
+        OpenGL::GL
+    )
+
+    file(GLOB GUI_DEMO_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/demo/gui/*.cpp")
+    set(NOTENGINE_GUI_DEMO_TARGETS "")
+
+    foreach(gui_src ${GUI_DEMO_SOURCES})
+        get_filename_component(gui_name ${gui_src} NAME_WE)
+        add_executable(${gui_name} EXCLUDE_FROM_ALL ${gui_src})
+        target_link_libraries(${gui_name} PRIVATE notengine imgui_glfw_gl3)
+        target_include_directories(${gui_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/demo/gui")
+        set_target_properties(${gui_name} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        list(APPEND NOTENGINE_GUI_DEMO_TARGETS ${gui_name})
+    endforeach()
+
+    add_custom_target(notengine_gui_demos DEPENDS ${NOTENGINE_GUI_DEMO_TARGETS})
+endif()
+
 enable_testing()
 set(NOTENGINE_TEST_TARGETS "")
 

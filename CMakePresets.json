@@ -44,6 +44,26 @@
             }
         },
         {
+            "name": "ninja-debug-gui",
+            "displayName": "Ninja - Debug (GUI)",
+            "description": "Configure using Ninja (Debug) with Dear ImGui demos enabled",
+            "inherits": "ninja-debug",
+            "binaryDir": "${sourceDir}/build/ninja-debug-gui",
+            "cacheVariables": {
+                "NOTENGINE_BUILD_GUI_DEMO": "ON"
+            }
+        },
+        {
+            "name": "ninja-release-gui",
+            "displayName": "Ninja - Release (GUI)",
+            "description": "Configure using Ninja (Release) with Dear ImGui demos enabled",
+            "inherits": "ninja-release",
+            "binaryDir": "${sourceDir}/build/ninja-release-gui",
+            "cacheVariables": {
+                "NOTENGINE_BUILD_GUI_DEMO": "ON"
+            }
+        },
+        {
             "name": "ninja-multi",
             "displayName": "Ninja Multi-Config",
             "description": "Configure using Ninja Multi-Config",
@@ -141,6 +161,22 @@
             "configurePreset": "ninja-release-physics",
             "targets": [
                 "notengine_physics_demos"
+            ]
+        },
+        {
+            "name": "ninja-debug-gui",
+            "displayName": "Ninja Debug - GUI Demos",
+            "configurePreset": "ninja-debug-gui",
+            "targets": [
+                "notengine_gui_demos"
+            ]
+        },
+        {
+            "name": "ninja-release-gui",
+            "displayName": "Ninja Release - GUI Demos",
+            "configurePreset": "ninja-release-gui",
+            "targets": [
+                "notengine_gui_demos"
             ]
         },
         {
