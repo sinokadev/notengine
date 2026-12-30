@@ -25,8 +25,8 @@ bool near(float a, float b, float eps = 1e-4f) {
 
 void testFixedTimestepAccumulation() {
     knot::runtime_settings = knot::RuntimeSettings{};
-    knot::Engine engine;
     knot::Scene scene;
+    knot::Engine engine;
     engine.setScene(scene);
 
     engine.setFixedTimeStep(0.02f); // 50 Hz
@@ -66,8 +66,8 @@ void testFixedTimestepAccumulation() {
 
 void testSpiralOfDeathClamp() {
     knot::runtime_settings = knot::RuntimeSettings{};
-    knot::Engine engine;
     knot::Scene scene;
+    knot::Engine engine;
     engine.setScene(scene);
 
     engine.setFixedTimeStep(0.01f);
@@ -83,8 +83,8 @@ void testSpiralOfDeathClamp() {
 
 void testTimeScaleAndPause() {
     knot::runtime_settings = knot::RuntimeSettings{};
-    knot::Engine engine;
     knot::Scene scene;
+    knot::Engine engine;
     engine.setScene(scene);
 
     engine.setFixedTimeStep(0.01f);

@@ -249,7 +249,9 @@ void Engine::shutdown() {
     loadingScreen.reset();
 
     if (scene) {
-        scene->shutdown();
+        if (initialized) {
+            scene->shutdown();
+        }
         scene = nullptr;
     }
 

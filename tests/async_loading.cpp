@@ -55,9 +55,9 @@ void testLoadingTaskProgressAndQueue() {
 }
 
 void testEngineAsyncSceneTransitionAndMainThreadCommits() {
-    knot::Engine engine;
     knot::Scene sceneA;
     knot::Scene sceneB;
+    knot::Engine engine;
     engine.setScene(sceneA);
 
     const std::thread::id mainThreadId = std::this_thread::get_id();
@@ -108,8 +108,8 @@ void testEngineAsyncSceneTransitionAndMainThreadCommits() {
 }
 
 void testAsyncErrorPropagation() {
-    knot::Engine engine;
     knot::Scene target;
+    knot::Engine engine;
 
     bool gotError = false;
     auto startRes = engine.loadSceneAsync(
