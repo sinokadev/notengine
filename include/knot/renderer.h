@@ -321,12 +321,12 @@ public:
 
     /** @brief Sets how strongly particle velocity lengthens the billboard (0 disables stretching). */
     void setParticleStretch(float stretch) {
-        particleStretch = stretch > 0.0f ? stretch : 0.0f;
+        runtime_settings.particle_stretch = stretch > 0.0f ? stretch : 0.0f;
     }
 
     /** @brief Returns the current velocity-to-length factor of the particle pass. */
     float getParticleStretch() const {
-        return particleStretch;
+        return runtime_settings.particle_stretch;
     }
 
     /** @brief Returns the directional shadow map resolution (width and height in pixels) allocated during init(). */
@@ -403,6 +403,7 @@ public:
 
     /** @brief Enables or disables automatic periodic logging of profile averages to stdout. */
     void setProfileAutoLog(bool enabled) {
+        runtime_settings.profiling_auto_log = enabled;
         profiler.setAutoLog(enabled);
     }
 
@@ -629,9 +630,6 @@ private:
 
     /** @brief Scratch storage reused by renderParticles between frames. */
     std::vector<ParticleInstance> particleInstances;
-
-    /** @brief Velocity-to-length factor applied by the particle vertex shader. */
-    float particleStretch = 0.25f;
 
     /**
      * @brief Upper bound on the billboard length multiplier.

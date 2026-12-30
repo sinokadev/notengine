@@ -24,6 +24,7 @@ bool near(float a, float b, float eps = 1e-4f) {
 }
 
 void testFixedTimestepAccumulation() {
+    knot::runtime_settings = knot::RuntimeSettings{};
     knot::Engine engine;
     knot::Scene scene;
     engine.setScene(scene);
@@ -64,6 +65,7 @@ void testFixedTimestepAccumulation() {
 }
 
 void testSpiralOfDeathClamp() {
+    knot::runtime_settings = knot::RuntimeSettings{};
     knot::Engine engine;
     knot::Scene scene;
     engine.setScene(scene);
@@ -80,6 +82,7 @@ void testSpiralOfDeathClamp() {
 }
 
 void testTimeScaleAndPause() {
+    knot::runtime_settings = knot::RuntimeSettings{};
     knot::Engine engine;
     knot::Scene scene;
     engine.setScene(scene);
@@ -141,6 +144,12 @@ void testFrameRateModeDefaults() {
     knot::RuntimeSettings rs;
     expect(rs.frame_rate_mode == knot::FrameRateMode::VSync, "default frame_rate_mode should be VSync");
     expect(rs.fps_limit == 60, "default fps_limit should be 60");
+    expect(near(rs.time_scale, 1.0f), "default time_scale should be 1.0");
+    expect(!rs.paused, "default paused should be false");
+    expect(near(rs.fixed_time_step, 1.0f / 60.0f), "default fixed_time_step should be 1/60s");
+    expect(rs.max_fixed_steps_per_frame == 8, "default max_fixed_steps_per_frame should be 8");
+    expect(near(rs.particle_stretch, 0.25f), "default particle_stretch should be 0.25");
+    expect(rs.profiling_auto_log, "default profiling_auto_log should be true");
 
     rs.frame_rate_mode = knot::FrameRateMode::FpsLimit;
     rs.fps_limit = 120;

@@ -290,6 +290,7 @@ int main() {
                 ImGui::Checkbox("Skymap", &rs.skymap);
                 ImGui::SameLine();
                 ImGui::Checkbox("Atmo Sky", &rs.atmospheric_scattering);
+                ImGui::ColorEdit3("Clear Color", &rs.clear_color.x);
 
                 if (ImGui::Checkbox("Bloom", &bloomEnabled)) {
                     if (bloomEnabled) {

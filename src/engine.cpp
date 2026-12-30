@@ -127,7 +127,8 @@ VoidResult Engine::init(int width, int height, const std::string& title, const E
 
     const int initialFrames = 2;
     for (int i = 0; i < initialFrames; ++i) {
-        glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
+        const glm::vec4& bg = runtime_settings.clear_color;
+        glClearColor(bg.x, bg.y, bg.z, bg.w);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         Renderer::get().beginFrame(window.getFramebufferWidth(), window.getFramebufferHeight(), deltaTime);
@@ -164,7 +165,9 @@ VoidResult Engine::run() {
         syncFrameRateMode();
 
         const double currentFrame = glfwGetTime();
-        const float rawDt = fixedDeltaTime > 0.0f ? fixedDeltaTime : static_cast<float>(currentFrame - lastFrame);
+        const float fixedDtOverride =
+            (std::isfinite(runtime_settings.fixed_delta_time) && runtime_settings.fixed_delta_time > 0.0f) ? runtime_settings.fixed_delta_time : 0.0f;
+        const float rawDt = fixedDtOverride > 0.0f ? fixedDtOverride : static_cast<float>(currentFrame - lastFrame);
         lastFrame = currentFrame;
 
         stepSimulation(rawDt);
@@ -299,27 +302,33 @@ VoidResult Engine::saveScreenshot(const std::string& path, int width, int height
 
 void Engine::setTimeScale(float scale) {
     if (!std::isfinite(scale) || scale <= 0.0f) {
-        timeScale = 0.0f;
+        runtime_settings.time_scale = 0.0f;
         return;
     }
-    timeScale = scale;
+    runtime_settings.time_scale = scale;
 }
 
 void Engine::setFixedTimeStep(float seconds) {
     if (!std::isfinite(seconds) || seconds < 0.0001f) {
-        fixedTimeStep = 0.0001f;
+        runtime_settings.fixed_time_step = 0.0001f;
         return;
     }
-    fixedTimeStep = seconds;
+    runtime_settings.fixed_time_step = seconds;
 }
 
 void Engine::setMaxFixedStepsPerFrame(int maxSteps) {
-    maxFixedStepsPerFrame = std::max(1, maxSteps);
+    runtime_settings.max_fixed_steps_per_frame = std::max(1, maxSteps);
 }
 
 void Engine::stepSimulation(float rawDeltaSeconds) {
+    const float safeTimeScale =
+        (std::isfinite(runtime_settings.time_scale) && runtime_settings.time_scale > 0.0f) ? runtime_settings.time_scale : 0.0f;
+    const float safeFixedStep =
+        (std::isfinite(runtime_settings.fixed_time_step) && runtime_settings.fixed_time_step >= 0.0001f) ? runtime_settings.fixed_time_step : 0.0001f;
+    const int safeMaxSteps = std::max(1, runtime_settings.max_fixed_steps_per_frame);
+
     unscaledDeltaTime = (std::isfinite(rawDeltaSeconds) && rawDeltaSeconds > 0.0f) ? rawDeltaSeconds : 0.0f;
-    deltaTime = paused ? 0.0f : (unscaledDeltaTime * timeScale);
+    deltaTime = runtime_settings.paused ? 0.0f : (unscaledDeltaTime * safeTimeScale);
 
     unscaledMillisecondRemainder += unscaledDeltaTime * 1000.0f;
     unscaledDeltaTimeMs = static_cast<int>(unscaledMillisecondRemainder);
@@ -329,19 +338,19 @@ void Engine::stepSimulation(float rawDeltaSeconds) {
     deltaTimeMs = static_cast<int>(millisecondRemainder);
     millisecondRemainder -= static_cast<float>(deltaTimeMs);
 
-    if (scene && deltaTime > 0.0f && fixedTimeStep > 0.0f) {
-        const float maxAccum = fixedTimeStep * static_cast<float>(maxFixedStepsPerFrame);
+    if (scene && deltaTime > 0.0f) {
+        const float maxAccum = safeFixedStep * static_cast<float>(safeMaxSteps);
         fixedAccumulator = std::min(fixedAccumulator + deltaTime, maxAccum);
 
         int steps = 0;
-        while (fixedAccumulator + 1e-6f >= fixedTimeStep && steps < maxFixedStepsPerFrame) {
-            scene->fixedUpdate(fixedTimeStep);
-            fixedAccumulator = std::max(0.0f, fixedAccumulator - fixedTimeStep);
+        while (fixedAccumulator + 1e-6f >= safeFixedStep && steps < safeMaxSteps) {
+            scene->fixedUpdate(safeFixedStep);
+            fixedAccumulator = std::max(0.0f, fixedAccumulator - safeFixedStep);
             ++steps;
         }
     }
 
-    fixedInterpolationAlpha = fixedTimeStep > 0.0f ? std::clamp(fixedAccumulator / fixedTimeStep, 0.0f, 1.0f) : 0.0f;
+    fixedInterpolationAlpha = std::clamp(fixedAccumulator / safeFixedStep, 0.0f, 1.0f);
 
     if (scene) {
         update();
@@ -364,7 +373,8 @@ VoidResult Engine::render() {
         return {};
     }
 
-    glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
+    const glm::vec4& bg = runtime_settings.clear_color;
+    glClearColor(bg.x, bg.y, bg.z, bg.w);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Renderer::get().beginFrame(framebufferWidth, framebufferHeight, deltaTime);
     auto renderResult = Renderer::get().renderScene(*scene, getAspectRatio());

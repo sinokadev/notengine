@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 namespace knot {
 
@@ -127,6 +128,30 @@ struct RuntimeSettings {
 
     /** @brief Target frames per second when frame_rate_mode == FrameRateMode::FpsLimit; clamped to >= 1. */
     int fps_limit = 60;
+
+    /** @brief Simulation time multiplier (1.0 = real time, 0.5 = half speed, 2.0 = double speed); clamped to >= 0.0f. */
+    float time_scale = 1.0f;
+
+    /** @brief Pauses simulation time without altering time_scale (deltaTime becomes 0 and fixedUpdate/timers freeze). */
+    bool paused = false;
+
+    /** @brief Fixed simulation timestep used by Scene::fixedUpdate() in seconds; clamped to >= 0.0001f. */
+    float fixed_time_step = 1.0f / 60.0f;
+
+    /** @brief Maximum fixedUpdate() substeps allowed per frame (spiral-of-death guard); clamped to >= 1. */
+    int max_fixed_steps_per_frame = 8;
+
+    /** @brief Pins the unscaled frame delta in seconds when > 0 (0 = real wall-clock time). */
+    float fixed_delta_time = 0.0f;
+
+    /** @brief Background RGBA clear color applied at the start of each frame. */
+    glm::vec4 clear_color = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+
+    /** @brief Velocity-to-length stretch factor applied by the CPU particle billboard pass; clamped to >= 0.0f. */
+    float particle_stretch = 0.25f;
+
+    /** @brief Enables automatic periodic stdout logging when profiling is enabled. */
+    bool profiling_auto_log = true;
 
     /** @brief Enables camera-fitted cascaded directional shadows.
      *  @details When false, the directional shadow pass uses only cascade 0; applied next frame. @warning Experimental feature. */

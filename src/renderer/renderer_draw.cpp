@@ -395,7 +395,7 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
 
     particleShader->set("view", camera.getViewMatrix());
     particleShader->set("projection", camera.getProjectionMatrix(aspectRatio));
-    particleShader->set("stretch", particleStretch);
+    particleShader->set("stretch", sanitizeNonNegative(runtime_settings.particle_stretch, 0.25f));
     particleShader->set("maxStretch", sanitizeAtLeast(getEngineConfig().renderer_particle_max_stretch, 1.0f, 24.0f));
 
     glBindVertexArray(particleVAO);

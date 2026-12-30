@@ -186,32 +186,32 @@ public:
 
     /** @brief Returns the configured simulation time scale multiplier. */
     float getTimeScale() const {
-        return timeScale;
+        return runtime_settings.time_scale;
     }
 
     /** @brief Pauses or resumes simulation time without altering the configured time scale. */
     void setPaused(bool value) {
-        paused = value;
+        runtime_settings.paused = value;
     }
 
     /** @brief Pauses simulation time (deltaTime becomes 0 and fixedUpdate/timers stop advancing). */
     void pause() {
-        paused = true;
+        runtime_settings.paused = true;
     }
 
     /** @brief Resumes simulation time using the previously configured time scale. */
     void resume() {
-        paused = false;
+        runtime_settings.paused = false;
     }
 
     /** @brief Toggles the simulation pause state. */
     void togglePause() {
-        paused = !paused;
+        runtime_settings.paused = !runtime_settings.paused;
     }
 
     /** @brief Reports whether simulation time is currently paused. */
     bool isPaused() const {
-        return paused;
+        return runtime_settings.paused;
     }
 
     /**
@@ -223,7 +223,7 @@ public:
 
     /** @brief Returns the fixed simulation timestep in seconds. */
     float getFixedTimeStep() const {
-        return fixedTimeStep;
+        return runtime_settings.fixed_time_step;
     }
 
     /**
@@ -237,7 +237,7 @@ public:
 
     /** @brief Returns the maximum number of fixedUpdate() substeps per frame. */
     int getMaxFixedStepsPerFrame() const {
-        return maxFixedStepsPerFrame;
+        return runtime_settings.max_fixed_steps_per_frame;
     }
 
     /**
@@ -270,12 +270,12 @@ public:
      * @param seconds Fixed frame delta in seconds, or 0 to restore real time.
      */
     void setFixedDeltaTime(float seconds) {
-        fixedDeltaTime = seconds > 0.0f ? seconds : 0.0f;
+        runtime_settings.fixed_delta_time = seconds > 0.0f ? seconds : 0.0f;
     }
 
     /** @brief Returns the fixed frame delta, or 0 when the loop uses real time. */
     float getFixedDeltaTime() const {
-        return fixedDeltaTime;
+        return runtime_settings.fixed_delta_time;
     }
 
     /**
@@ -334,7 +334,7 @@ public:
      * @param a Alpha component in the range [0, 1].
      */
     void setClearColor(float r, float g, float b, float a) {
-        clearColor = {r, g, b, a};
+        runtime_settings.clear_color = {r, g, b, a};
     }
 
     /**
@@ -421,8 +421,6 @@ public:
 private:
     Window window;
 
-    glm::vec4 clearColor = {0, 0, 0, 1};
-
     int width = 0;
     int height = 0;
     std::string title;
@@ -432,13 +430,8 @@ private:
     bool configActive = false;
     float unscaledDeltaTime = 0.0f;
     float deltaTime = 0.0f;
-    float fixedDeltaTime = 0.0f;
-    float timeScale = 1.0f;
-    bool paused = false;
-    float fixedTimeStep = 1.0f / 60.0f;
     float fixedAccumulator = 0.0f;
     float fixedInterpolationAlpha = 0.0f;
-    int maxFixedStepsPerFrame = 8;
     float unscaledMillisecondRemainder = 0.0f;
     int unscaledDeltaTimeMs = 0;
     float millisecondRemainder = 0.0f;

@@ -136,6 +136,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     const auto& pointLights = lightManager.getPointLights();
 
     const bool profilingEnabled = profilerEnabled();
+    profiler.setAutoLog(runtime_settings.profiling_auto_log);
     using Clock = std::chrono::steady_clock;
 
     auto cpuBegin = Clock::now();
