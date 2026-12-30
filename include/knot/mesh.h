@@ -18,7 +18,12 @@ struct Vertex {
     glm::vec3 Normal;
     /** @brief Object-space tangent. */
     glm::vec3 Tangent;
+    /** @brief Tangent-space handedness (+1 or -1) for bitangent reconstruction (B = cross(N, T) * w). */
+    float TangentHandedness = 1.0f;
 };
+
+static_assert(offsetof(Vertex, TangentHandedness) == offsetof(Vertex, Tangent) + sizeof(glm::vec3),
+              "Vertex::TangentHandedness must immediately follow Vertex::Tangent for packed vec4 upload");
 
 /** @brief CPU mesh data and its OpenGL vertex/index buffers. */
 struct Mesh {

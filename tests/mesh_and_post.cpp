@@ -75,6 +75,21 @@ void testCalculateMeshTangents() {
         require(nearEqual(glm::dot(v.Tangent, v.Normal), 0.0f), "quad tangent must be orthogonal to normal");
         require(nearEqual(v.Tangent.x, 1.0f) && nearEqual(v.Tangent.y, 0.0f) && nearEqual(v.Tangent.z, 0.0f),
                 "XY quad tangent should point along +X");
+        require(nearEqual(v.TangentHandedness, 1.0f), "standard XY quad should have +1 tangent handedness");
+    }
+
+    // Mirrored UV quad (U flipped horizontally) must produce -1 tangent handedness.
+    std::vector<knot::Vertex> mirrored = {
+        {{-1.0f, -1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}},
+        {{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}},
+        {{1.0f, 1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}},
+        {{-1.0f, 1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}},
+    };
+    knot::calculateMeshTangents(mirrored, quadIndices);
+    for (const auto& v : mirrored) {
+        require(nearEqual(v.Tangent.x, -1.0f) && nearEqual(v.Tangent.y, 0.0f) && nearEqual(v.Tangent.z, 0.0f),
+                "mirrored XY quad tangent should point along -X");
+        require(nearEqual(v.TangentHandedness, -1.0f), "mirrored XY quad should have -1 tangent handedness");
     }
 
     // Degenerate zero-UV triangle must produce finite fallback tangents without NaNs.

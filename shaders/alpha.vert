@@ -3,7 +3,7 @@
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aTexCoords;
 layout(location = 2) in vec3 aNormal;
-layout(location = 3) in vec3 aTangent;
+layout(location = 3) in vec4 aTangent;
 
 // Instance transform
 layout(location = 4) in mat4 instanceModel;
@@ -31,7 +31,7 @@ void main() {
 
     // Tangents transform with the model matrix; normals use its inverse
     // transpose. Re-orthogonalize after non-uniform scaling.
-    vec3 tangentCandidate = mat3(modelMatrix) * aTangent;
+    vec3 tangentCandidate = mat3(modelMatrix) * aTangent.xyz;
     tangentCandidate -= dot(tangentCandidate, N) * N;
     if (dot(tangentCandidate, tangentCandidate) < 0.000001) {
         vec3 helper = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
@@ -39,8 +39,9 @@ void main() {
     }
     vec3 T = normalize(tangentCandidate);
 
-    // Bitangent
-    vec3 B = normalize(cross(N, T));
+    // Bitangent (preserve tangent handedness from glTF/calculated tangents for mirrored UVs)
+    float tangentSign = aTangent.w < 0.0 ? -1.0 : 1.0;
+    vec3 B = normalize(cross(N, T)) * tangentSign;
 
     Normal = N;
     TBN = mat3(T, B, N);

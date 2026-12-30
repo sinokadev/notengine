@@ -86,7 +86,7 @@
 - [ ] Height Mapping
 - [ ] Displacement Mapping
 - [ ] Detail Normal Mapping
-- [ ] glTF tangent handedness를 보존해 미러링 UV의 Normal Map 방향 수정
+- [x] glTF tangent handedness를 보존해 미러링 UV의 Normal Map 방향 수정
 - [ ] Subsurface Scattering (Screen Space)
 - [x] Transmission / Refraction
 - [ ] Emissive Materials 개선

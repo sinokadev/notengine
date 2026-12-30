@@ -55,12 +55,17 @@ inline std::string injectVertexDeformerGLSL(const std::string& baseVert, const s
         replaceIdentifier(body, "aNormal", "knotDeformNormal");
     }
     if (hasTangent) {
-        replaceIdentifier(body, "aTangent", "knotDeformTangent");
+        const std::string token = "aTangent.xyz";
+        std::size_t pos = 0;
+        while ((pos = body.find(token, pos)) != std::string::npos) {
+            body.replace(pos, token.size(), "knotDeformTangent");
+            pos += 17;
+        }
     }
 
     std::string preamble = "\n    vec3 knotDeformPos = aPos;\n";
     preamble += hasNormal ? "    vec3 knotDeformNormal = aNormal;\n" : "    vec3 knotDeformNormal = vec3(0.0, 1.0, 0.0);\n";
-    preamble += hasTangent ? "    vec3 knotDeformTangent = aTangent;\n" : "    vec3 knotDeformTangent = vec3(1.0, 0.0, 0.0);\n";
+    preamble += hasTangent ? "    vec3 knotDeformTangent = aTangent.xyz;\n" : "    vec3 knotDeformTangent = vec3(1.0, 0.0, 0.0);\n";
     preamble += hasTexCoords ? "    vec2 knotDeformUV = aTexCoords;\n" : "    vec2 knotDeformUV = vec2(0.0);\n";
     preamble += "    knotDeformVertex(knotDeformPos, knotDeformNormal, knotDeformTangent, knotDeformUV, uint(gl_VertexID));\n";
 

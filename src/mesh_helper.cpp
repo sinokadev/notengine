@@ -59,14 +59,19 @@ bool readObjVertex(const tinyobj::attrib_t& attrib, const tinyobj::index_t& inde
 } // namespace
 
 void calculateMeshTangents(std::vector<Vertex>& vertices, const std::vector<unsigned int>& indices) {
+    std::vector<glm::vec3> bitangents(vertices.size(), glm::vec3(0.0f));
     for (auto& v : vertices) {
         v.Tangent = glm::vec3(0.0f);
+        v.TangentHandedness = 1.0f;
     }
 
     for (size_t i = 0; i < indices.size(); i += 3) {
-        Vertex& v0 = vertices[indices[i]];
-        Vertex& v1 = vertices[indices[i + 1]];
-        Vertex& v2 = vertices[indices[i + 2]];
+        const unsigned int i0 = indices[i];
+        const unsigned int i1 = indices[i + 1];
+        const unsigned int i2 = indices[i + 2];
+        Vertex& v0 = vertices[i0];
+        Vertex& v1 = vertices[i1];
+        Vertex& v2 = vertices[i2];
 
         glm::vec3 edge1 = v1.Position - v0.Position;
         glm::vec3 edge2 = v2.Position - v0.Position;
@@ -89,12 +94,25 @@ void calculateMeshTangents(std::vector<Vertex>& vertices, const std::vector<unsi
         }
         tangent /= std::sqrt(tangentLengthSquared);
 
+        glm::vec3 bitangent;
+        bitangent.x = f * (-deltaUV2.x * edge1.x + deltaUV1.x * edge2.x);
+        bitangent.y = f * (-deltaUV2.x * edge1.y + deltaUV1.x * edge2.y);
+        bitangent.z = f * (-deltaUV2.x * edge1.z + deltaUV1.x * edge2.z);
+        const float bitangentLengthSquared = glm::dot(bitangent, bitangent);
+        if (bitangentLengthSquared >= 1.0e-12f) {
+            bitangent /= std::sqrt(bitangentLengthSquared);
+            bitangents[i0] += bitangent;
+            bitangents[i1] += bitangent;
+            bitangents[i2] += bitangent;
+        }
+
         v0.Tangent += tangent;
         v1.Tangent += tangent;
         v2.Tangent += tangent;
     }
 
-    for (auto& v : vertices) {
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        Vertex& v = vertices[i];
         glm::vec3 normal = v.Normal;
         const float normalLengthSquared = glm::dot(normal, normal);
         if (normalLengthSquared < 1.0e-12f) {
@@ -110,6 +128,12 @@ void calculateMeshTangents(std::vector<Vertex>& vertices, const std::vector<unsi
             tangent = glm::cross(helper, normal);
         }
         v.Tangent = glm::normalize(tangent);
+        const glm::vec3& b = bitangents[i];
+        if (glm::dot(b, b) >= 1.0e-12f) {
+            v.TangentHandedness = (glm::dot(glm::cross(normal, v.Tangent), b) < 0.0f) ? -1.0f : 1.0f;
+        } else {
+            v.TangentHandedness = 1.0f;
+        }
     }
 }
 
@@ -774,8 +798,12 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim) {
             std::cerr << "[Error] GLTF: Failed to read vertex attributes\n";
             return nullptr;
         }
-        mesh->vertices[i] = {
-            {position[0], position[1], position[2]}, {uv[0], uv[1]}, {normal[0], normal[1], normal[2]}, {tangent[0], tangent[1], tangent[2]}};
+        const float handedness = (tanAcc && tangent[3] < 0.0f) ? -1.0f : 1.0f;
+        mesh->vertices[i] = {{position[0], position[1], position[2]},
+                             {uv[0], uv[1]},
+                             {normal[0], normal[1], normal[2]},
+                             {tangent[0], tangent[1], tangent[2]},
+                             handedness};
     }
 
     // Non-indexed primitives use the vertex order as their implicit index stream.
