@@ -9,6 +9,7 @@
 #include <knot/camera.h>
 #include <knot/error.h>
 #include <knot/gpu_particle.h>
+#include <knot/loading.h>
 #include <knot/manager.h>
 #include <knot/particle.h>
 
@@ -208,11 +209,18 @@ public:
      *  @return Success or a load/parse error. */
     VoidResult loadGLTF(const std::string& path);
 
+    /** @brief 2-phase asynchronous glTF scene load using a background worker LoadingTask. */
+    VoidResult loadGLTFAsync(LoadingTask& task, const std::string& path);
+
     /** @brief Loads an FBX (.fbx) file as a scene using ufbx.
      *  @warning Experimental temporary feature. API and behavior may change or be removed.
      *  @param path Absolute or relative path to the .fbx file.
      *  @return Success or a load/parse error. */
     VoidResult loadFBX(const std::string& path);
+
+    /** @brief 2-phase asynchronous FBX scene load using a background worker LoadingTask.
+     *  @warning Experimental temporary feature. API and behavior may change or be removed. */
+    VoidResult loadFBXAsync(LoadingTask& task, const std::string& path);
 
 private:
     friend class Renderer;

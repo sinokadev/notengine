@@ -837,6 +837,41 @@ std::shared_ptr<Texture> Texture::fromMemory(const void* data, const TextureDesc
     return std::shared_ptr<Texture>(new Texture(std::move(storage)));
 }
 
+Result<StagedTexture> Texture::stageFromFile(const std::string& path, bool generateMipmaps) {
+    if (path.empty()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture path is empty"));
+    }
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char* raw = stbi_load(path.c_str(), &width, &height, &channels, 4);
+    if (!raw || width <= 0 || height <= 0) {
+        if (raw) {
+            stbi_image_free(raw);
+        }
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to decode texture file: " + path));
+    }
+
+    StagedTexture staged;
+    staged.width = width;
+    staged.height = height;
+    staged.format = TextureFormat::RGBA8;
+    staged.generateMipmaps = generateMipmaps;
+    const std::size_t byteCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+    staged.pixels.assign(raw, raw + byteCount);
+    stbi_image_free(raw);
+    return staged;
+}
+
+std::shared_ptr<Texture> Texture::fromStaged(const StagedTexture& staged) {
+    if (!staged.isValid()) {
+        return nullptr;
+    }
+    return fromMemory(staged.pixels.data(), staged.width, staged.height, staged.format, staged.generateMipmaps);
+}
+
 std::shared_ptr<Texture> Texture::fromMemory(const void* data, int width, int height, TextureFormat format, bool generateMipmaps) {
     TextureDesc desc;
     desc.type = TextureType::Texture2D;

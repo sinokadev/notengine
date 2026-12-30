@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <knot/error.h>
@@ -76,6 +77,19 @@ struct TextureDesc {
     TextureWrap wrapR = TextureWrap::ClampToEdge;
     bool generateMipmaps = true;
     float maxAnisotropy = 8.0f;
+};
+
+/** @brief CPU-decoded image payload produced on a worker thread for deferred main-thread GPU upload. */
+struct StagedTexture {
+    int width = 0;
+    int height = 0;
+    TextureFormat format = TextureFormat::RGBA8;
+    bool generateMipmaps = true;
+    std::vector<std::uint8_t> pixels;
+
+    bool isValid() const {
+        return width > 0 && height > 0 && !pixels.empty();
+    }
 };
 
 class Shader;
@@ -171,6 +185,12 @@ public:
 
     /** @brief Allocates an empty GPU texture described by @p desc. */
     static std::shared_ptr<Texture> createEmpty(const TextureDesc& desc);
+
+    /** @brief Decodes an image file on the CPU without touching OpenGL (safe to call on worker threads). */
+    static Result<StagedTexture> stageFromFile(const std::string& path, bool generateMipmaps = true);
+
+    /** @brief Uploads a CPU-decoded StagedTexture to OpenGL on the main thread. */
+    static std::shared_ptr<Texture> fromStaged(const StagedTexture& staged);
 
     /** @brief Creates a 2D texture from CPU pixel memory. */
     static std::shared_ptr<Texture> fromMemory(const void* data, const TextureDesc& desc,

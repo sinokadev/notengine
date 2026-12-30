@@ -3,6 +3,7 @@
 //
 // Experimental temporary FBX scene loader backed by ufbx.
 
+#include <knot/loading.h>
 #include <knot/utility/mesh_helper.h>
 
 #include <algorithm>
@@ -395,7 +396,7 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
 
 class TextureRegistry {
 public:
-    explicit TextureRegistry(const fs::path& fbxDir) : fbxDir_(fbxDir) {
+    explicit TextureRegistry(const fs::path& fbxDir, LoadingTask* task = nullptr) : fbxDir_(fbxDir), task_(task) {
         indexDirectory(fbxDir);
         const fs::path texDir = fbxDir / "Textures";
         std::error_code ec;
@@ -425,7 +426,7 @@ public:
             return nullptr;
         }
 
-        TexturePtr texture = upload(*img, mode);
+        TexturePtr texture = upload(*img, mode, task_);
         glCache_.emplace(cacheKey, texture);
         return texture;
     }
@@ -592,7 +593,21 @@ private:
         return &it->second;
     }
 
-    static TexturePtr upload(const DecodedImage& img, TextureMode mode) {
+    static TexturePtr finishUpload(std::vector<uint8_t> bytes, int w, int h, TextureFormat format, LoadingTask* task) {
+        if (!task) {
+            return Texture::fromMemory(bytes.data(), w, h, format, true);
+        }
+        auto tex = std::make_shared<Texture>();
+        task->enqueueMainThread([tex, data = std::move(bytes), w, h, format]() -> VoidResult {
+            if (auto uploaded = Texture::fromMemory(data.data(), w, h, format, true)) {
+                tex->swapWith(*uploaded);
+            }
+            return {};
+        });
+        return tex;
+    }
+
+    static TexturePtr upload(const DecodedImage& img, TextureMode mode, LoadingTask* task) {
         const size_t pixelCount = static_cast<size_t>(img.width) * img.height;
         const int w = static_cast<int>(img.width);
         const int h = static_cast<int>(img.height);
@@ -609,7 +624,7 @@ private:
                 for (size_t i = 0; i < pixelCount; ++i) {
                     opaque[i * 4 + 3] = 255;
                 }
-                return Texture::fromMemory(opaque.data(), w, h, TextureFormat::RGBA8, true);
+                return finishUpload(std::move(opaque), w, h, TextureFormat::RGBA8, task);
             }
             if (mode == TextureMode::AlbedoCutout) {
                 // Binarize cutout alpha so foliage/ironwork/curtains stay in the opaque pass with depth, shadows, and SSAO.
@@ -617,9 +632,9 @@ private:
                 for (size_t i = 0; i < pixelCount; ++i) {
                     cutout[i * 4 + 3] = (cutout[i * 4 + 3] >= 128) ? 255 : 0;
                 }
-                return Texture::fromMemory(cutout.data(), w, h, TextureFormat::RGBA8, true);
+                return finishUpload(std::move(cutout), w, h, TextureFormat::RGBA8, task);
             }
-            return Texture::fromMemory(img.rgba.data(), w, h, TextureFormat::RGBA8, true);
+            return finishUpload(std::vector<uint8_t>(img.rgba), w, h, TextureFormat::RGBA8, task);
         }
         if (mode == TextureMode::NormalRGB) {
             std::vector<uint8_t> rgb(pixelCount * 3);
@@ -628,7 +643,7 @@ private:
                 rgb[i * 3 + 1] = img.rgba[i * 4 + 1];
                 rgb[i * 3 + 2] = img.rgba[i * 4 + 2];
             }
-            return Texture::fromMemory(rgb.data(), w, h, TextureFormat::RGB8, true);
+            return finishUpload(std::move(rgb), w, h, TextureFormat::RGB8, task);
         }
 
         const int ch = (mode == TextureMode::ChannelR) ? 0 : (mode == TextureMode::ChannelG ? 1 : 2);
@@ -636,10 +651,11 @@ private:
         for (size_t i = 0; i < pixelCount; ++i) {
             single[i] = img.rgba[i * 4 + ch];
         }
-        return Texture::fromMemory(single.data(), w, h, TextureFormat::R8, true);
+        return finishUpload(std::move(single), w, h, TextureFormat::R8, task);
     }
 
     fs::path fbxDir_;
+    LoadingTask* task_ = nullptr;
     std::unordered_map<std::string, std::string> basenameLookup_;
     std::unordered_map<std::string, DecodedImage> cpuCache_;
     std::unordered_map<std::string, TexturePtr> glCache_;
@@ -684,8 +700,29 @@ void decomposeTransform(const glm::mat4& m, glm::vec3& pos, glm::quat& rot, glm:
     rot = glm::normalize(glm::quat_cast(rotMat));
 }
 
-std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegistry& textures, const std::shared_ptr<Shader>& shader) {
+TexturePtr makeDeferredSolidColor(LoadingTask* task, const glm::vec3& color) {
+    if (!task) {
+        return nullptr;
+    }
+    auto tex = std::make_shared<Texture>();
+    task->enqueueMainThread([tex, color]() -> VoidResult {
+        if (auto solid = Texture::solidColor(color)) {
+            tex->swapWith(*solid);
+        }
+        return {};
+    });
+    return tex;
+}
+
+std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegistry& textures, const std::shared_ptr<Shader>& shader,
+                                           LoadingTask* task) {
     if (!mat) {
+        if (task) {
+            return std::make_shared<PbrMaterial>(shader, glm::vec3(0.8f), 0.0f, 0.7f, 1.0f, makeDeferredSolidColor(task, glm::vec3(0.8f)),
+                                                 makeDeferredSolidColor(task, glm::vec3(0.0f)), makeDeferredSolidColor(task, glm::vec3(0.7f)),
+                                                 makeDeferredSolidColor(task, glm::vec3(1.0f)),
+                                                 makeDeferredSolidColor(task, glm::vec3(0.5f, 0.5f, 1.0f)));
+        }
         return std::make_shared<PbrMaterial>(shader, glm::vec3(0.8f), 0.0f, 0.7f);
     }
 
@@ -755,12 +792,25 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
                              lowerName.find("banner") != std::string::npos || lowerName.find("awning") != std::string::npos;
     const bool doubleSided = ufbx_find_bool(&mat->props, "DoubleSided", false) || thinSurface || isGlass || textures.hasPartialAlpha(albedoTex);
 
+    if (task) {
+        if (!albedoTexObj)
+            albedoTexObj = makeDeferredSolidColor(task, albedoColor);
+        if (!metallicTexObj)
+            metallicTexObj = makeDeferredSolidColor(task, glm::vec3(metallicFactor));
+        if (!roughnessTexObj)
+            roughnessTexObj = makeDeferredSolidColor(task, glm::vec3(roughnessFactor));
+        if (!aoTexObj)
+            aoTexObj = makeDeferredSolidColor(task, glm::vec3(1.0f));
+        if (!normalTexObj)
+            normalTexObj = makeDeferredSolidColor(task, glm::vec3(0.5f, 0.5f, 1.0f));
+    }
+
     return std::make_shared<PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, std::move(albedoTexObj),
                                          std::move(metallicTexObj), std::move(roughnessTexObj), std::move(aoTexObj), std::move(normalTexObj), opacity,
                                          1.0f, doubleSided);
 }
 
-std::shared_ptr<Mesh> buildMeshFromPart(const ufbx_mesh* fbxMesh, const ufbx_mesh_part& part) {
+std::shared_ptr<Mesh> buildMeshFromPart(const ufbx_mesh* fbxMesh, const ufbx_mesh_part& part, LoadingTask* task) {
     if (part.num_triangles == 0) {
         return nullptr;
     }
@@ -829,7 +879,14 @@ std::shared_ptr<Mesh> buildMeshFromPart(const ufbx_mesh* fbxMesh, const ufbx_mes
     }
 
     mesh->indexCount = static_cast<unsigned int>(mesh->indices.size());
-    mesh->setup();
+    if (task) {
+        task->enqueueMainThread([mesh]() -> VoidResult {
+            mesh->setup();
+            return {};
+        });
+    } else {
+        mesh->setup();
+    }
     return mesh;
 }
 
@@ -862,7 +919,7 @@ struct UfbxSceneDeleter {
 
 } // namespace
 
-FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader> pbrShader) {
+FBXParseResult loadSceneFBXImpl(const std::string& filePath, std::shared_ptr<Shader> pbrShader, LoadingTask* task) {
     FBXParseResult result;
 
     if (!pbrShader) {
@@ -874,6 +931,11 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
     if (!fs::exists(filePath, existsEc) || existsEc) {
         std::cerr << "[Error] FBX: File not found: " << filePath << '\n';
         return result;
+    }
+
+    if (task) {
+        task->setStage("Parsing FBX");
+        task->setCurrentAsset(fs::path(filePath).filename().string());
     }
 
     ufbx_load_opts opts{};
@@ -890,7 +952,7 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
         return result;
     }
 
-    TextureRegistry textures(fs::path(filePath).parent_path());
+    TextureRegistry textures(fs::path(filePath).parent_path(), task);
     std::unordered_map<const ufbx_material*, std::shared_ptr<PbrMaterial>> materialCache;
     std::shared_ptr<PbrMaterial> defaultMaterial;
     std::unordered_map<ModelCacheKey, std::shared_ptr<Model>, ModelCacheKeyHash> modelCache;
@@ -898,19 +960,30 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
     auto getMaterial = [&](const ufbx_material* mat) -> std::shared_ptr<PbrMaterial> {
         if (!mat) {
             if (!defaultMaterial) {
-                defaultMaterial = buildMaterial(nullptr, textures, pbrShader);
+                defaultMaterial = buildMaterial(nullptr, textures, pbrShader, task);
             }
             return defaultMaterial;
         }
         if (auto it = materialCache.find(mat); it != materialCache.end()) {
             return it->second;
         }
-        auto created = buildMaterial(mat, textures, pbrShader);
+        auto created = buildMaterial(mat, textures, pbrShader, task);
         materialCache.emplace(mat, created);
         return created;
     };
 
+    const int totalNodes = static_cast<int>(scene->nodes.count);
     for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
+        if (task) {
+            if (task->isCancelled()) {
+                textures.clearCpuCache();
+                return {};
+            }
+            if ((ni & 31u) == 0u) {
+                task->setStage("Loading FBX meshes & textures");
+                task->setItemCounts(static_cast<int>(ni), std::max(1, totalNodes));
+            }
+        }
         const ufbx_node* node = scene->nodes.data[ni];
         if (!node || !node->visible) {
             continue;
@@ -933,7 +1006,7 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
                 std::vector<SubMesh> subMeshes;
                 for (size_t pi = 0; pi < fbxMesh->material_parts.count; ++pi) {
                     const ufbx_mesh_part& part = fbxMesh->material_parts.data[pi];
-                    auto mesh = buildMeshFromPart(fbxMesh, part);
+                    auto mesh = buildMeshFromPart(fbxMesh, part, task);
                     if (!mesh) {
                         continue;
                     }
@@ -996,6 +1069,14 @@ FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader>
 
     textures.clearCpuCache();
     return result;
+}
+
+FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader> pbrShader) {
+    return loadSceneFBXImpl(filePath, std::move(pbrShader), nullptr);
+}
+
+FBXParseResult loadSceneFBXAsync(const std::string& filePath, std::shared_ptr<Shader> pbrShader, LoadingTask& task) {
+    return loadSceneFBXImpl(filePath, std::move(pbrShader), &task);
 }
 
 } // namespace knot

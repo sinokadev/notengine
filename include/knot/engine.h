@@ -1,9 +1,13 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
+#include <thread>
 
 #include <knot/error.h>
+#include <knot/loading.h>
 #include <knot/renderer.h>
 #include <knot/state.h>
 #include <knot/window.h>
@@ -312,6 +316,54 @@ public:
     float getAspectRatio() const;
 
     /**
+     * @brief Sets a custom loading screen rendered during loadSceneAsync().
+     *
+     * Passing nullptr restores the built-in DefaultLoadingScreen preset.
+     */
+    void setLoadingScreen(std::unique_ptr<ILoadingScreen> screen);
+
+    /**
+     * @brief Sets a lightweight callback-based loading screen rendered during loadSceneAsync().
+     */
+    void setLoadingScreen(LoadingScreenCallback callback);
+
+    /**
+     * @brief Starts an asynchronous scene load / scene transition.
+     *
+     * Runs @p workerTask on a background thread while the main loop renders the
+     * active ILoadingScreen (defaulting to DefaultLoadingScreen) and pumps
+     * main-thread GPU/scene commits queued via LoadingTask::enqueueMainThread()
+     * within a per-frame time budget. On success, replaces the active scene with
+     * @p targetScene before invoking @p onComplete on the main thread.
+     *
+     * May be called either before run() (to show the loading screen on startup)
+     * or at runtime for seamless scene transitions.
+     *
+     * @param targetScene Destination scene that becomes active when loading succeeds.
+     * @param workerTask Background task performing CPU loading and queuing main-thread commits.
+     * @param onComplete Optional main-thread completion callback receiving the load result.
+     * @return Success if the async load started, or InvalidArgument / AlreadyExists on error.
+     */
+    VoidResult loadSceneAsync(Scene& targetScene, std::function<VoidResult(LoadingTask&)> workerTask,
+                              std::function<void(VoidResult)> onComplete = {});
+
+    /** @brief Reports whether an asynchronous scene load is currently active. */
+    bool isLoading() const {
+        return loadingState != nullptr;
+    }
+
+    /**
+     * @brief Pumps one iteration of the active async load's main-thread commit queue.
+     *
+     * Called automatically each frame by run() while loading; also callable directly
+     * in deterministic CPU tests.
+     *
+     * @param budgetMs Maximum time budget in milliseconds for main-thread commits.
+     * @return true if loading is still in progress; false if idle or just finished.
+     */
+    bool pumpAsyncLoading(double budgetMs = 5.0);
+
+    /**
      * @brief Sets the active scene.
      *
      * The scene is updated and rendered during the engine's main loop.
@@ -443,6 +495,22 @@ private:
     void update();
     VoidResult render();
     void processTimer();
+    void cancelAndJoinAsyncLoading();
+
+    struct AsyncLoadingState {
+        Scene* targetScene = nullptr;
+        std::unique_ptr<LoadingTask> task;
+        std::function<void(VoidResult)> onComplete;
+        std::thread worker;
+        std::atomic<bool> workerDone{false};
+        std::mutex resultMutex;
+        VoidResult workerResult;
+        VoidResult mainThreadResult;
+        bool screenEntered = false;
+    };
+
+    std::unique_ptr<ILoadingScreen> loadingScreen;
+    std::unique_ptr<AsyncLoadingState> loadingState;
 
     std::function<void(Event&)> eventCallback = nullptr;
 

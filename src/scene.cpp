@@ -350,4 +350,66 @@ VoidResult Scene::loadFBX(const std::string& path) {
 
     return {};
 }
+
+VoidResult Scene::loadGLTFAsync(LoadingTask& task, const std::string& path) {
+    auto shader = ShaderManager::get().getShader("pbrShader");
+    if (!shader) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "GLTF: pbrShader not found in ShaderManager"));
+    }
+
+    auto parsed = std::make_shared<GLTFParseResult>(loadSceneGLTFAsync(path, shader, task));
+    if (task.isCancelled()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "GLTF async load cancelled"));
+    }
+    if (parsed->objects.empty() && parsed->lights.empty()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "GLTF: No objects or lights loaded from: " + path));
+    }
+
+    task.enqueueMainThread([this, parsed]() -> VoidResult {
+        for (auto& obj : parsed->objects) {
+            if (auto reg = objectManager.registerObject(obj); !reg) {
+                return std::unexpected(reg.error());
+            }
+        }
+        for (auto& light : parsed->lights) {
+            if (auto reg = lightManager.registerLight(light); !reg) {
+                return std::unexpected(reg.error());
+            }
+        }
+        return {};
+    });
+
+    return {};
+}
+
+VoidResult Scene::loadFBXAsync(LoadingTask& task, const std::string& path) {
+    auto shader = ShaderManager::get().getShader("pbrShader");
+    if (!shader) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "FBX: pbrShader not found in ShaderManager"));
+    }
+
+    auto parsed = std::make_shared<FBXParseResult>(loadSceneFBXAsync(path, shader, task));
+    if (task.isCancelled()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "FBX async load cancelled"));
+    }
+    if (parsed->objects.empty() && parsed->lights.empty()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "FBX: No objects or lights loaded from: " + path));
+    }
+
+    task.enqueueMainThread([this, parsed]() -> VoidResult {
+        for (auto& obj : parsed->objects) {
+            if (auto reg = objectManager.registerObject(obj); !reg) {
+                return std::unexpected(reg.error());
+            }
+        }
+        for (auto& light : parsed->lights) {
+            if (auto reg = lightManager.registerLight(light); !reg) {
+                return std::unexpected(reg.error());
+            }
+        }
+        return {};
+    });
+
+    return {};
+}
 } // namespace knot

@@ -184,7 +184,7 @@
 - [ ] 입력 상태 구분 (Pressed / Held(방금 누르고 나서 다음 프레임에도 계속 지속중) / Released) (지금 있는 REPEAT은 Held랑 다른 기능)
 - [x] Fixed Timestep (`fixedUpdate`)
 - [x] Time Scale / 일시정지
-- [ ] 씬 전환 (Scene Transition) 및 비동기 로딩
+- [x] 씬 전환 (Scene Transition) 및 비동기 로딩
 - [x] 오브젝트 계층 구조 (단방향 Parent-Child Transform) / 프리팹 (Prefab) (프리팹 미구현)
 - [ ] 씬 직렬화 / 역직렬화 (`saveSeno`)
 - [ ] 셰이더 핫 리로딩 (및 데이터/리소스 핫 리로딩 내장 검토)

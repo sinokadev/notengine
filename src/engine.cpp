@@ -145,8 +145,8 @@ VoidResult Engine::run() {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Engine is not initialized"));
     }
 
-    if (!scene) {
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Engine cannot run without a Scene registered"));
+    if (!scene && !loadingState) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Engine cannot run without a Scene registered or an async load active"));
     }
 
     std::optional<FrameRateMode> appliedFrameRateMode;
@@ -164,24 +164,53 @@ VoidResult Engine::run() {
         const auto frameStart = std::chrono::steady_clock::now();
         syncFrameRateMode();
 
-        const double currentFrame = glfwGetTime();
-        const float fixedDtOverride =
-            (std::isfinite(runtime_settings.fixed_delta_time) && runtime_settings.fixed_delta_time > 0.0f) ? runtime_settings.fixed_delta_time : 0.0f;
-        const float rawDt = fixedDtOverride > 0.0f ? fixedDtOverride : static_cast<float>(currentFrame - lastFrame);
-        lastFrame = currentFrame;
+        if (loadingState) {
+            if (!loadingScreen) {
+                loadingScreen = std::make_unique<DefaultLoadingScreen>();
+            }
+            if (!loadingState->screenEntered) {
+                loadingScreen->onEnter();
+                loadingState->screenEntered = true;
+            }
 
-        stepSimulation(rawDt);
-        auto renderResult = render();
-        if (!renderResult) {
-            shutdown();
-            return renderResult;
+            const LoadingProgress snap = loadingState->task->snapshotProgress();
+            const bool stillLoading = pumpAsyncLoading(5.0);
+
+            if (stillLoading) {
+                const int fbW = window.getFramebufferWidth();
+                const int fbH = window.getFramebufferHeight();
+                if (fbW > 0 && fbH > 0 && loadingScreen) {
+                    loadingScreen->render(snap, fbW, fbH);
+                }
+            } else {
+                lastFrame = glfwGetTime();
+                if (!scene) {
+                    break;
+                }
+            }
+
+            window.loop();
+        } else {
+            const double currentFrame = glfwGetTime();
+            const float fixedDtOverride = (std::isfinite(runtime_settings.fixed_delta_time) && runtime_settings.fixed_delta_time > 0.0f)
+                                              ? runtime_settings.fixed_delta_time
+                                              : 0.0f;
+            const float rawDt = fixedDtOverride > 0.0f ? fixedDtOverride : static_cast<float>(currentFrame - lastFrame);
+            lastFrame = currentFrame;
+
+            stepSimulation(rawDt);
+            auto renderResult = render();
+            if (!renderResult) {
+                shutdown();
+                return renderResult;
+            }
+            if (startupLoopCallback) {
+                auto callback = std::move(startupLoopCallback);
+                startupLoopCallback = nullptr;
+                callback();
+            }
+            window.loop();
         }
-        if (startupLoopCallback) {
-            auto callback = std::move(startupLoopCallback);
-            startupLoopCallback = nullptr;
-            callback();
-        }
-        window.loop();
 
         // Enforce mutually exclusive frame pacing mode (VSync / FpsLimit / Unlimited).
         syncFrameRateMode();
@@ -210,10 +239,14 @@ VoidResult Engine::run() {
 }
 
 void Engine::shutdown() {
-    if (!initialized && !configActive && !scene) {
+    cancelAndJoinAsyncLoading();
+
+    if (!initialized && !configActive && !scene && !loadingScreen) {
         shouldQuit = false;
         return;
     }
+
+    loadingScreen.reset();
 
     if (scene) {
         scene->shutdown();
@@ -403,6 +436,112 @@ float Engine::getAspectRatio() const {
 
 Window& Engine::getWindow() {
     return window;
+}
+
+void Engine::setLoadingScreen(std::unique_ptr<ILoadingScreen> screen) {
+    if (loadingState && loadingState->screenEntered && loadingScreen) {
+        loadingScreen->onExit();
+        loadingState->screenEntered = false;
+    }
+    loadingScreen = std::move(screen);
+}
+
+void Engine::setLoadingScreen(LoadingScreenCallback callback) {
+    setLoadingScreen(makeLoadingScreen(std::move(callback)));
+}
+
+VoidResult Engine::loadSceneAsync(Scene& targetScene, std::function<VoidResult(LoadingTask&)> workerTask,
+                                  std::function<void(VoidResult)> onComplete) {
+    if (!workerTask) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Async loading workerTask cannot be null"));
+    }
+    if (loadingState) {
+        return std::unexpected(make_error(ErrorCode::AlreadyExists, "An asynchronous scene load is already in progress"));
+    }
+
+    auto state = std::make_unique<AsyncLoadingState>();
+    state->targetScene = &targetScene;
+    state->task = std::make_unique<LoadingTask>();
+    state->onComplete = std::move(onComplete);
+
+    AsyncLoadingState* rawState = state.get();
+    state->worker = std::thread([rawState, taskFn = std::move(workerTask)]() {
+        VoidResult res = taskFn(*rawState->task);
+        {
+            std::lock_guard<std::mutex> lock(rawState->resultMutex);
+            rawState->workerResult = std::move(res);
+        }
+        rawState->workerDone.store(true, std::memory_order_release);
+    });
+
+    loadingState = std::move(state);
+    return {};
+}
+
+bool Engine::pumpAsyncLoading(double budgetMs) {
+    if (!loadingState) {
+        return false;
+    }
+
+    if (loadingState->mainThreadResult) {
+        VoidResult pumpRes = loadingState->task->pumpMainThread(budgetMs);
+        if (!pumpRes) {
+            loadingState->mainThreadResult = std::move(pumpRes);
+            loadingState->task->cancel();
+        }
+    }
+
+    const bool workerFinished = loadingState->workerDone.load(std::memory_order_acquire);
+    const bool queueEmpty = !loadingState->task->hasPendingMainThreadWork();
+    if (!workerFinished || (!queueEmpty && loadingState->mainThreadResult)) {
+        return true;
+    }
+
+    // Finalize transition on the main thread.
+    std::unique_ptr<AsyncLoadingState> finished = std::move(loadingState);
+    if (finished->worker.joinable()) {
+        finished->worker.join();
+    }
+
+    if (finished->screenEntered && loadingScreen) {
+        loadingScreen->onExit();
+        finished->screenEntered = false;
+    }
+
+    VoidResult finalResult;
+    if (!finished->mainThreadResult) {
+        finalResult = std::move(finished->mainThreadResult);
+    } else {
+        std::lock_guard<std::mutex> lock(finished->resultMutex);
+        finalResult = std::move(finished->workerResult);
+    }
+
+    if (finalResult && finished->targetScene) {
+        scene = finished->targetScene;
+    }
+
+    if (finished->onComplete) {
+        finished->onComplete(std::move(finalResult));
+    }
+
+    return false;
+}
+
+void Engine::cancelAndJoinAsyncLoading() {
+    if (!loadingState) {
+        return;
+    }
+    if (loadingState->task) {
+        loadingState->task->cancel();
+    }
+    if (loadingState->worker.joinable()) {
+        loadingState->worker.join();
+    }
+    if (loadingState->screenEntered && loadingScreen) {
+        loadingScreen->onExit();
+        loadingState->screenEntered = false;
+    }
+    loadingState.reset();
 }
 
 void Engine::setScene(Scene& s) {

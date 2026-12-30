@@ -91,111 +91,126 @@ int main(int argc, char** argv) {
     const std::string duskHdr = knot::getSourceRoot() + "assets/Bistro_v5_2/san_giuseppe_bridge_4k.hdr";
     bool useDaySky = std::filesystem::exists(dayHdr);
     const std::string initialHdr = useDaySky ? dayHdr : duskHdr;
-    if (const auto hdrResult = scene.loadHDRMap(initialHdr); !hdrResult) {
-        std::cerr << "[Warning] Failed to load HDR map '" << initialHdr << "': " << hdrResult.error().message << '\n';
-    }
-
     const std::string fbxPath = (argc > 1) ? std::string(argv[1]) : (knot::getSourceRoot() + "assets/Bistro_v5_2/BistroExterior.fbx");
-    std::cout << "[Info] [Experimental FBX] Loading: " << fbxPath << " ...\n";
-    const auto loadStart = std::chrono::steady_clock::now();
+    const bool loadInterior = (argc <= 1);
+    const std::string interiorFbxPath = knot::getSourceRoot() + "assets/Bistro_v5_2/BistroInterior.fbx";
 
-    const auto fbxResult = scene.loadFBX(fbxPath);
-    if (!fbxResult) {
-        std::cerr << "[Error] Failed to load FBX scene: " << fbxResult.error().message << '\n';
-        return 1;
-    }
-
-    if (argc <= 1) {
-        const std::string interiorFbxPath = knot::getSourceRoot() + "assets/Bistro_v5_2/BistroInterior.fbx";
-        if (std::filesystem::exists(interiorFbxPath)) {
-            const auto interiorStart = std::chrono::steady_clock::now();
-            const auto beforeInterior = scene.getObjectManager().getObjects().size();
-            std::cout << "[Info] [Experimental FBX] Loading: " << interiorFbxPath << " ...\n";
-            if (const auto interiorResult = scene.loadFBX(interiorFbxPath); !interiorResult) {
-                std::cerr << "[Warning] Failed to load interior FBX scene: " << interiorResult.error().message << '\n';
-            } else {
-                const double interiorSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - interiorStart).count();
-                const auto added = scene.getObjectManager().getObjects().size() - beforeInterior;
-                std::cout << "[Info] [Experimental FBX] Loaded " << added << " interior objects in " << interiorSeconds << "s\n";
-            }
-        }
-    }
-
-    const double loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
-    const auto objectCount = scene.getObjectManager().getObjects().size();
-    std::cout << "[Info] [Experimental FBX] Loaded " << objectCount << " objects in " << loadSeconds << "s\n";
-
-    // Configure a crisp warm-afternoon directional sun angled diagonally across the street.
     const glm::vec3 sunDir = glm::normalize(glm::vec3(-0.45f, -0.72f, -0.52f));
     const glm::vec3 sunBaseTint(1.0f, 2.15f / 2.4f, 1.75f / 2.4f);
     float sunIntensity = 1.0f;
-    const glm::vec3 sunDiffuse = sunBaseTint * sunIntensity;
-    auto dirLights = scene.getLightManager().getDirLights();
-    if (dirLights.empty()) {
-        auto sunLight = std::make_shared<knot::DirLight>(sunDir, glm::vec3(0.05f), sunDiffuse, glm::vec3(1.0f));
-        sunLight->intensity = sunIntensity;
-        (void)scene.getLightManager().registerLight(sunLight);
-    } else {
-        for (const auto& lightPtr : scene.getLightManager().getLights()) {
-            if (auto* dl = dynamic_cast<knot::DirLight*>(lightPtr.get())) {
-                dl->rotation = knot::lookRotation(sunDir);
-                dl->ambient = glm::vec3(0.05f);
-                dl->diffuse = sunDiffuse;
-                dl->color = sunDiffuse;
-                dl->intensity = sunIntensity;
-            }
-        }
-    }
 
-    // BistroInterior.fbx embeds 4 point lights with Maya-scale intensity (400.0) and unbounded radius (~100m),
-    // which blows out the cafe interior and leaks light outside. Clamp them to a cozy indoor scale with
-    // shadow casting so walls block light cleanly.
-    const bool hadImportedPointLights = !scene.getLightManager().getPointLights().empty();
-    for (const auto& lightPtr : scene.getLightManager().getLights()) {
-        if (auto* pl = dynamic_cast<knot::PbrPointLight*>(lightPtr.get())) {
-            pl->intensity = std::min(pl->intensity, 10.0f);
-            pl->radius = 9.0f;
-            pl->castsShadow = true;
-        }
-    }
+    std::size_t objectCount = 0;
+    std::size_t pointLightCount = 0;
+    const auto loadStart = std::chrono::steady_clock::now();
+    std::cout << "[Info] [Experimental FBX] Loading asynchronously: " << fbxPath << " ...\n";
 
-    // BistroExterior.fbx embeds zero point lights; spawn warm point lights at physical lantern and stringlight meshes.
-    {
-        int shadowCasters = hadImportedPointLights ? 4 : 0;
-        for (const auto& obj : scene.getObjectManager().getObjects()) {
-            if (!obj || !obj->model) {
-                continue;
-            }
-            std::string lowerName = obj->getName();
-            std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-            const bool isLantern = lowerName.find("lantern") != std::string::npos;
-            const bool isStringLight = lowerName.find("stringlight") != std::string::npos;
-            if (!isLantern && !isStringLight) {
-                continue;
-            }
-
-            glm::vec3 worldCenter = glm::vec3(obj->getWorldMatrix() * glm::vec4(obj->model->boundsCenter, 1.0f));
-            if (isLantern) {
-                worldCenter.y -= 0.25f;
-                auto pl = std::make_shared<knot::PbrPointLight>(worldCenter, glm::vec3(1.0f, 0.72f, 0.38f), 18.0f);
-                pl->radius = 14.0f;
-                pl->castsShadow = (shadowCasters < 4);
-                if (pl->castsShadow) {
-                    ++shadowCasters;
+    (void)engine.loadSceneAsync(
+        scene,
+        [&scene, fbxPath, interiorFbxPath, loadInterior, initialHdr, sunDir, sunBaseTint, &sunIntensity, &objectCount, &pointLightCount,
+         loadStart](knot::LoadingTask& task) -> knot::VoidResult {
+            task.setStage("Loading HDR sky");
+            task.setCurrentAsset(std::filesystem::path(initialHdr).filename().string());
+            task.enqueueMainThread([&scene, initialHdr]() -> knot::VoidResult {
+                if (const auto hdrResult = scene.loadHDRMap(initialHdr); !hdrResult) {
+                    std::cerr << "[Warning] Failed to load HDR map '" << initialHdr << "': " << hdrResult.error().message << '\n';
                 }
-                (void)scene.getLightManager().registerLight(pl);
-            } else {
-                worldCenter.y -= 0.3f;
-                auto pl = std::make_shared<knot::PbrPointLight>(worldCenter, glm::vec3(1.0f, 0.80f, 0.50f), 12.0f);
-                pl->radius = 16.0f;
-                pl->castsShadow = false;
-                (void)scene.getLightManager().registerLight(pl);
+                return {};
+            });
+
+            if (const auto fbxResult = scene.loadFBXAsync(task, fbxPath); !fbxResult) {
+                return fbxResult;
             }
-        }
-    }
-    const auto pointLightCount = scene.getLightManager().getPointLights().size();
-    std::cout << "[Info] [Experimental FBX] Active point lights: " << pointLightCount << '\n';
+
+            if (loadInterior && std::filesystem::exists(interiorFbxPath)) {
+                if (const auto interiorResult = scene.loadFBXAsync(task, interiorFbxPath); !interiorResult) {
+                    std::cerr << "[Warning] Failed to load interior FBX scene: " << interiorResult.error().message << '\n';
+                }
+            }
+
+            task.setStage("Configuring Bistro lights");
+            task.setCurrentAsset("Sun & lanterns");
+            task.enqueueMainThread([&scene, sunDir, sunBaseTint, &sunIntensity, &objectCount, &pointLightCount, loadStart]() -> knot::VoidResult {
+                const double loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
+                objectCount = scene.getObjectManager().getObjects().size();
+                std::cout << "[Info] [Experimental FBX] Loaded " << objectCount << " objects in " << loadSeconds << "s\n";
+
+                const glm::vec3 sunDiffuse = sunBaseTint * sunIntensity;
+                auto dirLights = scene.getLightManager().getDirLights();
+                if (dirLights.empty()) {
+                    auto sunLight = std::make_shared<knot::DirLight>(sunDir, glm::vec3(0.05f), sunDiffuse, glm::vec3(1.0f));
+                    sunLight->intensity = sunIntensity;
+                    (void)scene.getLightManager().registerLight(sunLight);
+                } else {
+                    for (const auto& lightPtr : scene.getLightManager().getLights()) {
+                        if (auto* dl = dynamic_cast<knot::DirLight*>(lightPtr.get())) {
+                            dl->rotation = knot::lookRotation(sunDir);
+                            dl->ambient = glm::vec3(0.05f);
+                            dl->diffuse = sunDiffuse;
+                            dl->color = sunDiffuse;
+                            dl->intensity = sunIntensity;
+                        }
+                    }
+                }
+
+                const bool hadImportedPointLights = !scene.getLightManager().getPointLights().empty();
+                for (const auto& lightPtr : scene.getLightManager().getLights()) {
+                    if (auto* pl = dynamic_cast<knot::PbrPointLight*>(lightPtr.get())) {
+                        pl->intensity = std::min(pl->intensity, 10.0f);
+                        pl->radius = 9.0f;
+                        pl->castsShadow = true;
+                    }
+                }
+
+                int shadowCasters = hadImportedPointLights ? 4 : 0;
+                for (const auto& obj : scene.getObjectManager().getObjects()) {
+                    if (!obj || !obj->model) {
+                        continue;
+                    }
+                    std::string lowerName = obj->getName();
+                    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
+                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+                    const bool isLantern = lowerName.find("lantern") != std::string::npos;
+                    const bool isStringLight = lowerName.find("stringlight") != std::string::npos;
+                    if (!isLantern && !isStringLight) {
+                        continue;
+                    }
+
+                    glm::vec3 worldCenter = glm::vec3(obj->getWorldMatrix() * glm::vec4(obj->model->boundsCenter, 1.0f));
+                    if (isLantern) {
+                        worldCenter.y -= 0.25f;
+                        auto pl = std::make_shared<knot::PbrPointLight>(worldCenter, glm::vec3(1.0f, 0.72f, 0.38f), 18.0f);
+                        pl->radius = 14.0f;
+                        pl->castsShadow = (shadowCasters < 4);
+                        if (pl->castsShadow) {
+                            ++shadowCasters;
+                        }
+                        (void)scene.getLightManager().registerLight(pl);
+                    } else {
+                        worldCenter.y -= 0.3f;
+                        auto pl = std::make_shared<knot::PbrPointLight>(worldCenter, glm::vec3(1.0f, 0.80f, 0.50f), 12.0f);
+                        pl->radius = 16.0f;
+                        pl->castsShadow = false;
+                        (void)scene.getLightManager().registerLight(pl);
+                    }
+                }
+                pointLightCount = scene.getLightManager().getPointLights().size();
+                std::cout << "[Info] [Experimental FBX] Active point lights: " << pointLightCount << '\n';
+                return {};
+            });
+
+            return {};
+        },
+        [&scene, &engine](knot::VoidResult res) {
+            if (!res) {
+                std::cerr << "[Error] Failed to load FBX scene: " << res.error().message << '\n';
+                engine.quit();
+                return;
+            }
+            if (const auto captureRes = knot::Renderer::get().captureReflectionProbe(scene); !captureRes) {
+                std::cerr << "[Warning] Reflection probe capture failed: " << captureRes.error().message << '\n';
+            }
+        });
 
     knot::runtime_settings.sky_ibl_intensity = useDaySky ? 0.45f : 1.4f;
     knot::runtime_settings.ambient = 1.0f;
@@ -791,12 +806,5 @@ int main(int argc, char** argv) {
         }
     });
 
-    engine.setStartupLoopCallback([&]() {
-        if (const auto captureRes = knot::Renderer::get().captureReflectionProbe(scene); !captureRes) {
-            std::cerr << "[Warning] Reflection probe capture failed: " << captureRes.error().message << '\n';
-        }
-    });
-
-    engine.setScene(scene);
     return engine.run().exitCode();
 }

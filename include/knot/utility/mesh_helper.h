@@ -10,6 +10,7 @@ class Shader;
 class Model;
 class Object;
 class Light;
+class LoadingTask;
 
 struct GLTFParseResult {
     std::vector<std::shared_ptr<Object>> objects;
@@ -91,10 +92,17 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
  *  @return A list of Objects preserving the scene node hierarchy, or empty on failure. */
 GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shader> pbrShader);
 
+/** @brief 2-phase asynchronous glTF scene loader (CPU parse/decode on worker thread, GPU upload queued to LoadingTask). */
+GLTFParseResult loadSceneGLTFAsync(const std::string& filePath, std::shared_ptr<Shader> pbrShader, LoadingTask& task);
+
 /** @brief Loads an FBX (.fbx) file as Objects and Lights using ufbx.
  *  @warning Experimental temporary feature. API and behavior may change or be removed.
  *  @param filePath Absolute or relative path to the .fbx file.
  *  @param pbrShader PBR shader assigned to every created material.
  *  @return Loaded Objects and Lights, or empty on failure. */
 FBXParseResult loadSceneFBX(const std::string& filePath, std::shared_ptr<Shader> pbrShader);
+
+/** @brief 2-phase asynchronous FBX scene loader (CPU parse/decode on worker thread, GPU upload queued to LoadingTask).
+ *  @warning Experimental temporary feature. API and behavior may change or be removed. */
+FBXParseResult loadSceneFBXAsync(const std::string& filePath, std::shared_ptr<Shader> pbrShader, LoadingTask& task);
 } // namespace knot

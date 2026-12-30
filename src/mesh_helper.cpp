@@ -1,5 +1,6 @@
 #include <glad/gl.h>
 #include <knot/resources.h>
+#include <knot/loading.h>
 #include <knot/utility/mesh_helper.h>
 #include <iostream>
 
@@ -680,7 +681,8 @@ GLTFData readGLTF(const std::string& filePath) {
 
 /** @brief Loads a glTF texture, optionally extracting a packed channel and applying its factor. */
 knot::TexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std::string& gltfDir,
-                                  std::unordered_map<std::string, knot::TexturePtr>& cache, int channel = -1, glm::vec3 factor = glm::vec3(1.0f)) {
+                                  std::unordered_map<std::string, knot::TexturePtr>& cache, int channel = -1, glm::vec3 factor = glm::vec3(1.0f),
+                                  knot::LoadingTask* task = nullptr) {
     if (!view.texture || !view.texture->image)
         return nullptr;
 
@@ -736,14 +738,28 @@ knot::TexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std::str
             }
         }
     }
-    knot::TexturePtr texture = knot::Texture::fromMemory(pixels, w, h, knot::TextureFormat::RGBA8, true);
-    stbi_image_free(pixels);
+    knot::TexturePtr texture;
+    if (task) {
+        const size_t byteCount = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+        std::vector<unsigned char> ownedPixels(pixels, pixels + byteCount);
+        stbi_image_free(pixels);
+        texture = std::make_shared<knot::Texture>();
+        task->enqueueMainThread([texture, data = std::move(ownedPixels), w, h]() -> knot::VoidResult {
+            if (auto uploaded = knot::Texture::fromMemory(data.data(), w, h, knot::TextureFormat::RGBA8, true)) {
+                texture->swapWith(*uploaded);
+            }
+            return {};
+        });
+    } else {
+        texture = knot::Texture::fromMemory(pixels, w, h, knot::TextureFormat::RGBA8, true);
+        stbi_image_free(pixels);
+    }
     cache.emplace(key, texture);
     return texture;
 }
 
 /** @brief Converts a single cgltf_primitive into a knot::Mesh. */
-std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim) {
+std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim, knot::LoadingTask* task = nullptr) {
     const cgltf_accessor* posAcc = nullptr;
     const cgltf_accessor* normAcc = nullptr;
     const cgltf_accessor* uvAcc = nullptr;
@@ -824,15 +840,36 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim) {
         knot::calculateMeshTangents(mesh->vertices, mesh->indices);
 
     mesh->indexCount = static_cast<unsigned int>(mesh->indices.size());
-    mesh->setup();
+    if (task) {
+        task->enqueueMainThread([mesh]() -> knot::VoidResult {
+            mesh->setup();
+            return {};
+        });
+    } else {
+        mesh->setup();
+    }
 
     return mesh;
+}
+
+knot::TexturePtr makeDeferredGltfSolidColor(knot::LoadingTask* task, const glm::vec3& color) {
+    if (!task) {
+        return nullptr;
+    }
+    auto tex = std::make_shared<knot::Texture>();
+    task->enqueueMainThread([tex, color]() -> knot::VoidResult {
+        if (auto solid = knot::Texture::solidColor(color)) {
+            tex->swapWith(*solid);
+        }
+        return {};
+    });
+    return tex;
 }
 
 /** @brief Creates a PbrMaterial from a cgltf_material. */
 std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, const std::string& gltfDir,
                                                      std::unordered_map<std::string, knot::TexturePtr>& texCache,
-                                                     std::shared_ptr<knot::Shader> shader) {
+                                                     std::shared_ptr<knot::Shader> shader, knot::LoadingTask* task = nullptr) {
     glm::vec3 albedoColor(1.0f);
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
@@ -851,9 +888,9 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
         albedoColor = glm::vec3(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2]);
         metallicFactor = pbr.metallic_factor;
         roughnessFactor = pbr.roughness_factor;
-        albedoTex = cgltfLoadTexture(pbr.base_color_texture, gltfDir, texCache, -1, albedoColor);
-        metallicTex = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 2, glm::vec3(metallicFactor));
-        roughnessTex = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 1, glm::vec3(roughnessFactor));
+        albedoTex = cgltfLoadTexture(pbr.base_color_texture, gltfDir, texCache, -1, albedoColor, task);
+        metallicTex = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 2, glm::vec3(metallicFactor), task);
+        roughnessTex = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 1, glm::vec3(roughnessFactor), task);
     }
 
     if (mat) {
@@ -863,8 +900,21 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
         // Approximate transmitted surfaces as translucent so the refrigerator contents remain visible.
         if (mat->has_transmission && mat->transmission.transmission_factor > 0.0f)
             opacity = glm::clamp(1.0f - mat->transmission.transmission_factor, 0.08f, 1.0f);
-        normalTex = cgltfLoadTexture(mat->normal_texture, gltfDir, texCache);
-        aoTex = cgltfLoadTexture(mat->occlusion_texture, gltfDir, texCache);
+        normalTex = cgltfLoadTexture(mat->normal_texture, gltfDir, texCache, -1, glm::vec3(1.0f), task);
+        aoTex = cgltfLoadTexture(mat->occlusion_texture, gltfDir, texCache, -1, glm::vec3(1.0f), task);
+    }
+
+    if (task) {
+        if (!albedoTex)
+            albedoTex = makeDeferredGltfSolidColor(task, albedoColor);
+        if (!metallicTex)
+            metallicTex = makeDeferredGltfSolidColor(task, glm::vec3(metallicFactor));
+        if (!roughnessTex)
+            roughnessTex = makeDeferredGltfSolidColor(task, glm::vec3(roughnessFactor));
+        if (!aoTex)
+            aoTex = makeDeferredGltfSolidColor(task, glm::vec3(1.0f));
+        if (!normalTex)
+            normalTex = makeDeferredGltfSolidColor(task, glm::vec3(0.5f, 0.5f, 1.0f));
     }
 
     return std::make_shared<knot::PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, std::move(albedoTex),
@@ -913,12 +963,17 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
     return model;
 }
 
-GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shader> pbrShader) {
+GLTFParseResult loadSceneGLTFImpl(const std::string& filePath, std::shared_ptr<Shader> pbrShader, LoadingTask* task) {
     GLTFParseResult result;
 
     if (!pbrShader) {
         std::cerr << "[Error] GLTF: A PBR shader is required\n";
         return {};
+    }
+
+    if (task) {
+        task->setStage("Parsing glTF");
+        task->setCurrentAsset(std::filesystem::path(filePath).filename().string());
     }
 
     const auto data = readGLTF(filePath);
@@ -950,7 +1005,20 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
         stack.push_back({scene->nodes[ri], glm::mat4(1.0f)});
     }
 
+    int visitedNodes = 0;
+    const int totalNodes = static_cast<int>(std::max<cgltf_size>(1, data->nodes_count));
+
     while (!stack.empty()) {
+        if (task) {
+            if (task->isCancelled()) {
+                return {};
+            }
+            if ((visitedNodes & 15) == 0) {
+                task->setStage("Loading glTF meshes & textures");
+                task->setItemCounts(visitedNodes, totalNodes);
+            }
+        }
+        ++visitedNodes;
         auto [node, parentWorld] = stack.back();
         stack.pop_back();
 
@@ -1036,11 +1104,11 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
             for (cgltf_size pi = 0; pi < gltfMesh.primitives_count; ++pi) {
                 if (gltfMesh.primitives[pi].type != cgltf_primitive_type_triangles)
                     continue;
-                auto mesh = cgltfPrimitiveToMesh(gltfMesh.primitives[pi]);
+                auto mesh = cgltfPrimitiveToMesh(gltfMesh.primitives[pi], task);
                 if (!mesh)
                     return {};
 
-                auto material = cgltfMakeMaterial(gltfMesh.primitives[pi].material, gltfDir, texCache, pbrShader);
+                auto material = cgltfMakeMaterial(gltfMesh.primitives[pi].material, gltfDir, texCache, pbrShader, task);
                 model->subMeshes.emplace_back(std::move(mesh), std::move(material));
             }
 
@@ -1064,6 +1132,14 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
         std::cerr << "[Warning] GLTF: No mesh nodes or lights found in scene: " << filePath << "\n";
 
     return result;
+}
+
+GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shader> pbrShader) {
+    return loadSceneGLTFImpl(filePath, std::move(pbrShader), nullptr);
+}
+
+GLTFParseResult loadSceneGLTFAsync(const std::string& filePath, std::shared_ptr<Shader> pbrShader, LoadingTask& task) {
+    return loadSceneGLTFImpl(filePath, std::move(pbrShader), &task);
 }
 
 } // namespace knot

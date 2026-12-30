@@ -105,30 +105,6 @@ int main() {
 
     knot::Scene scene;
 
-    scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
-
-    std::cout << "[Info] Loading Sponza scene...\n";
-
-    if (!scene.loadGLTF(knot::getSourceRoot() + "assets/Sponza/glTF/Sponza.gltf")) {
-        std::cerr << "[Error] Failed to load Sponza.gltf\n";
-        return 1;
-    }
-
-    const auto& objects = scene.getObjectManager().getObjects();
-    std::cout << "[Info] Loaded " << objects.size() << " objects\n";
-
-    auto sunLight = std::make_shared<knot::DirLight>(glm::vec3(-0.4f, -1.0f, -0.3f), glm::vec3(0.05f), glm::vec3(1.0f, 0.97f, 0.9f), glm::vec3(1.0f));
-    sunLight->intensity = 2.0f;
-    scene.getLightManager().registerLight(sunLight);
-
-    const std::vector<glm::vec3> lightPositions = {
-        {0.0f, 5.0f, 0.0f}, {8.0f, 3.0f, 0.0f}, {-8.0f, 3.0f, 0.0f}, {0.0f, 3.0f, 4.0f}, {0.0f, 3.0f, -4.0f},
-    };
-    for (const auto& pos : lightPositions) {
-        auto pl = std::make_shared<knot::PbrPointLight>(pos, glm::vec3(1.0f, 0.9f, 0.75f), 20.0f);
-        scene.getLightManager().registerLight(pl);
-    }
-
     knot::runtime_settings.ambient = 2.0f; // pls dont change this just trust me...
     knot::runtime_settings.reflection_probe = true;
     knot::runtime_settings.reflection_probe_intensity = 4.0f;
@@ -141,19 +117,61 @@ int main() {
     camera->speed = 0.008f;
     scene.setCamera(camera);
 
-    // Capture a reflection probe around the Sponza central corridor.
+    // Configure the reflection probe around the Sponza central corridor.
     if (!scene.setReflectionProbe({0.0f, 3.5f, 0.0f}, {-15.0f, 0.0f, -8.0f}, {15.0f, 14.0f, 8.0f}, 512)) {
         std::cerr << "[Error] Failed to configure the reflection probe\n";
         return 1;
     }
-    // Optional HDRI used only for probe capture; omitting this call uses the global skybox.
     if (const auto probeColor = scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f)); !probeColor) {
         std::cerr << "[Warning] Failed to set probe solid color: " << probeColor.error().message << '\n';
     }
-    auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
-    if (!captureResult) {
-        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << captureResult.error().message << '\n';
-    }
+
+    std::cout << "[Info] Loading Sponza scene asynchronously...\n";
+    (void)engine.loadSceneAsync(
+        scene,
+        [&scene](knot::LoadingTask& task) -> knot::VoidResult {
+            task.setStage("Loading HDR environment");
+            task.setCurrentAsset("DaySkyHDRI001A_4K_HDR.exr");
+            task.enqueueMainThread([&scene]() -> knot::VoidResult {
+                (void)scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
+                return {};
+            });
+
+            if (auto res = scene.loadGLTFAsync(task, knot::getSourceRoot() + "assets/Sponza/glTF/Sponza.gltf"); !res) {
+                return res;
+            }
+
+            task.setStage("Configuring lights");
+            task.setCurrentAsset("Sponza lights");
+            task.enqueueMainThread([&scene]() -> knot::VoidResult {
+                auto sunLight =
+                    std::make_shared<knot::DirLight>(glm::vec3(-0.4f, -1.0f, -0.3f), glm::vec3(0.05f), glm::vec3(1.0f, 0.97f, 0.9f), glm::vec3(1.0f));
+                sunLight->intensity = 2.0f;
+                (void)scene.getLightManager().registerLight(sunLight);
+
+                const std::vector<glm::vec3> lightPositions = {
+                    {0.0f, 5.0f, 0.0f}, {8.0f, 3.0f, 0.0f}, {-8.0f, 3.0f, 0.0f}, {0.0f, 3.0f, 4.0f}, {0.0f, 3.0f, -4.0f},
+                };
+                for (const auto& pos : lightPositions) {
+                    auto pl = std::make_shared<knot::PbrPointLight>(pos, glm::vec3(1.0f, 0.9f, 0.75f), 20.0f);
+                    (void)scene.getLightManager().registerLight(pl);
+                }
+                return {};
+            });
+
+            return {};
+        },
+        [&scene, &engine](knot::VoidResult res) {
+            if (!res) {
+                std::cerr << "[Error] Failed to load Sponza.gltf: " << res.error().message << '\n';
+                engine.quit();
+                return;
+            }
+            std::cout << "[Info] Loaded " << scene.getObjectManager().getObjects().size() << " objects\n";
+            if (auto capRes = knot::Renderer::get().captureReflectionProbe(scene); !capRes) {
+                std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << capRes.error().message << '\n';
+            }
+        });
     std::unordered_map<knot::ScanCode, bool> keys;
     float lastX = 640.0f;
     float lastY = 360.0f;
@@ -360,8 +378,5 @@ int main() {
             cycleAAMode();
     });
 
-    engine.setStartupLoopCallback([&]() { knot::Renderer::get().captureReflectionProbe(scene); });
-
-    engine.setScene(scene);
     return engine.run().exitCode();
 }
