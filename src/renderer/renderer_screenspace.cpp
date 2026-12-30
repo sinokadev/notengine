@@ -211,6 +211,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
     prePassShader->set("alphaPass", 1);
 
     // Draw each visible model with the same instancing threshold as the main pass.
+    shadowInstanceData.clear();
     for (const auto& [modelKey, instances] : instanceGroups) {
         (void)modelKey;
 
@@ -222,15 +223,15 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
         const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
 
         if (useInstancing) {
-            std::vector<InstanceData> instanceData;
-            instanceData.reserve(instances.size());
+            shadowInstanceData.clear();
+            shadowInstanceData.reserve(instances.size());
 
             for (const auto& instance : instances) {
-                instanceData.push_back({instance.worldMatrix});
+                shadowInstanceData.push_back({instance.worldMatrix});
             }
 
             glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
-            glBufferData(GL_ARRAY_BUFFER, instanceData.size() * sizeof(InstanceData), instanceData.data(), GL_STREAM_DRAW);
+            glBufferData(GL_ARRAY_BUFFER, shadowInstanceData.size() * sizeof(InstanceData), shadowInstanceData.data(), GL_STREAM_DRAW);
         }
 
         prePassShader->set("isInstanced", useInstancing);
@@ -240,8 +241,6 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
                 continue;
             }
 
-            // Material binding selects its own shader, so restore the pre-pass shader.
-            subMesh.material->bind();
             const auto& deformer = subMesh.material->getVertexDeformer();
             auto activePrePass =
                 deformer ? renderer_detail::getOrCreateDeformedShader(prePassShader, deformer, "prepass", true, true, false) : prePassShader;
@@ -254,17 +253,19 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
 
             const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
             const auto textureMaterial = std::dynamic_pointer_cast<TextureMaterial>(subMesh.material);
-            const bool hasAlbedoMap = (pbrMaterial && pbrMaterial->albedoMap && pbrMaterial->albedoMap->isValid()) ||
-                                      (textureMaterial && textureMaterial->getTexture() && textureMaterial->getTexture()->isValid());
-            if (!hasAlbedoMap) {
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, 0);
-            }
+            const auto pbrAlbedo = pbrMaterial ? pbrMaterial->albedoMap : nullptr;
+            const auto simpleAlbedo = textureMaterial ? textureMaterial->getTexture() : nullptr;
+            const bool hasAlbedoMap = (pbrAlbedo && pbrAlbedo->isValid()) || (simpleAlbedo && simpleAlbedo->isValid());
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, pbrAlbedo && pbrAlbedo->isValid()
+                                             ? pbrAlbedo->getNativeHandle()
+                                             : (simpleAlbedo && simpleAlbedo->isValid() ? simpleAlbedo->getNativeHandle() : 0u));
             activePrePass->set("hasAlbedoMap", hasAlbedoMap);
             activePrePass->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
 
             glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, (pbrMaterial && pbrMaterial->roughnessMap) ? pbrMaterial->roughnessMap->getNativeHandle() : 0u);
+            const auto roughnessMap = pbrMaterial ? pbrMaterial->roughnessMap : nullptr;
+            glBindTexture(GL_TEXTURE_2D, roughnessMap && roughnessMap->isValid() ? roughnessMap->getNativeHandle() : 0u);
             activePrePass->set("material.roughnessMap", 1);
             activePrePass->set("materialRoughness", pbrMaterial ? pbrMaterial->baseRoughness : 1.0f);
             activePrePass->set("hasRoughnessMap", pbrMaterial && pbrMaterial->hasRoughnessMap());

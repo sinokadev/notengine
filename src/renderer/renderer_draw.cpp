@@ -94,12 +94,20 @@ void Renderer::uploadCameraAndFrameUniforms(const std::shared_ptr<Shader>& shade
     if (!shader || !shader->isValid())
         return;
 
-    const glm::mat4 view = camera.getViewMatrix();
-    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
-    const glm::mat4 viewProjection = projection * view;
-    const glm::mat4 invView = glm::inverse(view);
-    const glm::mat4 invProjection = glm::inverse(projection);
-    const glm::mat4 invViewProjection = glm::inverse(viewProjection);
+    const std::uint64_t cameraTransformVersion = camera.getTransformVersion();
+    if (cameraUniformCacheCamera != &camera || cameraUniformCacheFrame != frameCount ||
+        cameraUniformCacheTransformVersion != cameraTransformVersion || cameraUniformCacheAspect != aspectRatio) {
+        cameraUniformCacheCamera = &camera;
+        cameraUniformCacheFrame = frameCount;
+        cameraUniformCacheTransformVersion = cameraTransformVersion;
+        cameraUniformCacheAspect = aspectRatio;
+        cameraUniformView = camera.getViewMatrix();
+        cameraUniformProjection = camera.getProjectionMatrix(aspectRatio);
+        cameraUniformViewProjection = cameraUniformProjection * cameraUniformView;
+        cameraUniformInverseView = glm::inverse(cameraUniformView);
+        cameraUniformInverseProjection = glm::inverse(cameraUniformProjection);
+        cameraUniformInverseViewProjection = glm::inverse(cameraUniformViewProjection);
+    }
 
     // Draw mode flags.
     shader->set("isInstanced", isInstanced);
@@ -112,19 +120,19 @@ void Renderer::uploadCameraAndFrameUniforms(const std::shared_ptr<Shader>& shade
     }
 
     // Camera matrices and basis vectors.
-    shader->set("view", view);
-    shader->set("projection", projection);
-    shader->set("viewProjection", viewProjection);
-    shader->set("invView", invView);
-    shader->set("invProjection", invProjection);
-    shader->set("invViewProjection", invViewProjection);
+    shader->set("view", cameraUniformView);
+    shader->set("projection", cameraUniformProjection);
+    shader->set("viewProjection", cameraUniformViewProjection);
+    shader->set("invView", cameraUniformInverseView);
+    shader->set("invProjection", cameraUniformInverseProjection);
+    shader->set("invViewProjection", cameraUniformInverseViewProjection);
     shader->set("cameraPos", camera.position);
     shader->set("cameraFront", camera.getFront());
     shader->set("cameraRight", camera.getRight());
     shader->set("cameraUp", camera.getUp());
     shader->set("nearPlane", camera.nearPlane);
     shader->set("farPlane", camera.farPlane);
-    shader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+    shader->set("orthographicProjection", std::abs(cameraUniformProjection[3][3]) > 0.5f);
 
     // Viewport and timing uniforms.
     const float safeW = static_cast<float>(std::max(1, renderWidth));
@@ -142,17 +150,17 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
     if (!model || model->subMeshes.empty() || instances.empty())
         return;
 
-    std::vector<InstanceData> instanceData;
-    instanceData.reserve(instances.size());
+    instanceDataScratch.clear();
+    instanceDataScratch.reserve(instances.size());
 
     for (const auto& inst : instances) {
-        instanceData.push_back({inst.worldMatrix});
+        instanceDataScratch.push_back({inst.worldMatrix});
     }
 
     // Upload transforms once, then draw each submesh as one instanced batch.
     glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
 
-    glBufferData(GL_ARRAY_BUFFER, instanceData.size() * sizeof(InstanceData), instanceData.data(), GL_STREAM_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, instanceDataScratch.size() * sizeof(InstanceData), instanceDataScratch.data(), GL_STREAM_DRAW);
 
     for (const auto& subMesh : model->subMeshes) {
         if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady())
@@ -187,7 +195,7 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
         // Draw this submesh for all instances in the group.
         glBindVertexArray(subMesh.mesh->vao);
 
-        glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
+        glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceDataScratch.size()));
 
         glBindVertexArray(0);
         restoreCullState(cullWasEnabled);
@@ -613,6 +621,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
     std::vector<TranslucentDraw> translucentDraws;
     std::unordered_map<unsigned int, bool> alphaShaders;
+    std::unordered_set<unsigned int> preparedShaders;
     const auto view = camera.getViewMatrix();
 
     // Establish the opaque depth buffer before blending any translucent pixels.
@@ -631,8 +640,6 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             continue;
 
         // Prepare shader state and find submeshes that support the alpha pass.
-        std::unordered_set<unsigned int> preparedShaders;
-
         for (const auto& subMesh : model->subMeshes) {
             if (!subMesh.material)
                 continue;

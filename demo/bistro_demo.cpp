@@ -70,6 +70,8 @@ int main(int argc, char** argv) {
     if (!engine.init(1280, 720, "Experimental FBX Scene Demo — Bistro", config)) {
         return 1;
     }
+    // Keep the swap interval from capping measured frame rate to 60 Hz.
+    glfwSwapInterval(0);
 
     knot::post::BloomOptions bloomOptions;
     bloomOptions.threshold = 1.8f;
@@ -204,7 +206,11 @@ int main(int argc, char** argv) {
     knot::runtime_settings.ssao = true;
     knot::runtime_settings.ssr = true;
     knot::runtime_settings.volumetric_fog = true;
-    knot::Renderer::get().setRenderScale(2.0f);
+    knot::runtime_settings.profiling = true;
+    // Native resolution: at a UHD framebuffer this renders at 3840x2160.
+    if (const auto scaleResult = knot::Renderer::get().setRenderScale(1.0f); !scaleResult) {
+        std::cerr << "[Warning] Failed to apply native render scale: " << scaleResult.error().message << '\n';
+    }
 
     if (const auto probeRes = scene.setReflectionProbe({2.0f, 4.0f, -15.0f}, {-30.0f, -2.0f, -55.0f}, {35.0f, 22.0f, 25.0f}, 512); !probeRes) {
         std::cerr << "[Warning] Failed to configure reflection probe: " << probeRes.error().message << '\n';
@@ -223,12 +229,17 @@ int main(int argc, char** argv) {
     bool paused = false;
     bool godRaysEnabled = false;
     bool fxaaEnabled = false;
-    bool smaaEnabled = false;
+    bool smaaEnabled = true;
     bool vignetteEnabled = false;
-    bool dofEnabled = false;
+    bool dofEnabled = true;
     bool dofAutoFocus = true;
-    bool motionBlurEnabled = false;
-    bool lensFlareEnabled = false;
+    bool motionBlurEnabled = true;
+    bool lensFlareEnabled = true;
+    knot::post::DepthOfFieldOptions dofOptions;
+    dofOptions.autoFocus = dofAutoFocus;
+    (void)knot::post::enableDepthOfField(dofOptions);
+    (void)knot::post::enableMotionBlur();
+    (void)knot::post::enableLensFlare();
     float sunElevationDeg = 46.0f;
     float sunAzimuthDeg = -139.0f;
     int frameCount = 0;

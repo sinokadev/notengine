@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <chrono>
@@ -114,6 +115,13 @@ struct VisibleInstance {
     const Object* object = nullptr;
     /** @brief Precomputed object-to-world matrix. */
     glm::mat4 worldMatrix{1.0f};
+};
+/** @brief Cached world-space sphere used while culling CSM casters. */
+struct ShadowBoundsInstance {
+    const Model* model = nullptr;
+    VisibleInstance instance{};
+    glm::vec3 center{0.0f};
+    float radius = 0.0f;
 };
 /** @brief GPU layout for a PBR point light stored in the light SSBO. */
 struct GPUMovingPointLight {
@@ -533,18 +541,23 @@ private:
         glm::vec3 position{0.0f};
         float farPlane = 0.0f;
         unsigned int resolution = 0;
+        std::uint64_t casterSignatureA = 0;
+        std::uint64_t casterSignatureB = 0;
         std::vector<PointShadowCasterKey> casters;
         bool valid = false;
     };
     std::vector<PointShadowCacheEntry> pointShadowCache;
     std::vector<PointShadowCasterKey> scratchPointShadowCasters;
+    std::vector<InstanceData> instanceDataScratch;
     std::vector<InstanceData> shadowInstanceData;
     std::vector<const PbrPointLight*> shadowedPointLights;
     std::unordered_map<const PbrPointLight*, int> pointShadowLayerLookup;
     std::vector<GPUMovingPointLight> gpuPointLights;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> instanceGroups;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> shadowGroups;
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> cascadeShadowGroups;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> culledPointShadowGroups;
+    std::vector<ShadowBoundsInstance> cascadeShadowBounds;
 
     void clearInstanceGroups(std::unordered_map<const Model*, std::vector<VisibleInstance>>& groups);
 
@@ -663,6 +676,19 @@ private:
     std::chrono::steady_clock::time_point lastFrameTimestamp{};
     bool hasFrameTimestamp = false;
     AutoExposureDebugInfo autoExposureDebug{};
+
+    // Camera transforms are identical for every draw in a frame. Cache the
+    // expensive inverses so large scenes do not recompute them per submesh.
+    mutable const Camera* cameraUniformCacheCamera = nullptr;
+    mutable std::uint64_t cameraUniformCacheFrame = std::numeric_limits<std::uint64_t>::max();
+    mutable std::uint64_t cameraUniformCacheTransformVersion = std::numeric_limits<std::uint64_t>::max();
+    mutable float cameraUniformCacheAspect = 0.0f;
+    mutable glm::mat4 cameraUniformView{1.0f};
+    mutable glm::mat4 cameraUniformProjection{1.0f};
+    mutable glm::mat4 cameraUniformViewProjection{1.0f};
+    mutable glm::mat4 cameraUniformInverseView{1.0f};
+    mutable glm::mat4 cameraUniformInverseProjection{1.0f};
+    mutable glm::mat4 cameraUniformInverseViewProjection{1.0f};
 
     int framebufferWidth = 1;
     int framebufferHeight = 1;

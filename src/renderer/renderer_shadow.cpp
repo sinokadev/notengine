@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -27,6 +28,53 @@ struct ActiveShadowUniforms {
 };
 
 ActiveShadowUniforms g_activeShadowUniforms{};
+
+std::array<glm::vec4, 6> extractClipPlanes(const glm::mat4& clipFromWorld) {
+    const glm::vec4 row0(clipFromWorld[0][0], clipFromWorld[1][0], clipFromWorld[2][0], clipFromWorld[3][0]);
+    const glm::vec4 row1(clipFromWorld[0][1], clipFromWorld[1][1], clipFromWorld[2][1], clipFromWorld[3][1]);
+    const glm::vec4 row2(clipFromWorld[0][2], clipFromWorld[1][2], clipFromWorld[2][2], clipFromWorld[3][2]);
+    const glm::vec4 row3(clipFromWorld[0][3], clipFromWorld[1][3], clipFromWorld[2][3], clipFromWorld[3][3]);
+
+    std::array<glm::vec4, 6> planes = {row3 + row0, row3 - row0, row3 + row1, row3 - row1, row3 + row2, row3 - row2};
+    for (glm::vec4& plane : planes) {
+        const float normalLength = glm::length(glm::vec3(plane));
+        if (normalLength > 0.0f) {
+            plane /= normalLength;
+        }
+    }
+    return planes;
+}
+
+bool sphereIntersectsClipVolume(const std::array<glm::vec4, 6>& planes, const glm::vec3& center, float radius) {
+    for (const glm::vec4& plane : planes) {
+        if (glm::dot(glm::vec3(plane), center) + plane.w < -radius) {
+            return false;
+        }
+    }
+    return true;
+}
+
+float conservativeWorldRadius(const glm::mat4& worldMatrix, float localRadius) {
+    const glm::mat3 linear(worldMatrix);
+    const glm::mat3 gram = glm::transpose(linear) * linear;
+    float maxRowSum = 0.0f;
+    for (int row = 0; row < 3; ++row) {
+        float rowSum = 0.0f;
+        for (int col = 0; col < 3; ++col) {
+            rowSum += std::abs(gram[col][row]);
+        }
+        maxRowSum = std::max(maxRowSum, rowSum);
+    }
+    return localRadius * std::sqrt(maxRowSum);
+}
+
+std::uint64_t mixCasterKey(std::uint64_t value) {
+    value ^= value >> 30;
+    value *= 0xbf58476d1ce4e5b9ULL;
+    value ^= value >> 27;
+    value *= 0x94d049bb133111ebULL;
+    return value ^ (value >> 31);
+}
 
 } // namespace
 
@@ -211,6 +259,26 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.1f, 1.0f);
 
+    cascadeShadowGroups.reserve(std::max(cascadeShadowGroups.size(), instanceGroups.size()));
+
+    std::size_t casterCount = 0;
+    for (const auto& [model, instances] : instanceGroups) {
+        if (model && model->boundsRadius > 0.0f) {
+            casterCount += instances.size();
+        }
+    }
+    cascadeShadowBounds.clear();
+    cascadeShadowBounds.reserve(casterCount);
+    for (const auto& [model, instances] : instanceGroups) {
+        if (!model || model->boundsRadius <= 0.0f) {
+            continue;
+        }
+        for (const VisibleInstance& instance : instances) {
+            cascadeShadowBounds.push_back({model, instance, glm::vec3(instance.worldMatrix * glm::vec4(model->boundsCenter, 1.0f)),
+                                           conservativeWorldRadius(instance.worldMatrix, model->boundsRadius)});
+        }
+    }
+
     float previousSplit = nearPlane;
 
     for (unsigned int cascade = 0; cascade < cascadeCount; ++cascade) {
@@ -290,12 +358,23 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         dirShadowCascadeFar[cascade] = zFar;
         dirShadowCascadeWidth[cascade] = extent;
 
+        // Avoid submitting objects that cannot touch this cascade's shadow map.
+        // The cascade matrix includes the lightward caster range, so off-camera
+        // geometry that can cast onto visible receivers remains inside the test.
+        const auto cascadePlanes = extractClipPlanes(dirLightSpaceMatrices[cascade]);
+        clearInstanceGroups(cascadeShadowGroups);
+        for (const ShadowBoundsInstance& candidate : cascadeShadowBounds) {
+            if (sphereIntersectsClipVolume(cascadePlanes, candidate.center, candidate.radius)) {
+                cascadeShadowGroups[candidate.model].push_back(candidate.instance);
+            }
+        }
+
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
         glClear(GL_DEPTH_BUFFER_BIT);
 
         dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[cascade]);
         g_activeShadowUniforms = {dirLightSpaceMatrices[cascade], glm::vec3(0.0f), 1.0f, false};
-        renderShadowObjects(instanceGroups, dirShadowShader);
+        renderShadowObjects(cascadeShadowGroups, dirShadowShader);
 
         previousSplit = farSplit;
     }
@@ -505,12 +584,52 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     const float minPointShadowFarPlane = std::max(pointShadowNear * 2.0f, 0.2f);
     bool passBound = false;
 
+    // A compact order-independent scene signature lets static Bistro scenes hit
+    // the existing point-shadow cache before doing per-light sphere tests/sorts.
+    std::uint64_t casterSignatureA = 0;
+    std::uint64_t casterSignatureB = 0;
+    std::uint64_t casterCount = 0;
+    bool hasDynamicDeformer = false;
+    for (const auto& [model, instances] : instanceGroups) {
+        if (!model) {
+            continue;
+        }
+        for (const auto& subMesh : model->subMeshes) {
+            if (subMesh.material) {
+                const auto& deformer = subMesh.material->getVertexDeformer();
+                if (deformer && deformer->dynamic) {
+                    hasDynamicDeformer = true;
+                    break;
+                }
+            }
+        }
+        for (const VisibleInstance& instance : instances) {
+            std::uint64_t key = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(instance.object));
+            key ^= static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(model)) + 0x9e3779b97f4a7c15ULL + (key << 6) + (key >> 2);
+            key ^= (instance.object ? instance.object->getWorldVersion() : 0) * 0xd6e8feb86659fd93ULL;
+            key = mixCasterKey(key);
+            casterSignatureA ^= key;
+            casterSignatureB += key;
+            ++casterCount;
+        }
+    }
+    casterSignatureA ^= casterCount * 0xa0761d6478bd642fULL;
+    casterSignatureB ^= casterCount;
+
     // Render all six cube faces for each shadow-casting light whose inputs changed.
     for (int light = 0; light < count; ++light) {
         const auto* pointLight = shadowedPointLights[light];
         const auto& position = pointLight->position;
         const float farPlane = std::max(minPointShadowFarPlane,
                                         pointLight->radius > 0.0f ? pointLight->radius : 5.0f * std::sqrt(std::max(0.0f, pointLight->intensity)));
+
+        PointShadowCacheEntry& cache = pointShadowCache[static_cast<std::size_t>(light)];
+        const bool cacheKeyMatches = !hasDynamicDeformer && cache.valid && cache.scene == &scene && cache.light == pointLight &&
+                                     cache.position == position && cache.farPlane == farPlane && cache.resolution == pointShadowRes &&
+                                     cache.casterSignatureA == casterSignatureA && cache.casterSignatureB == casterSignatureB;
+        if (cacheKeyMatches) {
+            continue;
+        }
 
         // Reuse the same grouping storage while culling for each light.
         for (auto& [model, groupedInstances] : culledPointShadowGroups) {
@@ -549,21 +668,6 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
                       return a.worldVersion < b.worldVersion;
                   });
 
-        bool hasDynamicDeformer = false;
-        for (const auto& [model, grouped] : culledPointShadowGroups) {
-            if (!model || grouped.empty())
-                continue;
-            for (const auto& subMesh : model->subMeshes) {
-                if (subMesh.material && subMesh.material->getVertexDeformer() && subMesh.material->getVertexDeformer()->dynamic) {
-                    hasDynamicDeformer = true;
-                    break;
-                }
-            }
-            if (hasDynamicDeformer)
-                break;
-        }
-
-        PointShadowCacheEntry& cache = pointShadowCache[static_cast<std::size_t>(light)];
         const bool isClean = !hasDynamicDeformer && cache.valid && cache.scene == &scene && cache.light == pointLight && cache.position == position &&
                              cache.farPlane == farPlane && cache.resolution == pointShadowRes && cache.casters == scratchPointShadowCasters;
 
@@ -612,6 +716,8 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
         cache.position = position;
         cache.farPlane = farPlane;
         cache.resolution = pointShadowRes;
+        cache.casterSignatureA = casterSignatureA;
+        cache.casterSignatureB = casterSignatureB;
         cache.casters = scratchPointShadowCasters;
         cache.valid = true;
     }
