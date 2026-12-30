@@ -46,7 +46,7 @@
 - [ ] MSAA
 - [x] FXAA
 - [ ] TAA (Temporal Anti-Aliasing)
-- [ ] SMAA
+- [x] SMAA
 - [ ] Motion Vector Buffer
 - [ ] Temporal Reprojection
 - [ ] Temporal Upscaling
@@ -88,7 +88,7 @@
 - [ ] Detail Normal Mapping
 - [ ] glTF tangent handedness를 보존해 미러링 UV의 Normal Map 방향 수정
 - [ ] Subsurface Scattering (Screen Space)
-- [ ] Transmission / Refraction
+- [x] Transmission / Refraction
 - [ ] Emissive Materials 개선
 
 ### Environment Rendering
@@ -159,10 +159,10 @@
 - [ ] Light Complexity Visualization
 - [ ] Shadow Map Debugger
 - [ ] GPU Timing Profiler
-- [ ] RenderDoc 디버깅 지원
+- [x] RenderDoc 디버깅 지원
 
 #### 투명한 물체
-- [ ] 굴절되는 물체 (유리, 물 등)
+- [x] 굴절되는 물체 (유리, 물 등)
 - [x] 투명/반투명한 오브젝트
 
 #### 파티클
@@ -179,6 +179,20 @@
 - [x] 빌드시 셰이더를 소스코드에 자동으로 포함하도록 하기(Cmake)
 - [x] Seno (ScEne format for NOt engine) 로딩
 - [ ] 렌더 패스 커스텀 가능하게 하기
+- [ ] 입력 액션 매핑 (Input Action System)
+- [ ] 게임패드 / 컨트롤러 지원
+- [ ] 입력 상태 구분 (Pressed / Held(방금 누르고 나서 다음 프레임에도 계속 지속중) / Released) (지금 있는 REPEAT은 Held랑 다른 기능)
+- [ ] Fixed Timestep (`fixedUpdate`)
+- [ ] Time Scale / 일시정지
+- [ ] 씬 전환 (Scene Transition) 및 비동기 로딩
+- [ ] 오브젝트 계층 구조 (Parent-Child Transform) / 프리팹 (Prefab)
+- [ ] 씬 직렬화 / 역직렬화 (`saveSeno`)
+- [ ] 셰이더 핫 리로딩 (및 데이터/리소스 핫 리로딩 내장 검토)
+- [ ] 리소스 캐싱 및 참조 카운팅 (정식 `Texture` 클래스 등 소유권 통합)
+- [ ] 가상 파일 시스템 (VFS) / 에셋 아카이브 패키징
+- [ ] 로깅 시스템 (레벨별 출력, 파일 저장 등)
+- [ ] 개발자 콘솔 / 커맨드 시스템 (TCP 등 포트 열어서 외부 입력으로 수신)
+- [ ] 런타임 메시/버텍스 변형
 
 #### 카메라
 - [x] 직교 투영 카메라
@@ -191,7 +205,7 @@
 
 ### 리팩토링
 - [ ] resources.h 분리
-- [ ] Renderer 분리 - 12월
+- [x] Renderer 분리 - 12월
 - [ ] 커스텀 셰이더를 더 자유롭게 만들수있도록 수정하기(제공되는 유니폼 목록 정리하고 더 다양한 셰이더를 만들수 있도록 많은 유니폼을 제공)
 - [ ] Scene::loadSeno를 리팩토링하기, 하나의 함수가 너무 길어져있음 또한 버전별로 다르게 로딩하는 것 구현
 - [x] Audio를 싱글톤으로 만들기
@@ -210,6 +224,7 @@
 
 ### 최적화
 - [ ] 트랜스폼에 더티플래그 추가해서 위치나 회전, 스케일 바뀔때만 셰도우맵 재연산하도록 하기
+- [ ] 정적 셰도우, 동적 셰도우 분리
 
 ### 기타 아이디어
 - [ ] 엔진 전체에서 하나의 내부 ID에 여러 문자열·정수 식별자를 매핑할 수 있는 통합 식별자 시스템
@@ -227,14 +242,14 @@
 - [ ] GL 리소스 소유 클래스(`Mesh`, `TextureMaterial`, `AlphaMaterial`, `PbrMaterial`, `Scene`, `Window`, `Engine`)의 정식 Rule of 5(이동 생성자·이동 대입 연산자 및 복사 정책) 구현 (0.2.4에서는 `Mesh`/`TextureMaterial`/`PbrMaterial`/`Scene` 복사 삭제 임시 방어만 적용)
 - [ ] 모델/씬 로더(OBJ+MTL, glTF, FBX)의 GPU 텍스처 소유권 관리를 `PbrMaterial::setTextureOwners()` 임시 RAII 토큰에서 전용 `Texture` 리소스 클래스로 통합 대체
 - [ ] `Renderer::activeScene` raw 포인터 수명 관리 개선 (`Scene::~Scene()`에서 `clearActiveScene()` 호출 임시 방어 → `std::weak_ptr<Scene>` 또는 스크린샷 API에 명시적 `Scene&` 전달로 리팩토링)
-- [ ] `Window` / `Engine` 복사 방지(`= delete`) 및 `Window::init()` 재호출 시 기존 `GLFWwindow*` 정리 처리
+- [x] `Window` / `Engine` 복사 방지(`= delete`) 및 `Window::init()` 재호출 시 기존 `GLFWwindow*` 정리 처리
 - [ ] `Shaders::Registry` / `embed_shaders_to_header()`가 파일명(basename)만 키로 사용해 사용자 셰이더와 이름 충돌할 수 있는 구조 개선(상대 경로 키 또는 네임스페이스 분리)
 - [ ] CI 워크플로우에 `cmake --install` + 외부 프로젝트 `find_package(notengine)` 링크 검증 잡 추가
 
 #### Low 우선순위 버그 및 정리 항목
-- [ ] `smaa.frag`의 `u_MaxSearchSteps` 상한(`16`)과 `SmaaOptions::maxSearchSteps` C++ 문서·클램프(`[1, 32]`) 불일치 통일
-- [ ] 포인트 라이트 그림자 `farPlane` 최소값 불일치(`renderer_shadow.cpp` vs `pbr.frag`의 `0.2`) 정리 및 `renderer_draw.cpp` `std::sqrt(light->intensity)` 음수 방어
-- [ ] `Renderer::renderPointShadow()` 용량 2배 확장 시 `GL_MAX_ARRAY_TEXTURE_LAYERS` 초과 방지 클램프 추가
+- [x] `smaa.frag`의 `u_MaxSearchSteps` 상한(`16`)과 `SmaaOptions::maxSearchSteps` C++ 문서·클램프(`[1, 32]`) 불일치 통일
+- [x] 포인트 라이트 그림자 `farPlane` 최소값 불일치(`renderer_shadow.cpp` vs `pbr.frag`의 `0.2`) 정리 및 `renderer_draw.cpp` `std::sqrt(light->intensity)` 음수 방어
+- [x] `Renderer::renderPointShadow()` 용량 2배 확장 시 `GL_MAX_ARRAY_TEXTURE_LAYERS` 초과 방지 클램프 추가
 - [ ] `Renderer::renderShadowObjects()`에서 `PbrMaterial::doubleSided` 컬링 상태 반영
 - [ ] CSM 텍셀 스냅(`renderer_shadow.cpp`)을 이동하는 프러스텀 중심 기준이 아닌 월드 공간 기준으로 안정화(카메라 이동 시 그림자 경계 떨림 완화)
 - [ ] `Renderer::renderPrePass()`에서 albedo 텍스처를 바인딩하지 않는 일반 `Material` 렌더 시 `GL_TEXTURE0` 이전 바인딩 잔류 방지
@@ -242,8 +257,10 @@
 - [ ] `PbrMaterial` 생성자 멤버 초기화 순서 경고(`-Wreorder`) 수정 및 `set*Map(0)` 호출 시 fallback 복구 / 자기 대입(`setAlbedoMap(albedoMap)`) 방어
 - [ ] `loadModelOBJ()`에서 빈 OBJ 파일일 때 `vao == 0` 미준비 `Mesh` 대신 `nullptr` 반환하도록 통일
 - [ ] `fbx_loader.cpp`의 `fs::exists(filePath)` no-throw 오버로드 사용 및 `!node->visible` 숨김 노드 처리 검토
-- [ ] `loadEXRTexture()`에서 `width <= 0 || height <= 0` 검증 및 `dw.min.y * width` 64-bit 오프셋 연산 적용
-- [ ] `Shader::uniformLocation()`에서 무효 셰이더(`!valid || shaderProgram == 0`) 조기 반환 처리
-- [ ] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지
+- [x] `loadEXRTexture()`에서 `width <= 0 || height <= 0` 검증 및 `dw.min.y * width` 64-bit 오프셋 연산 적용
+- [x] `Shader::uniformLocation()`에서 무효 셰이더(`!valid || shaderProgram == 0`) 조기 반환 처리
+- [x] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지
 
 ### 계획되지 않음
+- [ ] AABB/콜라이더 (게임 개발자가 직접 구현, script/AABB.cpp 참고)
+- [ ] 물리엔진 연동 (게임 개발자가 직접 구현, script/physics_scene_demo.cpp 참고)

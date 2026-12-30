@@ -46,6 +46,11 @@ public:
      */
     ~Engine();
 
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+    Engine(Engine&&) = delete;
+    Engine& operator=(Engine&&) = delete;
+
     /**
      * @brief Initializes the engine.
      *
@@ -104,13 +109,16 @@ public:
     void shutdown();
 
     /**
-     * @brief Saves the just-rendered scene as a PNG at the requested resolution.
+     * @brief Saves the just-rendered scene to an image file at the requested resolution.
      *
      * Call from the render loop callback to capture the current frame before
-     * the window swaps its buffers. When the requested resolution differs from
-     * the window resolution, the scene is rendered again at the requested size.
+     * the window swaps its buffers. When the requested resolution matches the
+     * window framebuffer, the default framebuffer is read back directly via
+     * Renderer::readFramebufferToTexture(). Otherwise, the scene is rendered
+     * again at the requested size via Renderer::renderToTexture(). Output format
+     * is determined by the file extension (via Texture::saveToFile()).
      *
-     * @param path Output PNG path.
+     * @param path Output image path (`.png`, `.jpg`/`.jpeg`, `.bmp`, `.tga`, `.hdr`, `.exr`).
      * @param width Output image width in pixels.
      * @param height Output image height in pixels.
      * @return Success or a capture/save error.

@@ -249,7 +249,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
             prePassShader->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
 
             glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, pbrMaterial ? pbrMaterial->roughnessMap : 0);
+            glBindTexture(GL_TEXTURE_2D, (pbrMaterial && pbrMaterial->roughnessMap) ? pbrMaterial->roughnessMap->getNativeHandle() : 0u);
             prePassShader->set("material.roughnessMap", 1);
             prePassShader->set("materialRoughness", pbrMaterial ? pbrMaterial->baseRoughness : 1.0f);
             prePassShader->set("hasRoughnessMap", pbrMaterial && pbrMaterial->hasRoughnessMap());

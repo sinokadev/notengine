@@ -9,6 +9,10 @@ Window::~Window() {
 }
 
 VoidResult Window::init(int width, int height, const std::string& title) {
+    if (windowHandle || initialized) {
+        shutdown();
+    }
+
     if (!glfwInit()) {
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to initialize GLFW"));
     }
@@ -17,6 +21,9 @@ VoidResult Window::init(int width, int height, const std::string& title) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SAMPLES, 0);
+    if (getEngineConfig().gl_debug_context) {
+        glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
+    }
 
     windowHandle = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
     if (!windowHandle) {

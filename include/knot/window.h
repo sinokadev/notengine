@@ -28,6 +28,11 @@ public:
     /** @brief Destroys the window and terminates GLFW when necessary. */
     ~Window();
 
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&&) = delete;
+    Window& operator=(Window&&) = delete;
+
     /** @brief Initializes GLFW and creates a 3.3 core-profile window.
      *  @return Success or an initialization error. */
     VoidResult init(int width, int height, const std::string& title);

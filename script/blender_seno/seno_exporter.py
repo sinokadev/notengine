@@ -32,6 +32,53 @@ def numbers(values):
     return ' '.join(format(float(x), '.9g') for x in values)
 
 
+def _raw_kelvin_to_linear_rgb(kelvin):
+    """Approximate blackbody color (Kelvin) as linear RGB."""
+    temp = max(1000.0, min(40000.0, float(kelvin))) / 100.0
+    if temp <= 66.0:
+        r = 1.0
+        g = max(0.0, min(1.0, (99.4708025861 * math.log(temp) - 161.1195681661) / 255.0))
+        b = 0.0 if temp <= 19.0 else max(0.0, min(1.0, (138.5177312231 * math.log(temp - 10.0) - 305.0447927307) / 255.0))
+    else:
+        r = max(0.0, min(1.0, (329.698727446 * ((temp - 60.0) ** -0.1332047592)) / 255.0))
+        g = max(0.0, min(1.0, (288.1221695283 * ((temp - 60.0) ** -0.0755148492)) / 255.0))
+        b = 1.0
+    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+
+
+_D65_REF = _raw_kelvin_to_linear_rgb(6500.0)
+
+
+def kelvin_to_linear_rgb(kelvin):
+    """Approximate blackbody color (Kelvin) as D65-normalized linear RGB (6500K -> 1, 1, 1)."""
+    rgb = _raw_kelvin_to_linear_rgb(kelvin)
+    white_balanced = [rgb[i] / _D65_REF[i] for i in range(3)]
+    peak = max(white_balanced) or 1.0
+    return [c / peak for c in white_balanced]
+
+
+def light_color(light):
+    """Combine Blender light.color with color temperature when use_temperature is enabled."""
+    base = list(light.color)
+    if getattr(light, 'use_temperature', False):
+        temp_color = getattr(light, 'temperature_color', None)
+        if temp_color is None:
+            temp_color = kelvin_to_linear_rgb(getattr(light, 'temperature', 6500.0))
+        return [base[i] * float(temp_color[i]) for i in range(3)]
+    return base
+
+
+def light_intensity(light):
+    """Convert Blender light energy to engine intensity units.
+
+    Blender POINT energy is radiant power (Watts); the engine uses inverse-square
+    intensity (candela / W/sr), so divide by 4 * pi. SUN energy is already irradiance.
+    """
+    if light.type == 'POINT':
+        return light.energy / (4.0 * math.pi)
+    return light.energy
+
+
 class Exporter:
     def __init__(self, context, folder, final_folder, relative=True, selected=False):
         self.context = context
@@ -184,7 +231,7 @@ class Exporter:
                 })
             elif obj.type == 'LIGHT':
                 light = obj.data
-                entry = {'color': list(light.color), 'intensity': light.energy}
+                entry = {'color': light_color(light), 'intensity': light_intensity(light)}
                 if light.type == 'SUN':
                     entry.update(type='DirLight', rotation=rotation)
                 elif light.type == 'POINT':
@@ -228,7 +275,13 @@ def export_scene(context, directory, scene_name='scene', relative=True, selected
         if conflicts and not overwrite:
             raise FileExistsError('Files already exist. Enable Overwrite or choose another folder: ' + ', '.join(conflicts[:3]))
         for file in sorted(files, key=lambda p: p.suffix == '.seno'):
-            file.replace(folder / file.name)
+            target = folder / file.name
+            if target.exists() or target.is_symlink():
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink()
+            shutil.move(str(file), str(target))
     return folder / scene_file.name, len(scene['objects']), sorted(exporter.warnings)
 
 
@@ -241,7 +294,7 @@ class EXPORT_SCENE_OT_seno(bpy.types.Operator):
     filter_folder: BoolProperty(default=True, options={'HIDDEN'})
     scene_name: StringProperty(name='Scene Name', default='scene')
     selected_only: BoolProperty(name='Selected Only', default=False)
-    overwrite: BoolProperty(name='Overwrite Existing Files', default=False)
+    overwrite: BoolProperty(name='Overwrite Existing Files', default=True)
     path_mode: EnumProperty(name='OBJ Paths', items=[
         ('RELATIVE', 'Relative', 'Portable folder; OBJ paths are relative to the Seno scene file'),
         ('ABSOLUTE', 'Absolute', 'Load from any working directory; re-export after moving folder'),
@@ -249,6 +302,7 @@ class EXPORT_SCENE_OT_seno(bpy.types.Operator):
 
     def invoke(self, context, event):
         self.scene_name = Path(bpy.data.filepath).stem if bpy.data.filepath else 'scene'
+        self.overwrite = True
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 

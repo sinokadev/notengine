@@ -12,6 +12,8 @@
 #include <knot/mesh.h>
 #include <knot/state.h>
 
+#include "renderer_internal.h"
+
 namespace knot {
 
 VoidResult Renderer::init(GLADloadfunc loadProc) {
@@ -64,6 +66,15 @@ VoidResult Renderer::initGLContext(GLADloadfunc loadProc) {
     // Load GL
     if (!gladLoadGL(loadProc)) {
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to load OpenGL functions"));
+    }
+
+    if (config.gl_debug_context && glDebugMessageCallback != nullptr) {
+        glEnable(GL_DEBUG_OUTPUT);
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glDebugMessageCallback(renderer_detail::glDebugCallback, nullptr);
+        if (glDebugMessageControl != nullptr) {
+            glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
+        }
     }
 
     GLint maxTextureSize = 0;
@@ -125,7 +136,14 @@ VoidResult Renderer::initGLContext(GLADloadfunc loadProc) {
 
 VoidResult Renderer::initGeometry() {
     glGenBuffers(1, &lightSSBO);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, lightSSBO);
+    const GPUMovingPointLight emptyLight{};
+    glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(sizeof(GPUMovingPointLight)), &emptyLight, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    renderer_detail::setObjectLabel(GL_BUFFER, lightSSBO, "PointLightSSBO");
+
     glGenBuffers(1, &instanceVBO);
+    renderer_detail::setObjectLabel(GL_BUFFER, instanceVBO, "InstanceVBO");
 
     skyboxMesh = createCube();
 
@@ -206,6 +224,10 @@ VoidResult Renderer::initShaders() {
         return result;
     }
 
+    if (auto result = loadShader("shaders/refraction.vert", "shaders/refraction.frag", "internal.refraction", refractionShader); !result) {
+        return result;
+    }
+
     if (auto result = loadShader("shaders/postprocess.vert", "shaders/tonemap.frag", "internal.toneMap", toneMapShader); !result) {
         return result;
     }
@@ -216,10 +238,12 @@ VoidResult Renderer::initShaders() {
 VoidResult Renderer::initShadowTargets() {
     // Shadow Map
     glGenFramebuffers(1, &depthMapFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, depthMapFBO, "DirShadowFBO");
 
     // Directional shadow cascades are stored in a depth texture array.
     glGenTextures(1, &depthMap);
     glBindTexture(GL_TEXTURE_2D_ARRAY, depthMap);
+    renderer_detail::setObjectLabel(GL_TEXTURE, depthMap, "DirShadowDepthArray");
     glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_DEPTH_COMPONENT24, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes),
                    static_cast<GLsizei>(dirShadowCascadeCount));
 
@@ -239,6 +263,7 @@ VoidResult Renderer::initShadowTargets() {
     glGenTextures(1, &legacyDepthMap);
     glTextureView(legacyDepthMap, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
     glBindTexture(GL_TEXTURE_2D, legacyDepthMap);
+    renderer_detail::setObjectLabel(GL_TEXTURE, legacyDepthMap, "DirShadowLegacyView");
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -251,6 +276,7 @@ VoidResult Renderer::initShadowTargets() {
     glGenTextures(1, &legacyDepthMapRaw);
     glTextureView(legacyDepthMapRaw, GL_TEXTURE_2D, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, 1);
     glBindTexture(GL_TEXTURE_2D, legacyDepthMapRaw);
+    renderer_detail::setObjectLabel(GL_TEXTURE, legacyDepthMapRaw, "DirShadowLegacyRawView");
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -263,6 +289,7 @@ VoidResult Renderer::initShadowTargets() {
     glGenTextures(1, &depthMapRaw);
     glTextureView(depthMapRaw, GL_TEXTURE_2D_ARRAY, depthMap, GL_DEPTH_COMPONENT24, 0, 1, 0, dirShadowCascadeCount);
     glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapRaw);
+    renderer_detail::setObjectLabel(GL_TEXTURE, depthMapRaw, "DirShadowRawArrayView");
 
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -290,6 +317,9 @@ VoidResult Renderer::initShadowTargets() {
 
     glGenFramebuffers(1, &pointDepthFBO);
     glGenTextures(1, &pointDepthMap);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, pointDepthFBO, "PointShadowFBO");
+    renderer_detail::setObjectLabel(GL_TEXTURE, pointDepthMap, "PointShadowCubeArray");
+    glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxArrayTextureLayers);
 
     return {};
 }
@@ -302,8 +332,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenTextures(1, &prePassDepth);
 
     glBindFramebuffer(GL_FRAMEBUFFER, prePassFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, prePassFBO, "PrePassFBO");
 
     glBindTexture(GL_TEXTURE_2D, prePassTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, prePassTexture, "PrePassNormalDepth");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -314,6 +346,7 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, prePassTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, prePassRoughnessTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, prePassRoughnessTexture, "PrePassRoughness");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, 1, 1, 0, GL_RED, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -324,6 +357,7 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, prePassRoughnessTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, prePassDepth);
+    renderer_detail::setObjectLabel(GL_TEXTURE, prePassDepth, "PrePassDepth");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -346,8 +380,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenTextures(1, &ssaoTexture);
 
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssaoFBO, "SSAOFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssaoTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssaoTexture, "SSAOTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, 1, 1, 0, GL_RED, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -365,8 +401,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenTextures(1, &ssaoBlurTexture);
 
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoBlurFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssaoBlurFBO, "SSAOBlurFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssaoBlurTexture, "SSAOBlurTexture");
     const float fullyLit = 1.0f;
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, 1, 1, 0, GL_RED, GL_FLOAT, &fullyLit);
 
@@ -386,8 +424,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiRadianceFBO);
     glGenTextures(1, &ssgiRadianceTexture);
     glGenTextures(1, &ssgiRadianceDepth);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssgiRadianceFBO, "SSGIRadianceFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssgiRadianceTexture, "SSGIRadianceColor");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -398,6 +438,7 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssgiRadianceTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, ssgiRadianceDepth);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssgiRadianceDepth, "SSGIRadianceDepth");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -415,8 +456,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenFramebuffers(1, &ssgiFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiFBO);
     glGenTextures(1, &ssgiTexture);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssgiFBO, "SSGIFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssgiTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssgiTexture, "SSGITexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -436,8 +479,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenFramebuffers(1, &ssgiBlurFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiBlurFBO);
     glGenTextures(1, &ssgiBlurTexture);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssgiBlurFBO, "SSGIBlurFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssgiBlurTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssgiBlurTexture, "SSGIBlurTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -457,8 +502,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenFramebuffers(1, &ssrFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssrFBO);
     glGenTextures(1, &ssrTexture);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssrFBO, "SSRFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssrTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssrTexture, "SSRTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -477,8 +524,10 @@ VoidResult Renderer::initScreenSpaceTargets() {
     glGenFramebuffers(1, &ssrBlurFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, ssrBlurFBO);
     glGenTextures(1, &ssrBlurTexture);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, ssrBlurFBO, "SSRBlurFBO");
 
     glBindTexture(GL_TEXTURE_2D, ssrBlurTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, ssrBlurTexture, "SSRBlurTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -551,8 +600,10 @@ VoidResult Renderer::initPostProcessTargets() {
     glGenTextures(1, &sceneDepthTexture);
 
     glBindFramebuffer(GL_FRAMEBUFFER, sceneColorFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, sceneColorFBO, "SceneColorFBO");
 
     glBindTexture(GL_TEXTURE_2D, sceneColorTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, sceneColorTexture, "SceneColorTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -563,6 +614,7 @@ VoidResult Renderer::initPostProcessTargets() {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColorTexture, 0);
 
     glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, sceneDepthTexture, "SceneDepthTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -575,8 +627,10 @@ VoidResult Renderer::initPostProcessTargets() {
     glGenFramebuffers(1, &heightFogFBO);
     glGenTextures(1, &heightFogTexture);
     glBindFramebuffer(GL_FRAMEBUFFER, heightFogFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, heightFogFBO, "HeightFogFBO");
 
     glBindTexture(GL_TEXTURE_2D, heightFogTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, heightFogTexture, "HeightFogTexture");
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -586,6 +640,31 @@ VoidResult Renderer::initPostProcessTargets() {
 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, heightFogTexture, 0);
 
+    glGenFramebuffers(1, &refractionFBO);
+    glGenTextures(1, &refractionColorTexture);
+    glGenTextures(1, &refractionDepthTexture);
+    glBindFramebuffer(GL_FRAMEBUFFER, refractionFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, refractionFBO, "RefractionFBO");
+
+    glBindTexture(GL_TEXTURE_2D, refractionColorTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, refractionColorTexture, "RefractionColorTexture");
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, refractionColorTexture, 0);
+
+    glBindTexture(GL_TEXTURE_2D, refractionDepthTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, refractionDepthTexture, "RefractionDepthTexture");
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1, 1, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, refractionDepthTexture, 0);
+
     glGenFramebuffers(static_cast<GLsizei>(postProcessFBOs.size()), postProcessFBOs.data());
     glGenTextures(static_cast<GLsizei>(postProcessTextures.size()), postProcessTextures.data());
 
@@ -593,6 +672,10 @@ VoidResult Renderer::initPostProcessTargets() {
     for (std::size_t i = 0; i < postProcessFBOs.size(); ++i) {
         glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBOs[i]);
         glBindTexture(GL_TEXTURE_2D, postProcessTextures[i]);
+        const std::string fboLabel = "PostProcessFBO_" + std::to_string(i);
+        const std::string texLabel = "PostProcessTexture_" + std::to_string(i);
+        renderer_detail::setObjectLabel(GL_FRAMEBUFFER, postProcessFBOs[i], fboLabel.c_str());
+        renderer_detail::setObjectLabel(GL_TEXTURE, postProcessTextures[i], texLabel.c_str());
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
 
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -626,9 +709,29 @@ void Renderer::shutdown() {
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
     shutdownAutoExposure();
+    TextureManager::get().shutdown();
+    elapsedTime = 0.0;
+    frameCount = 0;
 
     instanceGroups.clear();
     shadowGroups.clear();
+
+    const bool hasContextForQueries = (glfwGetCurrentContext() != nullptr);
+    for (auto& slot : gpuQuerySlots) {
+        for (GLuint& q : slot.queries) {
+            if (q != 0 && hasContextForQueries && glDeleteQueries != nullptr) {
+                glDeleteQueries(1, &q);
+            }
+            q = 0;
+        }
+        slot.active.fill(false);
+        slot.inUse = false;
+    }
+    profileAccum.fill(ProfilePassStats{});
+    profileWriteSlot = 0;
+    profileFrameIndex = 0;
+    profileAccumulatedFrames = 0;
+    profileLastLogTimeValid = false;
 
     const bool hasContext = (glfwGetCurrentContext() != nullptr);
 
@@ -686,6 +789,7 @@ void Renderer::shutdown() {
     deleteFramebuffer(ssrBlurFBO);
     deleteFramebuffer(sceneColorFBO);
     deleteFramebuffer(heightFogFBO);
+    deleteFramebuffer(refractionFBO);
 
     for (GLuint& framebuffer : postProcessFBOs) {
         deleteFramebuffer(framebuffer);
@@ -705,6 +809,9 @@ void Renderer::shutdown() {
     deleteTexture(ssrBlurTexture);
     deleteTexture(sceneColorTexture);
     deleteTexture(sceneDepthTexture);
+    deleteTexture(refractionColorTexture);
+    deleteTexture(refractionDepthTexture);
+    refractionTargetsReady = false;
     deleteTexture(heightFogTexture);
 
     for (GLuint& texture : postProcessTextures) {
@@ -744,7 +851,12 @@ void Renderer::shutdown() {
     pointShadowRes = 0;
     pointShadowCount = 0;
     pointShadowCapacity = 0;
+    maxArrayTextureLayers = 0;
 
+    pointShadowCache.clear();
+    scratchPointShadowCasters.clear();
+    shadowInstanceData.clear();
+    culledPointShadowGroups.clear();
     shadowedPointLights.clear();
     pointShadowLayerLookup.clear();
     gpuPointLights.clear();
@@ -761,6 +873,7 @@ void Renderer::shutdown() {
     ssrBlurShader.reset();
     ssrDebugShader.reset();
     heightFogShader.reset();
+    refractionShader.reset();
     toneMapShader.reset();
     // Custom passes were already shut down at the start of shutdown().
 

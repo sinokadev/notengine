@@ -1,7 +1,6 @@
 # Not Engine Beta
 
-![GitHub commit activity](https://img.shields.io/github/commit-activity/t/sinokadev/notengine) [![GitHub Actions Workflow Status](https://github.com/sinokadev/notengine/actions/workflows/build.yml/badge.svg)](https://github.com/sinokadev/notengine/actions) [![Read the Docs](https://img.shields.io/readthedocs/notengine)](https://notengine.readthedocs.io/en/latest/) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/sinokadev/notengine/total) [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/sinokadev/notengine)
-](https://github.com/sinokadev/notengine/pulls) [![GitHub License](https://img.shields.io/github/license/sinokadev/notengine)](https://github.com/sinokadev/notengine/blob/main/LICENSE) 
+![GitHub commit activity](https://img.shields.io/github/commit-activity/t/sinokadev/notengine) [![GitHub Actions Workflow Status](https://github.com/sinokadev/notengine/actions/workflows/build.yml/badge.svg)](https://github.com/sinokadev/notengine/actions) [![Read the Docs](https://img.shields.io/readthedocs/notengine)](https://notengine.readthedocs.io/en/latest/) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/sinokadev/notengine/total) [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/sinokadev/notengine)](https://github.com/sinokadev/notengine/pulls) [![GitHub License](https://img.shields.io/github/license/sinokadev/notengine)](https://github.com/sinokadev/notengine/blob/main/LICENSE) 
 
 > Everything as code!
 
@@ -11,103 +10,71 @@ A code-first game engine built on OpenGL, empowering you to build everything fro
 
 2026-10-12: Anyway, it works.
 
-<img width="1282" height="749" alt="image" src="/images/reflection_probe.png" /><br>
+![](./images/reflection_probe.png)  
+
+## Getting Started
+
+- **Docs & Build Guide:** [Read the Docs](https://notengine.readthedocs.io/en/latest/)
+- **Example Code:** Check out [`demo/demo.cpp`](https://github.com/sinokadev/notengine/blob/main/demo/demo.cpp) to see how the engine is used.
 
 ## Supported Features
 
-- Skymap
-- PBR shader
-- Event system
-- 3D positional audio with EFX reverb environments
-- OBJ file import
-- MTL material import (albedo, roughness, metallic, normal maps)
-- Submesh support
-- Play Audio
-- Particle system (CPU simulation, instanced billboard rendering)
+### Rendering & Lighting
+- Linear HDR rendering pipeline with configurable tone mapping and gamma encoding
+- PBR shader with diffuse and specular Image-Based Lighting (IBL)
+- Skymap and reflection probes (with HDR/EXR environment map support)
+- Directional shadow maps, Cascaded Shadow Maps (CSM), point-light shadow maps, and PCSS
+- Screen-Space Ambient Occlusion (SSAO)
+- Screen-Space Global Illumination (SSGI)
+- Screen-Space Reflections (SSR)
+- Transparent objects and transmission/refraction rendering
+- Distance and height fog
+- GPU instancing and frustum culling
 
-## Performance
+### Post-Processing & Anti-Aliasing
+- Bloom
+- Screen-space god rays
+- Histogram auto exposure (compute shader)
+- Vignette
+- SMAA, FXAA, and resolution-scale SSAA
 
-| Version | Objects | Model | FPS | VSync |
-|---|---:|---|---:|---|
-| 0.1.5 | 1,000,000 | `notbox.obj` | 1 FPS | ON |
-| 0.1.6 | 1,000,000 | `notbox.obj` | **30 FPS** | OFF |
-| 0.1.10 | 1,000,000 | `notbox.obj` | **46 FPS** | OFF |
+### Assets & Scene
+- OBJ + MTL material import (albedo, roughness, metallic, normal maps) with submesh support
+- glTF model and scene import (meshes, materials, lights, object names)
+- Experimental FBX scene import (via `ufbx`)
+- Custom Seno (`.seno`) scene format loading
+- HDR/EXR texture loading (OpenEXR)
 
-The same scene was used for both benchmarks.
+### Engine Systems
+- Event system and timer callbacks (with cancellation)
+- Camera system (perspective, orthographic, and object tracking with optional follow lag)
+- Tween animations
+- CPU particle system (instanced billboard rendering with velocity streaks)
+- GPU compute particle simulation
+- 3D positional audio with EFX reverb environments (OpenAL)
+- Debug UI, font rendering, splash scenes, and PNG screenshot capture
 
-Renderer optimization improved performance from **1 FPS to 30 FPS** — approximately **30× faster**.
+## License
 
-### Test Environment
+This project's source code is licensed under the [Apache License 2.0](LICENSE).
 
-- CPU: AMD Ryzen 7 7800X3D (16) @ 5.05 GHz
-- GPU: AMD Radeon RX 9070 XT [Discrete]
-- Resolution: 1280×720
-- Monitor: 165Hz
+Copyright 2026 SinokaDev
 
-## Build
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
 
-You will need the `cmake`, `ninja` (or `make`), and `glfw3` (development) packages to build this project. OpenAL Soft is also required; CMake uses an installed OpenAL package or fetches OpenAL Soft automatically.
+    http://www.apache.org/licenses/LICENSE-2.0
 
-A C++23 compiler is required (`std::expected`). Minimum tested versions: GCC 14, Clang 17, MSVC 19.37.
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 
-If you don't install third party libraries using package manager, then CMake installs libraries using `FetchContent` module through Git.
+### Third-Party Libraries
 
-### Prerequisites (Linux/Ubuntu)
-
-```bash
-sudo apt update
-sudo apt install cmake ninja-build libglfw3-dev libopenal-dev build-essential
-```
-
-### Instructions
-
-Configure and build using CMake Presets:
-
-```bash
-# Configure (Ninja Release)
-cmake --preset ninja-release
-
-# Build the core library
-cmake --build --preset ninja-release-notengine
-
-# Build the demo executables
-cmake --build --preset ninja-release-all
-```
-
-Run the built demos:
-
-```bash
-# Default demo
-./build/ninja-release/demo
-
-# Spatial audio test scene
-./build/ninja-release/spatial_audio
-
-# Reflection probe test scene (P toggles probe; R recaptures; Space pauses/moves the test reflector)
-./build/ninja-release/reflection_probe
-
-# SSGI color-bleeding comparison (G toggles SSGI; O toggles SSAO)
-./build/ninja-release/ssgi_demo
-
-# Scene file rendering demo
-./build/ninja-release/scene_render
-
-# glTF model demo (Cube)
-./build/ninja-release/gltf_model
-
-# glTF scene demo (Sponza)
-./build/ninja-release/gltf_scene
-
-# Benchmark
-./build/ninja-release/benchmark
-```
-
-## Asset Source
-
-- skymap: https://ambientcg.com/view?id=DaySkyHDRI001A
-- test audio (wav): https://commons.wikimedia.org/wiki/File%3AAudio.wav
-- test audio (mp3): https://commons.wikimedia.org/wiki/File%3AUncleSigmund_-_ahhh_(cc0)_(freesound).mp3
-- test gltf models: https://github.com/KhronosGroup/glTF-Sample-Models
+Third-party libraries (e.g., `include/glad`, `include/KHR`) are licensed under their own terms. Please refer to the individual file headers in their respective directories for details.
 
 ## Star History
 

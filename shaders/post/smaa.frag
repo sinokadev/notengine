@@ -21,8 +21,8 @@ uniform float u_MaxSearchSteps;
 uniform float u_LocalContrastAdaptation;
 
 const int kDefaultSearchSteps = 8;
-const int kMaxSearchStepsCap = 16;
-const int kMaxSearchPairsCap = 8; // ceil(kMaxSearchStepsCap / 2)
+const int kMaxSearchStepsCap = 32;
+const int kMaxSearchPairsCap = 16; // ceil(kMaxSearchStepsCap / 2)
 
 float colorDelta(vec3 a, vec3 b) {
     vec3 diff = abs(a - b);

@@ -11,7 +11,7 @@
 #include <knot/renderer.h>
 #include <knot/state.h>
 #include <knot/utility/mesh_helper.h>
-#include <knot/utility/texture.h>
+#include <knot/texture.h>
 
 namespace {
 
@@ -26,6 +26,7 @@ void renderSolidQuad(knot::Scene& scene, float dt) {
     renderer.beginFrame(64, 64, dt);
     const auto renderResult = renderer.renderScene(scene, 1.0f);
     require(static_cast<bool>(renderResult) && glGetError() == GL_NO_ERROR, "Auto exposure frame failed");
+    glFinish();
 }
 
 void runTests() {
@@ -47,9 +48,8 @@ void runTests() {
 
     // Dark sky scene: target exposure should clamp near auto_exposure_max.
     require(static_cast<bool>(scene.setProbeSolidColor(glm::vec3(0.01f))), "probe color failed");
-    auto dimCube = knot::createSolidColorCubeMap(glm::vec3(0.01f));
-    require(dimCube != 0, "solid dim cubemap failed");
-    glDeleteTextures(1, &dimCube);
+    auto dimCube = knot::Texture::solidCubeMap(glm::vec3(0.01f));
+    require(dimCube && dimCube->isValid(), "solid dim cubemap failed");
 
     auto material = std::make_shared<knot::AlphaMaterial>(knot::ShaderManager::get().getShader("alphaShader"), glm::vec3(0.02f));
     auto plane = std::make_shared<knot::Object>(knot::createPlane(20.0f, 20.0f), material);

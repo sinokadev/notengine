@@ -219,7 +219,40 @@ VoidResult Engine::saveScreenshot(const std::string& path, int width, int height
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Engine is not initialized"));
     }
 
-    return Renderer::get().saveScreenshot(path, width, height);
+    if (path.empty() || width <= 0 || height <= 0) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid screenshot parameters"));
+    }
+
+    const int fbWidth = window.getFramebufferWidth();
+    const int fbHeight = window.getFramebufferHeight();
+    const bool rerenderAtTargetResolution = (width != fbWidth || height != fbHeight);
+
+    TextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = TextureFormat::RGBA8;
+    desc.generateMipmaps = false;
+    desc.minFilter = TextureFilter::Linear;
+    desc.magFilter = TextureFilter::Linear;
+    auto target = Texture::createEmpty(desc);
+    if (!target) {
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create screenshot texture"));
+    }
+
+    if (rerenderAtTargetResolution) {
+        if (!scene) {
+            return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot render a high-resolution screenshot without an active scene"));
+        }
+        if (auto res = Renderer::get().renderToTexture(*scene, target); !res) {
+            return res;
+        }
+    } else {
+        if (auto res = Renderer::get().readFramebufferToTexture(target); !res) {
+            return res;
+        }
+    }
+
+    return target->saveToFile(path);
 }
 
 void Engine::quit() {

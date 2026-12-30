@@ -94,6 +94,10 @@ struct EngineConfig {
      *  @details Values > 1.0 render offscreen targets at higher resolution and downsample to the default framebuffer
      *           with linear filtering. Requires finite value in [0.5, 2.0]; internal dimensions are clamped to GL_MAX_TEXTURE_SIZE. */
     float render_scale = 1.0f;
+
+    /** @brief Requests an OpenGL 4.3 debug context and enables synchronous debug message logging.
+     *  @details Useful with RenderDoc and GPU debuggers. Defaults to false for zero runtime overhead. */
+    bool gl_debug_context = false;
 };
 
 /**
@@ -260,6 +264,10 @@ struct RuntimeSettings {
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float point_shadow_slope_bias = 0.03f;
 
+    /** @brief Enables lightweight per-pass CPU/GPU frame profiling logs.
+     *  @details When enabled, renderer logs averaged pass timings about once per second. Default off. */
+    bool profiling = false;
+
     /** @brief PCF kernel radius: 0 = 1x1, 1 = 3x3; clamped to [0, 4].
      *  @details Applied next frame via shader uniform; fragment cost scales with (2 * steps + 1)^2 taps. */
     int shadow_pcf_steps = 1;
@@ -279,6 +287,16 @@ struct RuntimeSettings {
     /** @brief Number of samples used during PCSS PCF filtering; clamped to [4, 64].
      *  @details Applied next frame via shader uniform; fragment cost scales linearly with sample count. */
     int pcss_pcf_samples = 64;
+
+    /** @brief Enables the screen-space refraction pass for translucent PBR materials (e.g., glass).
+     *  @details Applied next frame; when disabled, translucent materials fall back to standard alpha blending. */
+    bool refraction = true;
+
+    /** @brief Screen-space UV distortion strength for the refraction pass; clamped to >= 0.0f. */
+    float refraction_strength = 0.04f;
+
+    /** @brief Index of refraction used by the refraction pass (e.g., 1.52 for glass, 1.33 for water); clamped to >= 1.0f. */
+    float refraction_ior = 1.52f;
 };
 
 /**

@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <chrono>
+#include <cstdint>
 #include <knot/camera.h>
 #include <knot/error.h>
 #include <knot/resources.h>
@@ -53,6 +55,12 @@ struct PostProcessContext {
     glm::vec3 sunColor{1.0f, 0.9f, 0.7f};
     /** @brief Far clipping plane distance of the active camera. */
     float farPlane = 100.0f;
+    /** @brief Elapsed time in seconds accumulated across rendered frames. */
+    float elapsedTime = 0.0f;
+    /** @brief Delta time in seconds of the current frame. */
+    float deltaTime = 0.016f;
+    /** @brief Monotonically increasing frame counter. */
+    int frameCount = 0;
     /** @brief Framebuffer the pass must render its final result into. */
     GLuint targetFBO = 0;
     /** @brief Engine-owned full-screen quad VAO, or 0 if unavailable. */
@@ -174,9 +182,19 @@ public:
     float getAdaptedExposure() const;
     /** @brief Returns the latest target exposure multiplier. */
     float getTargetExposure() const;
-    /** @brief Saves the current scene as a PNG, rerendering when the requested resolution differs.
-     *  @return Success or a capture/save error. */
-    VoidResult saveScreenshot(const std::string& path, int width, int height);
+    /** @brief Reads the default framebuffer (GL_BACK) into a 2D color Texture matching its dimensions.
+     *  @param target Valid 2D color Texture object whose dimensions match the current framebuffer.
+     *  @return Success or an error describing why the readback failed. */
+    VoidResult readFramebufferToTexture(const std::shared_ptr<Texture>& target);
+    /** @brief Renders @p scene into a 2D color Texture target (matching the texture's dimensions).
+     *  @details Temporarily binds an FBO backed by @p target and a depth renderbuffer, resizes internal
+     *           offscreen targets if the resolution differs, renders the scene, regenerates mipmaps
+     *           if enabled on @p target, and restores all previous OpenGL and renderer state.
+     *  @param scene Scene to render.
+     *  @param target Valid 2D color Texture object to render into.
+     *  @param aspectRatio Viewport width-to-height ratio; values <= 0 use target width / height.
+     *  @return Success or an error describing why rendering failed. */
+    VoidResult renderToTexture(Scene& scene, const std::shared_ptr<Texture>& target, float aspectRatio = -1.0f);
     /** @brief Renders one model using an explicit world transform. */
     void renderSingle(const std::shared_ptr<Model>& model, const glm::mat4& worldMatrix, const Camera& camera, float aspectRatio,
                       bool captureRadiance = false);
@@ -332,6 +350,21 @@ public:
         return renderHeight;
     }
 
+    /** @brief Returns the elapsed time in seconds accumulated across frames. */
+    float getElapsedTime() const {
+        return static_cast<float>(elapsedTime);
+    }
+
+    /** @brief Returns the delta time in seconds recorded for the current frame. */
+    float getFrameDeltaTime() const {
+        return frameDeltaTime;
+    }
+
+    /** @brief Returns the number of frames begun since renderer initialization. */
+    int getFrameCount() const {
+        return static_cast<int>(frameCount);
+    }
+
 private:
     Renderer() = default;
 
@@ -348,6 +381,8 @@ private:
 
     void renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
                        float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false);
+    void uploadCameraAndFrameUniforms(const std::shared_ptr<Shader>& shader, const Camera& camera, float aspectRatio, bool isInstanced,
+                                      bool captureRadiance, const glm::mat4* modelMatrix = nullptr) const;
     void renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
                              const std::shared_ptr<Shader>& shader);
     void renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
@@ -399,6 +434,9 @@ private:
     GLuint sceneDepthTexture = 0;
     GLuint heightFogFBO = 0;
     GLuint heightFogTexture = 0;
+    GLuint refractionFBO = 0;
+    GLuint refractionColorTexture = 0;
+    GLuint refractionDepthTexture = 0;
     std::array<GLuint, 2> postProcessFBOs{};
     std::array<GLuint, 2> postProcessTextures{};
     int ssaoWidth = 0;
@@ -411,6 +449,7 @@ private:
     int postProcessHeight = 0;
     bool postProcessTargetsReady = false;
     bool heightFogTargetsReady = false;
+    bool refractionTargetsReady = false;
     std::array<glm::vec3, 32> ssaoKernel{};
     std::shared_ptr<Shader> prePassShader;
     std::shared_ptr<Shader> ssaoShader;
@@ -422,6 +461,7 @@ private:
     std::shared_ptr<Shader> ssrBlurShader;
     std::shared_ptr<Shader> ssrDebugShader;
     std::shared_ptr<Shader> heightFogShader;
+    std::shared_ptr<Shader> refractionShader;
     std::shared_ptr<Shader> toneMapShader;
     std::vector<PostProcessPass> postProcessPasses;
     std::vector<PostProcessPass> postTonemapPasses;
@@ -468,11 +508,79 @@ private:
     unsigned int pointShadowRes = 0;
     int pointShadowCount = 0;
     int pointShadowCapacity = 0;
+    int maxArrayTextureLayers = 0;
+    struct PointShadowCasterKey {
+        const Object* object = nullptr;
+        const Model* model = nullptr;
+        std::uint64_t worldVersion = 0;
+
+        bool operator==(const PointShadowCasterKey& other) const = default;
+    };
+    struct PointShadowCacheEntry {
+        const Scene* scene = nullptr;
+        const PbrPointLight* light = nullptr;
+        glm::vec3 position{0.0f};
+        float farPlane = 0.0f;
+        unsigned int resolution = 0;
+        std::vector<PointShadowCasterKey> casters;
+        bool valid = false;
+    };
+    std::vector<PointShadowCacheEntry> pointShadowCache;
+    std::vector<PointShadowCasterKey> scratchPointShadowCasters;
+    std::vector<InstanceData> shadowInstanceData;
     std::vector<const PbrPointLight*> shadowedPointLights;
     std::unordered_map<const PbrPointLight*, int> pointShadowLayerLookup;
     std::vector<GPUMovingPointLight> gpuPointLights;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> instanceGroups;
     std::unordered_map<const Model*, std::vector<VisibleInstance>> shadowGroups;
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> culledPointShadowGroups;
+
+    void clearInstanceGroups(std::unordered_map<const Model*, std::vector<VisibleInstance>>& groups);
+
+    enum class ProfilePass : std::uint8_t {
+        CullingAndGrouping = 0,
+        Shadow,
+        PrePass,
+        SSAO,
+        SSGI,
+        SSR,
+        ForwardOpaque,
+        Particles,
+        HeightFog,
+        PostProcessing,
+        Count
+    };
+
+    struct ProfilePassStats {
+        double cpuMs = 0.0;
+        double gpuMs = 0.0;
+        std::uint32_t samples = 0;
+    };
+
+    struct GpuQuerySlot {
+        std::array<GLuint, static_cast<std::size_t>(ProfilePass::Count)> queries{};
+        std::array<bool, static_cast<std::size_t>(ProfilePass::Count)> active{};
+        bool inUse = false;
+    };
+
+    bool profilerEnabled() const;
+    void profilerBeginGpu(ProfilePass pass);
+    void profilerEndGpu(ProfilePass pass);
+    void profilerAddCpu(ProfilePass pass, float ms);
+    void profilerCollectGpuResults();
+    void profilerMaybeLog();
+    static const char* profilePassName(ProfilePass pass);
+
+    static constexpr std::size_t kProfilePassCount = static_cast<std::size_t>(ProfilePass::Count);
+    static constexpr std::size_t kProfileQueryLatencyFrames = 3;
+    std::array<GpuQuerySlot, kProfileQueryLatencyFrames> gpuQuerySlots{};
+    std::array<ProfilePassStats, kProfilePassCount> profileAccum{};
+    std::size_t profileWriteSlot = 0;
+    std::size_t profileFrameIndex = 0;
+    std::uint32_t profileAccumulatedFrames = 0;
+    std::chrono::steady_clock::time_point profileLastLogTime{};
+    bool profileLastLogTimeValid = false;
+    bool profilerInitialized = false;
 
     std::shared_ptr<Shader> particleShader;
 
@@ -503,15 +611,44 @@ private:
     void shutdownAutoExposure();
     void runAutoExposure(GLuint inputHdrTexture);
 
+    struct AutoExposureReadbackSlot {
+        GLuint buffer = 0;
+        GLsync fence = nullptr;
+        bool pending = false;
+    };
+
+    void pollAutoExposureReadback();
+
     GLuint autoExposureHistogramProgram = 0;
     GLuint autoExposureAdaptProgram = 0;
     GLuint autoExposureHistogramSSBO = 0;
     GLuint autoExposureStateSSBO = 0;
+    std::array<AutoExposureReadbackSlot, 3> autoExposureReadbackSlots{};
+    std::size_t autoExposureReadbackWriteIndex = 0;
+
+    GLint autoExposureHistogramInputTexLoc = -1;
+    GLint autoExposureHistogramResolutionLoc = -1;
+    GLint autoExposureHistogramMinLogLumLoc = -1;
+    GLint autoExposureHistogramInvLogLumRangeLoc = -1;
+
+    GLint autoExposureAdaptMinLogLumLoc = -1;
+    GLint autoExposureAdaptLogLumRangeLoc = -1;
+    GLint autoExposureAdaptDeltaTimeLoc = -1;
+    GLint autoExposureAdaptMinExposureLoc = -1;
+    GLint autoExposureAdaptMaxExposureLoc = -1;
+    GLint autoExposureAdaptAdaptSpeedLoc = -1;
+    GLint autoExposureAdaptCompensationLoc = -1;
+    GLint autoExposureAdaptLowPercentLoc = -1;
+    GLint autoExposureAdaptHighPercentLoc = -1;
+    GLint autoExposureAdaptResetAdaptationLoc = -1;
+
     bool autoExposureReady = false;
     bool autoExposureHasHistory = false;
     bool autoExposureWasEnabled = false;
     bool capturingScreenshot = false;
     float frameDeltaTime = 0.016f;
+    double elapsedTime = 0.0;
+    std::uint64_t frameCount = 0;
     std::chrono::steady_clock::time_point lastFrameTimestamp{};
     bool hasFrameTimestamp = false;
     AutoExposureDebugInfo autoExposureDebug{};

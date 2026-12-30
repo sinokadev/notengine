@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -16,8 +17,6 @@
 #include "GeneratedShaders.h"
 
 namespace knot {
-
-unsigned int createSolidColorTexture(glm::vec3 color);
 
 namespace {
 
@@ -56,6 +55,145 @@ std::string loadShaderSource(const std::string& path) {
     std::ostringstream source;
     source << file.rdbuf();
     return source.str();
+}
+
+std::string resolveShaderIncludePath(const std::string& includeName, const std::string& currentPath) {
+    namespace fs = std::filesystem;
+    if (includeName.empty()) {
+        return {};
+    }
+
+    const fs::path includePath(includeName);
+    if (includePath.is_absolute()) {
+        return includePath.lexically_normal().string();
+    }
+
+    if (!currentPath.empty()) {
+        const fs::path current(currentPath);
+        const fs::path fromCurrent = current.has_parent_path() ? (current.parent_path() / includePath) : includePath;
+        if (fs::exists(fromCurrent)) {
+            return fromCurrent.lexically_normal().string();
+        }
+    }
+
+    const fs::path fromEngine = fs::path(getEngineRoot()) / "shaders" / includePath;
+    if (fs::exists(fromEngine)) {
+        return fromEngine.lexically_normal().string();
+    }
+
+    const fs::path fromSource = fs::path(getSourceRoot()) / "shaders" / includePath;
+    if (fs::exists(fromSource)) {
+        return fromSource.lexically_normal().string();
+    }
+
+    // Fallback to engine shader dir path even if not present on disk (embedded/runtime registry may provide it).
+    return (fs::path(getEngineRoot()) / "shaders" / includePath).lexically_normal().string();
+}
+
+std::string preprocessShaderSource(const std::string& source, const std::string& currentPath, std::unordered_set<std::string>& includeStack,
+                                   std::string& errorLog) {
+    if (source.empty()) {
+        return source;
+    }
+
+    std::istringstream input(source);
+    std::ostringstream output;
+    std::string line;
+    std::size_t lineNumber = 0;
+
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        std::string trimmed = line;
+        const auto first = trimmed.find_first_not_of(" \t");
+        if (first == std::string::npos) {
+            output << line << '\n';
+            continue;
+        }
+        trimmed = trimmed.substr(first);
+
+        if (trimmed.rfind("#include", 0) == 0) {
+            auto firstQuote = trimmed.find_first_of("\"<", 8);
+            auto lastQuote = std::string::npos;
+            if (firstQuote != std::string::npos) {
+                const char closeChar = (trimmed[firstQuote] == '<') ? '>' : '"';
+                lastQuote = trimmed.find(closeChar, firstQuote + 1);
+            }
+
+            if (firstQuote == std::string::npos || lastQuote == std::string::npos || lastQuote <= firstQuote + 1) {
+                errorLog = "Invalid shader include directive in " + (currentPath.empty() ? std::string("<shader>") : currentPath) + ":" +
+                           std::to_string(lineNumber);
+                return {};
+            }
+
+            const std::string includeName = trimmed.substr(firstQuote + 1, lastQuote - firstQuote - 1);
+            const std::string includePath = resolveShaderIncludePath(includeName, currentPath);
+            if (includePath.empty()) {
+                errorLog =
+                    "Failed to resolve shader include '" + includeName + "' from " + (currentPath.empty() ? std::string("<shader>") : currentPath);
+                return {};
+            }
+
+            const std::string includeKey = std::filesystem::path(includePath).lexically_normal().string();
+            if (includeStack.count(includeKey)) {
+                errorLog = "Recursive shader include detected: " + includeKey;
+                return {};
+            }
+
+            std::string included = loadShaderSource(includePath);
+            if (included.empty()) {
+                const std::string includeFileName = std::filesystem::path(includePath).filename().string();
+                auto normalizeKey = [](const std::string& key) -> std::string {
+                    std::filesystem::path normalized(key);
+                    return normalized.lexically_normal().generic_string();
+                };
+                auto findRuntime = [&](const std::string& key, std::string& out) -> bool {
+                    std::lock_guard<std::mutex> lock(runtimeShaderSourcesMutex);
+                    const auto found = runtimeShaderSources.find(normalizeKey(key));
+                    if (found == runtimeShaderSources.end()) {
+                        return false;
+                    }
+                    out = found->second;
+                    return true;
+                };
+
+                if (Shaders::Registry.count(includeFileName)) {
+                    included = Shaders::Registry.at(includeFileName);
+                } else if (Shaders::Registry.count(includeName)) {
+                    included = Shaders::Registry.at(includeName);
+                } else if (!findRuntime(includePath, included) && !findRuntime(includeName, included)) {
+                    errorLog = "Failed to load shader include '" + includeName + "' (" + includePath + ")";
+                    return {};
+                }
+            }
+
+            includeStack.insert(includeKey);
+            const std::string processed = preprocessShaderSource(included, includePath, includeStack, errorLog);
+            includeStack.erase(includeKey);
+            if (!errorLog.empty()) {
+                return {};
+            }
+
+            output << "// begin include: " << includeName << '\n';
+            output << processed;
+            if (!processed.empty() && processed.back() != '\n') {
+                output << '\n';
+            }
+            output << "// end include: " << includeName << '\n';
+            continue;
+        }
+
+        output << line << '\n';
+    }
+
+    return output.str();
+}
+
+std::string preprocessShaderSource(const std::string& source, const std::string& currentPath, std::string& errorLog) {
+    std::unordered_set<std::string> includeStack;
+    if (!currentPath.empty()) {
+        includeStack.insert(std::filesystem::path(currentPath).lexically_normal().string());
+    }
+    return preprocessShaderSource(source, currentPath, includeStack, errorLog);
 }
 
 std::string normalizeShaderKey(const std::string& key) {
@@ -170,6 +308,28 @@ ShaderSource::ShaderSource(std::string v, std::string f) : vertexPath(v), fragme
     } else if (!ShaderRegistry::findSource(f, fragmentSourceCode)) {
         fragmentSourceCode = loadShaderSource(f);
     }
+
+    if (!vertexSourceCode.empty()) {
+        std::string preprocessError;
+        const std::string processed = preprocessShaderSource(vertexSourceCode, v, preprocessError);
+        if (!preprocessError.empty()) {
+            std::cerr << "[Error] " << preprocessError << std::endl;
+            vertexSourceCode.clear();
+        } else {
+            vertexSourceCode = processed;
+        }
+    }
+    if (!fragmentSourceCode.empty()) {
+        std::string preprocessError;
+        const std::string processed = preprocessShaderSource(fragmentSourceCode, f, preprocessError);
+        if (!preprocessError.empty()) {
+            std::cerr << "[Error] " << preprocessError << std::endl;
+            fragmentSourceCode.clear();
+        } else {
+            fragmentSourceCode = processed;
+        }
+    }
+
     if (vertexSourceCode.empty()) {
         std::cerr << "[Error] Failed to load vertex shader source: " << v << std::endl;
     }
@@ -245,6 +405,10 @@ void Shader::use() {
 }
 
 int Shader::uniformLocation(const std::string& name) const {
+    if (!valid || shaderProgram == 0) {
+        return -1;
+    }
+
     auto cached = uniformLocations.find(name);
     if (cached != uniformLocations.end()) {
         return cached->second;
@@ -269,6 +433,13 @@ void Shader::set(const std::string& name, int value) const {
     }
 }
 
+void Shader::set(const std::string& name, unsigned int value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform1ui(location, value);
+    }
+}
+
 void Shader::set(const std::string& name, float value) const {
     const int location = uniformLocation(name);
     if (location >= 0) {
@@ -290,11 +461,50 @@ void Shader::set(const std::string& name, const glm::vec3& value) const {
     }
 }
 
+void Shader::set(const std::string& name, const glm::vec4& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform4fv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::ivec2& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform2iv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::ivec3& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform3iv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::ivec4& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniform4iv(location, 1, &value[0]);
+    }
+}
+
+void Shader::set(const std::string& name, const glm::mat3& value) const {
+    const int location = uniformLocation(name);
+    if (location >= 0) {
+        glUniformMatrix3fv(location, 1, GL_FALSE, &value[0][0]);
+    }
+}
+
 void Shader::set(const std::string& name, const glm::mat4& value) const {
     const int location = uniformLocation(name);
     if (location >= 0) {
         glUniformMatrix4fv(location, 1, GL_FALSE, &value[0][0]);
     }
+}
+
+bool Shader::hasUniform(const std::string& name) const {
+    return uniformLocation(name) >= 0;
 }
 
 unsigned int Shader::getId() const {
@@ -368,18 +578,56 @@ void Model::calculateBounds() {
     boundsRadius = std::sqrt(maxDistSq);
 }
 
-glm::mat4 Transform::getWorldMatrix() const {
-    glm::mat4 T = glm::translate(glm::mat4(1.0f), position);
-    glm::mat4 R = glm::mat4_cast(rotation);
-    glm::mat4 S = glm::scale(glm::mat4(1.0f), scale);
-    glm::mat4 toPivot = glm::translate(glm::mat4(1.0f), pivot);
-    glm::mat4 fromPivot = glm::translate(glm::mat4(1.0f), -pivot);
+bool Transform::syncTransformDirty() const {
+    if (!transformDirty) {
+        if (position != cachedPosition || rotation != cachedRotation || scale != cachedScale || pivot != cachedPivot) {
+            transformDirty = true;
+        }
+    }
+    return transformDirty;
+}
 
-    return T * toPivot * R * S * fromPivot;
+bool Transform::isTransformDirty() const {
+    return syncTransformDirty();
+}
+
+glm::mat4 Transform::getWorldMatrix() const {
+    if (syncTransformDirty()) {
+        glm::mat4 T = glm::translate(glm::mat4(1.0f), position);
+        glm::mat4 R = glm::mat4_cast(rotation);
+        glm::mat4 S = glm::scale(glm::mat4(1.0f), scale);
+        glm::mat4 toPivot = glm::translate(glm::mat4(1.0f), pivot);
+        glm::mat4 fromPivot = glm::translate(glm::mat4(1.0f), -pivot);
+
+        cachedWorldMatrix = T * toPivot * R * S * fromPivot;
+        cachedPosition = position;
+        cachedRotation = rotation;
+        cachedScale = scale;
+        cachedPivot = pivot;
+        transformDirty = false;
+        ++transformVersion;
+    }
+
+    return cachedWorldMatrix;
+}
+
+std::uint64_t Object::getWorldVersion() const {
+    getWorldMatrix();
+    return objectWorldVersion;
 }
 
 glm::mat4 Object::getWorldMatrix() const {
-    return groupTransform * Transform::getWorldMatrix();
+    const glm::mat4 localMatrix = Transform::getWorldMatrix();
+    const std::uint64_t localVersion = Transform::getTransformVersion();
+
+    if (groupTransformDirty || cachedLocalVersion != localVersion) {
+        cachedObjectWorldMatrix = groupTransform * localMatrix;
+        cachedLocalVersion = localVersion;
+        groupTransformDirty = false;
+        ++objectWorldVersion;
+    }
+
+    return cachedObjectWorldMatrix;
 }
 
 bool Object::isVisible(const Frustum& frustum) const {

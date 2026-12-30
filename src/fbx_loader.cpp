@@ -43,23 +43,7 @@ constexpr uint32_t kFourCcAti2 = 0x32495441u; // "ATI2"
 constexpr uint32_t kMaxDdsDimension = 1024u;
 constexpr uint32_t kMaxDdsRawDimension = 8192u;
 
-struct OwnedGlTexture {
-    unsigned int id = 0;
-
-    explicit OwnedGlTexture(unsigned int texId) : id(texId) {
-    }
-
-    ~OwnedGlTexture() {
-        if (id != 0 && glfwGetCurrentContext() != nullptr) {
-            glDeleteTextures(1, &id);
-        }
-    }
-
-    OwnedGlTexture(const OwnedGlTexture&) = delete;
-    OwnedGlTexture& operator=(const OwnedGlTexture&) = delete;
-};
-
-using OwnedTexturePtr = std::shared_ptr<OwnedGlTexture>;
+using TexturePtr = std::shared_ptr<Texture>;
 
 bool checkedMul(size_t a, size_t b, size_t& out) {
     if (a != 0 && b > std::numeric_limits<size_t>::max() / a) {
@@ -420,7 +404,7 @@ public:
         }
     }
 
-    OwnedTexturePtr get(const ufbx_texture* tex, TextureMode mode) {
+    TexturePtr get(const ufbx_texture* tex, TextureMode mode) {
         if (!tex) {
             return nullptr;
         }
@@ -441,10 +425,9 @@ public:
             return nullptr;
         }
 
-        const unsigned int texId = upload(*img, mode);
-        OwnedTexturePtr owned = texId != 0 ? std::make_shared<OwnedGlTexture>(texId) : nullptr;
-        glCache_.emplace(cacheKey, owned);
-        return owned;
+        TexturePtr texture = upload(*img, mode);
+        glCache_.emplace(cacheKey, texture);
+        return texture;
     }
 
     bool hasNonZeroChannel(const ufbx_texture* tex, int channel) {
@@ -609,15 +592,10 @@ private:
         return &it->second;
     }
 
-    static unsigned int upload(const DecodedImage& img, TextureMode mode) {
-        GLuint textureID = 0;
-        glGenTextures(1, &textureID);
-        glBindTexture(GL_TEXTURE_2D, textureID);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
+    static TexturePtr upload(const DecodedImage& img, TextureMode mode) {
         const size_t pixelCount = static_cast<size_t>(img.width) * img.height;
-        const GLsizei w = static_cast<GLsizei>(img.width);
-        const GLsizei h = static_cast<GLsizei>(img.height);
+        const int w = static_cast<int>(img.width);
+        const int h = static_cast<int>(img.height);
 
         if (mode == TextureMode::AlbedoCutout || mode == TextureMode::AlbedoTranslucent) {
             uint8_t maxAlpha = 0;
@@ -631,55 +609,40 @@ private:
                 for (size_t i = 0; i < pixelCount; ++i) {
                     opaque[i * 4 + 3] = 255;
                 }
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, opaque.data());
-            } else if (mode == TextureMode::AlbedoCutout) {
+                return Texture::fromMemory(opaque.data(), w, h, TextureFormat::RGBA8, true);
+            }
+            if (mode == TextureMode::AlbedoCutout) {
                 // Binarize cutout alpha so foliage/ironwork/curtains stay in the opaque pass with depth, shadows, and SSAO.
                 std::vector<uint8_t> cutout(img.rgba);
                 for (size_t i = 0; i < pixelCount; ++i) {
                     cutout[i * 4 + 3] = (cutout[i * 4 + 3] >= 128) ? 255 : 0;
                 }
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, cutout.data());
-            } else {
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+                return Texture::fromMemory(cutout.data(), w, h, TextureFormat::RGBA8, true);
             }
-        } else if (mode == TextureMode::NormalRGB) {
+            return Texture::fromMemory(img.rgba.data(), w, h, TextureFormat::RGBA8, true);
+        }
+        if (mode == TextureMode::NormalRGB) {
             std::vector<uint8_t> rgb(pixelCount * 3);
             for (size_t i = 0; i < pixelCount; ++i) {
                 rgb[i * 3 + 0] = img.rgba[i * 4 + 0];
                 rgb[i * 3 + 1] = img.rgba[i * 4 + 1];
                 rgb[i * 3 + 2] = img.rgba[i * 4 + 2];
             }
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
-        } else {
-            const int ch = (mode == TextureMode::ChannelR) ? 0 : (mode == TextureMode::ChannelG ? 1 : 2);
-            std::vector<uint8_t> single(pixelCount);
-            for (size_t i = 0; i < pixelCount; ++i) {
-                single[i] = img.rgba[i * 4 + ch];
-            }
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, single.data());
+            return Texture::fromMemory(rgb.data(), w, h, TextureFormat::RGB8, true);
         }
 
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glGenerateMipmap(GL_TEXTURE_2D);
-
-        if (supportsAnisotropicFiltering()) {
-            float maxAniso = 1.0f;
-            glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &maxAniso);
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAniso, 8.0f));
+        const int ch = (mode == TextureMode::ChannelR) ? 0 : (mode == TextureMode::ChannelG ? 1 : 2);
+        std::vector<uint8_t> single(pixelCount);
+        for (size_t i = 0; i < pixelCount; ++i) {
+            single[i] = img.rgba[i * 4 + ch];
         }
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-        return textureID;
+        return Texture::fromMemory(single.data(), w, h, TextureFormat::R8, true);
     }
 
     fs::path fbxDir_;
     std::unordered_map<std::string, std::string> basenameLookup_;
     std::unordered_map<std::string, DecodedImage> cpuCache_;
-    std::unordered_map<std::string, OwnedTexturePtr> glCache_;
+    std::unordered_map<std::string, TexturePtr> glCache_;
 };
 
 // ---------------------------------------------------------------------------
@@ -746,32 +709,43 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
     const ufbx_texture* specTex = mat->fbx.specular_color.texture ? mat->fbx.specular_color.texture : mat->pbr.specular_color.texture;
 
     const TextureMode albedoMode = isGlass ? TextureMode::AlbedoTranslucent : TextureMode::AlbedoCutout;
-    OwnedTexturePtr albedoOwner = textures.get(albedoTex, albedoMode);
-    OwnedTexturePtr normalOwner = textures.get(normalTex, TextureMode::NormalRGB);
+    TexturePtr albedoTexObj = textures.get(albedoTex, albedoMode);
+    TexturePtr normalTexObj = textures.get(normalTex, TextureMode::NormalRGB);
 
     // Bistro convention: *_Specular.dds packs R=AO, G=Roughness, B=Metalness.
-    OwnedTexturePtr aoOwner = mat->pbr.ambient_occlusion.texture ? textures.get(mat->pbr.ambient_occlusion.texture, TextureMode::ChannelR) : nullptr;
-    OwnedTexturePtr roughnessOwner = mat->pbr.roughness.texture ? textures.get(mat->pbr.roughness.texture, TextureMode::ChannelR) : nullptr;
-    OwnedTexturePtr metallicOwner = mat->pbr.metalness.texture ? textures.get(mat->pbr.metalness.texture, TextureMode::ChannelR) : nullptr;
+    TexturePtr aoTexObj = mat->pbr.ambient_occlusion.texture ? textures.get(mat->pbr.ambient_occlusion.texture, TextureMode::ChannelR) : nullptr;
+    TexturePtr roughnessTexObj = mat->pbr.roughness.texture ? textures.get(mat->pbr.roughness.texture, TextureMode::ChannelR) : nullptr;
+    TexturePtr metallicTexObj = mat->pbr.metalness.texture ? textures.get(mat->pbr.metalness.texture, TextureMode::ChannelR) : nullptr;
 
     if (specTex) {
         // Bistro's *_Specular.dds files have an unbaked all-zero R channel; keep white AO fallback in that case.
-        if (!aoOwner && textures.hasNonZeroChannel(specTex, 0))
-            aoOwner = textures.get(specTex, TextureMode::ChannelR);
-        if (!roughnessOwner)
-            roughnessOwner = textures.get(specTex, TextureMode::ChannelG);
-        if (!metallicOwner)
-            metallicOwner = textures.get(specTex, TextureMode::ChannelB);
+        if (!aoTexObj && textures.hasNonZeroChannel(specTex, 0))
+            aoTexObj = textures.get(specTex, TextureMode::ChannelR);
+        if (!roughnessTexObj)
+            roughnessTexObj = textures.get(specTex, TextureMode::ChannelG);
+        if (!metallicTexObj)
+            metallicTexObj = textures.get(specTex, TextureMode::ChannelB);
     }
 
     const float roughnessFactor = mat->pbr.roughness.has_value ? static_cast<float>(mat->pbr.roughness.value_real) : 0.6f;
     const float metallicFactor = mat->pbr.metalness.has_value ? static_cast<float>(mat->pbr.metalness.value_real) : 0.0f;
 
     // Maya/FBX Bistro sets fbx.transparency_factor = 1.0 even on opaque surfaces,
-    // so only honour explicit PBR opacity values (alpha cutout comes from albedo.a).
+    // so only honour explicit PBR opacity values or non-zero fbx.transparency_color
+    // (alpha cutout/translucency can also come from albedo.a).
     float opacity = 1.0f;
     if (mat->pbr.opacity.has_value && !mat->pbr.opacity.texture) {
         opacity = glm::clamp(static_cast<float>(mat->pbr.opacity.value_real), 0.0f, 1.0f);
+    } else if (mat->fbx.transparency_color.has_value) {
+        const float factor =
+            mat->fbx.transparency_factor.has_value ? glm::clamp(static_cast<float>(mat->fbx.transparency_factor.value_real), 0.0f, 1.0f) : 1.0f;
+        const glm::vec3 transColor(static_cast<float>(mat->fbx.transparency_color.value_vec4.x),
+                                   static_cast<float>(mat->fbx.transparency_color.value_vec4.y),
+                                   static_cast<float>(mat->fbx.transparency_color.value_vec4.z));
+        const float transLum = glm::dot(transColor, glm::vec3(0.2126f, 0.7152f, 0.0722f)) * factor;
+        if (transLum > 0.001f) {
+            opacity = glm::clamp(1.0f - transLum, 0.0f, 1.0f);
+        }
     }
 
     const bool thinSurface = lowerName.find("foliage") != std::string::npos || lowerName.find("leaf") != std::string::npos ||
@@ -779,14 +753,11 @@ std::shared_ptr<PbrMaterial> buildMaterial(const ufbx_material* mat, TextureRegi
                              lowerName.find("ivy") != std::string::npos || lowerName.find("plant") != std::string::npos ||
                              lowerName.find("tree") != std::string::npos || lowerName.find("curtain") != std::string::npos ||
                              lowerName.find("banner") != std::string::npos || lowerName.find("awning") != std::string::npos;
-    const bool doubleSided = ufbx_find_bool(&mat->props, "DoubleSided", false) || thinSurface || textures.hasPartialAlpha(albedoTex);
+    const bool doubleSided = ufbx_find_bool(&mat->props, "DoubleSided", false) || thinSurface || isGlass || textures.hasPartialAlpha(albedoTex);
 
-    auto material = std::make_shared<PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, albedoOwner ? albedoOwner->id : 0u,
-                                                  metallicOwner ? metallicOwner->id : 0u, roughnessOwner ? roughnessOwner->id : 0u,
-                                                  aoOwner ? aoOwner->id : 0u, normalOwner ? normalOwner->id : 0u, opacity, 1.0f, doubleSided);
-    material->setTextureOwners(std::move(albedoOwner), std::move(metallicOwner), std::move(roughnessOwner), std::move(aoOwner),
-                               std::move(normalOwner));
-    return material;
+    return std::make_shared<PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, std::move(albedoTexObj),
+                                         std::move(metallicTexObj), std::move(roughnessTexObj), std::move(aoTexObj), std::move(normalTexObj), opacity,
+                                         1.0f, doubleSided);
 }
 
 std::shared_ptr<Mesh> buildMeshFromPart(const ufbx_mesh* fbxMesh, const ufbx_mesh_part& part) {

@@ -162,6 +162,7 @@ inline void drawLoadingSplash(int framebufferWidth, int framebufferHeight) {
     if (!program || !vao || !texture || framebufferWidth <= 0 || framebufferHeight <= 0)
         return;
     glViewport(0, 0, framebufferWidth, framebufferHeight);
+    const GLboolean depthTestWasEnabled = glIsEnabled(GL_DEPTH_TEST);
     glDisable(GL_DEPTH_TEST);
     glUseProgram(program);
     const float screenAspect = static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight);
@@ -174,6 +175,9 @@ inline void drawLoadingSplash(int framebufferWidth, int framebufferHeight) {
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
+    if (depthTestWasEnabled) {
+        glEnable(GL_DEPTH_TEST);
+    }
 }
 
 } // namespace knot::utility

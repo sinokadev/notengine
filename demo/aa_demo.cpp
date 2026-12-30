@@ -97,20 +97,11 @@ struct OwnedTexture {
     }
 };
 
-GLuint uploadRgbaTextureNoMip(int size, const std::vector<unsigned char>& pixels) {
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
-    return tex;
+std::shared_ptr<knot::Texture> uploadRgbaTextureNoMip(int size, const std::vector<unsigned char>& pixels) {
+    return knot::Texture::fromMemory(pixels.data(), size, size, knot::TextureFormat::RGBA8, false);
 }
 
-OwnedTexture createCheckerboardTexture(int size, int cellsPerSide) {
+std::shared_ptr<knot::Texture> createCheckerboardTexture(int size, int cellsPerSide) {
     std::vector<unsigned char> pixels(static_cast<size_t>(size) * static_cast<size_t>(size) * 4);
     const int cellSize = std::max(1, size / std::max(1, cellsPerSide));
 
@@ -125,10 +116,10 @@ OwnedTexture createCheckerboardTexture(int size, int cellsPerSide) {
         }
     }
 
-    return OwnedTexture(uploadRgbaTextureNoMip(size, pixels));
+    return uploadRgbaTextureNoMip(size, pixels);
 }
 
-OwnedTexture createDiagonalStripeTexture(int size, int stripePeriod) {
+std::shared_ptr<knot::Texture> createDiagonalStripeTexture(int size, int stripePeriod) {
     std::vector<unsigned char> pixels(static_cast<size_t>(size) * static_cast<size_t>(size) * 4);
     const int period = std::max(2, stripePeriod);
     const int halfPeriod = period / 2;
@@ -145,7 +136,7 @@ OwnedTexture createDiagonalStripeTexture(int size, int stripePeriod) {
         }
     }
 
-    return OwnedTexture(uploadRgbaTextureNoMip(size, pixels));
+    return uploadRgbaTextureNoMip(size, pixels);
 }
 
 std::shared_ptr<knot::Mesh> createTiledPlane(float width, float height, float uvRepeatX, float uvRepeatY) {
@@ -268,8 +259,8 @@ int main() {
     }
 
     // Procedural high-frequency textures without mipmaps to expose moire and texture aliasing.
-    OwnedTexture checkerTex = createCheckerboardTexture(256, 8);
-    OwnedTexture stripeTex = createDiagonalStripeTexture(256, 12);
+    auto checkerTex = createCheckerboardTexture(256, 8);
+    auto stripeTex = createDiagonalStripeTexture(256, 12);
 
     auto cube = knot::createCube();
     auto sphere = knot::createSphere(32, 24);
@@ -277,8 +268,8 @@ int main() {
     auto stripePlane = createTiledPlane(4.8f, 4.4f, 5.0f, 5.0f);
     auto backdropPlane = knot::createPlane(1.0f, 1.0f);
 
-    auto floorMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(1.0f), 0.05f, 0.65f, 1.0f, checkerTex.id);
-    auto stripeMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(1.0f), 0.05f, 0.55f, 1.0f, stripeTex.id);
+    auto floorMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(1.0f), 0.05f, 0.65f, 1.0f, checkerTex);
+    auto stripeMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(1.0f), 0.05f, 0.55f, 1.0f, stripeTex);
     auto darkBackdropMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(0.025f, 0.028f, 0.035f), 0.0f, 0.95f);
     auto whiteWallMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(0.95f, 0.95f, 0.96f), 0.0f, 0.9f);
     auto darkBarMat = std::make_shared<knot::PbrMaterial>(pbrShader, glm::vec3(0.04f, 0.045f, 0.055f), 0.1f, 0.72f);
