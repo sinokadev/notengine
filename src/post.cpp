@@ -826,7 +826,7 @@ private:
         if (loadError) {
             return std::unexpected(*loadError);
         }
-        auto loaded = loadInternalShader("shaders/dof.frag", "internal.post.dof");
+        auto loaded = loadInternalShader("shaders/post/dof.frag", "internal.post.dof");
         if (!loaded) {
             loadError = loaded.error();
             return std::unexpected(*loadError);
@@ -899,7 +899,7 @@ private:
         if (loadError) {
             return std::unexpected(*loadError);
         }
-        auto loaded = loadInternalShader("shaders/motion_blur.frag", "internal.post.motionblur");
+        auto loaded = loadInternalShader("shaders/post/motion_blur.frag", "internal.post.motionblur");
         if (!loaded) {
             loadError = loaded.error();
             return std::unexpected(*loadError);
@@ -961,7 +961,7 @@ private:
         if (loadError) {
             return std::unexpected(*loadError);
         }
-        auto loaded = loadInternalShader("shaders/lens_flare.frag", "internal.post.lensflare");
+        auto loaded = loadInternalShader("shaders/post/lens_flare.frag", "internal.post.lensflare");
         if (!loaded) {
             loadError = loaded.error();
             return std::unexpected(*loadError);
