@@ -35,9 +35,9 @@
 - [x] Reflection Probe
 - [ ] Ray Tracing
 - [x] Fog - 12월
-- [ ] 대기 산란
+- [x] 대기 산란 (실험적 기능)
 - [ ] Subsurface Scattering
-- [ ] Volumetric 렌더링/레이마칭
+- [x] Volumetric 렌더링/레이마칭 (실험적 기능)
 - [x] Post-processing
 - [x] Bloom
 - [x] Godray
@@ -92,12 +92,12 @@
 - [ ] Emissive Materials 개선
 
 ### Environment Rendering
-- [ ] Procedural Sky
-- [ ] Dynamic Sky
-- [ ] Atmospheric Scattering
+- [x] Procedural Sky (실험적 기능)
+- [x] Dynamic Sky (실험적 기능)
+- [x] Atmospheric Scattering (실험적 기능)
 - [ ] Volumetric Clouds
 - [x] Height Fog
-- [ ] Volumetric Fog
+- [x] Volumetric Fog (실험적 기능)
 - [ ] Water Rendering
 - [ ] Ocean Simulation
 - [ ] Planar Water Reflections
@@ -110,7 +110,7 @@
 - [ ] Motion Blur
 - [ ] Chromatic Aberration
 - [x] Vignette
-- [ ] Color Grading
+- [x] Color Grading (실험적 기능)
 - [ ] Film Grain
 - [x] Auto Exposure
 - [x] HDR Tonemapping 개선
@@ -158,7 +158,7 @@
 - [ ] Overdraw Visualization
 - [ ] Light Complexity Visualization
 - [ ] Shadow Map Debugger
-- [ ] GPU Timing Profiler
+- [x] GPU Timing Profiler
 - [x] RenderDoc 디버깅 지원
 
 #### 투명한 물체
@@ -178,30 +178,30 @@
 - [ ] GUI 시스템
 - [x] 빌드시 셰이더를 소스코드에 자동으로 포함하도록 하기(Cmake)
 - [x] Seno (ScEne format for NOt engine) 로딩
-- [ ] 렌더 패스 커스텀 가능하게 하기
+- [x] 렌더 패스 커스텀 가능하게 하기 (후처리 커스텀 패스 `addPostProcessPass`)
 - [ ] 입력 액션 매핑 (Input Action System)
 - [ ] 게임패드 / 컨트롤러 지원
 - [ ] 입력 상태 구분 (Pressed / Held(방금 누르고 나서 다음 프레임에도 계속 지속중) / Released) (지금 있는 REPEAT은 Held랑 다른 기능)
 - [ ] Fixed Timestep (`fixedUpdate`)
 - [ ] Time Scale / 일시정지
 - [ ] 씬 전환 (Scene Transition) 및 비동기 로딩
-- [ ] 오브젝트 계층 구조 (Parent-Child Transform) / 프리팹 (Prefab)
+- [x] 오브젝트 계층 구조 (단방향 Parent-Child Transform) / 프리팹 (Prefab) (프리팹 미구현)
 - [ ] 씬 직렬화 / 역직렬화 (`saveSeno`)
 - [ ] 셰이더 핫 리로딩 (및 데이터/리소스 핫 리로딩 내장 검토)
 - [ ] 리소스 캐싱 및 참조 카운팅 (정식 `Texture` 클래스 등 소유권 통합)
 - [ ] 가상 파일 시스템 (VFS) / 에셋 아카이브 패키징
 - [ ] 로깅 시스템 (레벨별 출력, 파일 저장 등)
 - [ ] 개발자 콘솔 / 커맨드 시스템 (TCP 등 포트 열어서 외부 입력으로 수신)
-- [ ] 런타임 메시/버텍스 변형
+- [x] 런타임 메시/버텍스 변형
 
 #### 카메라
 - [x] 직교 투영 카메라
 - [x] 오브젝트 추적 카메라 - 2026-11-0003
 
 #### 에니메이션
-- [ ] Bone
+- [x] Bone
 - [x] tween 에니메이션
-- [ ] bone 에니메이션
+- [x] bone 에니메이션
 
 ### 리팩토링
 - [ ] resources.h 분리
@@ -231,9 +231,9 @@
 - [x] 하드코딩된 상수들을 하나의 상태머신 헤더로 묶어서 설정하기 편하게 하기
 - [x] Amazon Lumberyard Bistro 렌더링해보기
 - [ ] V-Sync 말고 제대로된 FPS 제한 만들기
-- [ ] Image/Texture 클래스 만들기, 이미지를 파일 경로로 불러오거나 GL 텍스쳐 아이디로 받는 부분들 텍스쳐 클래스 객체 포인터 받도록 수정
-- [ ] 텍스쳐 생성 함수들 텍스쳐 클래스 생성자같은 곳으로 옮기기
-- [ ] 텍스쳐 생성을 이미지 파일 외의 코드에서 절차적 생성하는것도 쉽도록 어떤 생성자 함수나 기타등등 만들기
+- [x] Image/Texture 클래스 만들기, 이미지를 파일 경로로 불러오거나 GL 텍스쳐 아이디로 받는 부분들 텍스쳐 클래스 객체 포인터 받도록 수정
+- [x] 텍스쳐 생성 함수들 텍스쳐 클래스 생성자같은 곳으로 옮기기
+- [x] 텍스쳐 생성을 이미지 파일 외의 코드에서 절차적 생성하는것도 쉽도록 어떤 생성자 함수나 기타등등 만들기
 - [x] 자동노출 (화면에 따라서 앰비언트 값 자동으로 조정)
 
 ### 0.2.4 릴리즈 점검 후속 과제
