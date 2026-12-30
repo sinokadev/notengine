@@ -353,6 +353,9 @@ VoidResult Scene::loadSeno(const std::string& path) {
             if (type == "HDR") {
                 hasHDRSky = true;
                 skyPath = resolveAssetPath(sky.value("path", ""));
+                if (skyPath.empty()) {
+                    return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid or disallowed sky asset path"));
+                }
             }
         }
 
@@ -376,6 +379,9 @@ VoidResult Scene::loadSeno(const std::string& path) {
                 if (meshData.is_string()) {
                     std::string meshPath = meshData.get<std::string>();
                     meshPath = resolveAssetPath(meshPath);
+                    if (meshPath.empty()) {
+                        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid or disallowed mesh asset path"));
+                    }
 
                     if (isGLTFPath(meshPath)) {
                         return std::unexpected(
@@ -538,6 +544,9 @@ VoidResult Scene::loadSeno(const std::string& path) {
                     }
 
                     objPath = resolveAssetPath(objPath);
+                    if (objPath.empty()) {
+                        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid or disallowed model asset path"));
+                    }
 
                     const bool isGLTF = isGLTFPath(objPath);
                     if (isGLTF && (modelData.contains("mesh") || modelData.contains("material") || modelData.contains("submeshes"))) {
