@@ -7,11 +7,15 @@
 #include <tinyobjloader/tiny_obj_loader.h>
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
 #include <unordered_map>
+
+#include "scene_asset_path.h"
 
 namespace knot {
 namespace {
@@ -445,27 +449,23 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
 
     std::unordered_map<std::string, OwnedTexturePtr> textureCache;
 
-    auto getTexture = [&objDir, &textureCache](const std::string& texName) -> OwnedTexturePtr {
+    const std::filesystem::path allowedRoot(getSourceRoot());
+
+    auto getTexture = [&objDir, &allowedRoot, &textureCache](const std::string& texName) -> OwnedTexturePtr {
         if (texName.empty())
             return nullptr;
 
-        std::filesystem::path path(texName);
-
-        if (!path.is_absolute()) {
-            path = std::filesystem::path(objDir) / path;
+        const auto resolved = resolveContained(texName, std::filesystem::path(objDir), allowedRoot);
+        if (!resolved) {
+            std::cout << "[Warning] MTL texture path rejected or not found: " << texName << std::endl;
+            return nullptr;
         }
 
-        const std::string pathStr = path.generic_string();
+        const std::string pathStr = resolved->generic_string();
 
         auto it = textureCache.find(pathStr);
         if (it != textureCache.end())
             return it->second;
-
-        if (!std::filesystem::exists(path)) {
-            std::cout << "[Warning] MTL texture not found: " << pathStr << std::endl;
-            textureCache.emplace(pathStr, nullptr);
-            return nullptr;
-        }
 
         const unsigned int textureId = loadTextureFromFile(pathStr);
         OwnedTexturePtr owned = textureId != 0 ? std::make_shared<OwnedGlTexture>(textureId) : nullptr;
@@ -604,8 +604,59 @@ bool validGLTFStorage(const cgltf_data& data) {
 
 using GLTFData = std::unique_ptr<cgltf_data, decltype(&cgltf_free)>;
 
+cgltf_result readContainedGLTFFile(const cgltf_memory_options*, const cgltf_file_options*, const char* path,
+                                   cgltf_size* size, void** data) {
+    if (!path || !size || !data)
+        return cgltf_result_invalid_options;
+
+    std::string decoded(path);
+    cgltf_decode_uri(decoded.data());
+    decoded.resize(std::strlen(decoded.c_str()));
+
+    std::error_code ec;
+    const std::filesystem::path rootC = std::filesystem::weakly_canonical(getSourceRoot(), ec);
+    if (ec || rootC.empty())
+        return cgltf_result_file_not_found;
+
+    const std::filesystem::path full = std::filesystem::weakly_canonical(std::filesystem::path(decoded), ec);
+    if (ec || full.empty())
+        return cgltf_result_file_not_found;
+
+    const std::filesystem::path rel = full.lexically_relative(rootC);
+    if (rel.empty() || *rel.begin() == ".." || !std::filesystem::is_regular_file(full, ec) || ec)
+        return cgltf_result_file_not_found;
+
+    std::ifstream file(full, std::ios::binary | std::ios::ate);
+    if (!file)
+        return cgltf_result_file_not_found;
+
+    const std::streamsize fileSize = file.tellg();
+    if (fileSize < 0)
+        return cgltf_result_io_error;
+
+    file.seekg(0, std::ios::beg);
+    void* buffer = std::malloc(fileSize > 0 ? static_cast<size_t>(fileSize) : 1);
+    if (!buffer)
+        return cgltf_result_out_of_memory;
+
+    if (fileSize > 0 && !file.read(static_cast<char*>(buffer), fileSize)) {
+        std::free(buffer);
+        return cgltf_result_io_error;
+    }
+
+    *size = static_cast<cgltf_size>(fileSize);
+    *data = buffer;
+    return cgltf_result_success;
+}
+
+void releaseContainedGLTFFile(const cgltf_memory_options*, const cgltf_file_options*, void* data, cgltf_size) {
+    std::free(data);
+}
+
 GLTFData readGLTF(const std::string& filePath) {
     cgltf_options options{};
+    options.file.read = readContainedGLTFFile;
+    options.file.release = releaseContainedGLTFFile;
     cgltf_data* raw = nullptr;
     if (cgltf_parse_file(&options, filePath.c_str(), &raw) != cgltf_result_success) {
         std::cerr << "[Error] GLTF: Failed to parse file: " << filePath << '\n';
@@ -644,10 +695,17 @@ knot::OwnedTexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std
         const unsigned char* data = cgltf_buffer_view_data(bv);
         pixels = stbi_load_from_memory(data, static_cast<int>(bv->size), &w, &h, &channels, 4);
     } else if (image->uri) {
-        std::filesystem::path texPath(image->uri);
-        if (!texPath.is_absolute())
-            texPath = std::filesystem::path(gltfDir) / texPath;
-        pixels = stbi_load(texPath.string().c_str(), &w, &h, &channels, 4);
+        std::string decoded(image->uri);
+        cgltf_decode_uri(decoded.data());
+        decoded.resize(std::strlen(decoded.c_str()));
+
+        const auto resolved = knot::resolveContained(decoded, std::filesystem::path(gltfDir), knot::getSourceRoot());
+        if (!resolved) {
+            std::cerr << "[Warning] GLTF: rejected or missing texture path: " << image->uri << "\n";
+            cache.emplace(key, nullptr);
+            return nullptr;
+        }
+        pixels = stbi_load(resolved->string().c_str(), &w, &h, &channels, 4);
     }
 
     if (!pixels) {

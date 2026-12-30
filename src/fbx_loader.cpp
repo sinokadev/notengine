@@ -27,6 +27,7 @@
 #include <ufbx.h>
 
 #include <knot/resources.h>
+#include "scene_asset_path.h"
 
 namespace knot {
 namespace {
@@ -40,7 +41,7 @@ constexpr uint32_t kFourCcDxt1 = 0x31545844u; // "DXT1"
 constexpr uint32_t kFourCcDxt5 = 0x35545844u; // "DXT5"
 constexpr uint32_t kFourCcAti2 = 0x32495441u; // "ATI2"
 constexpr uint32_t kMaxDdsDimension = 1024u;
-constexpr uint32_t kMaxDdsRawDimension = 32768u;
+constexpr uint32_t kMaxDdsRawDimension = 8192u;
 
 struct OwnedGlTexture {
     unsigned int id = 0;
@@ -392,7 +393,8 @@ bool decodeDDSFile(const std::string& path, DecodedImage& out) {
         return false;
     }
     const std::streamsize fileSize = file.tellg();
-    if (fileSize < 128) {
+    constexpr std::streamsize kMaxDdsFileSize = 256ll * 1024 * 1024;
+    if (fileSize < 128 || fileSize > kMaxDdsFileSize) {
         return false;
     }
     file.seekg(0, std::ios::beg);
@@ -514,24 +516,29 @@ private:
             tex->relative_filename.data ? tex->relative_filename.data : "",
         };
 
-        std::error_code ec;
+        const fs::path allowedRoot = fs::path(getSourceRoot());
+
         for (const char* raw : candidates) {
             if (!raw[0])
                 continue;
             const std::string normalized = normalizePathSeparators(raw);
-            fs::path p(normalized);
-            if (fs::exists(p, ec) && fs::is_regular_file(p, ec)) {
-                return p.string();
-            }
-            if (p.is_relative()) {
-                fs::path joined = fbxDir_ / p;
-                if (fs::exists(joined, ec) && fs::is_regular_file(joined, ec)) {
-                    return joined.string();
+            const fs::path p(normalized);
+            if (!p.is_absolute() && !p.has_root_name()) {
+                if (auto resolved = resolveContained(normalized, fbxDir_, allowedRoot)) {
+                    return resolved->string();
                 }
             }
             const std::string baseLower = toLowerAscii(p.filename().string());
             if (auto it = basenameLookup_.find(baseLower); it != basenameLookup_.end()) {
-                return it->second;
+                std::error_code ec;
+                const fs::path candidate = fs::weakly_canonical(it->second, ec);
+                const fs::path rootC = fs::weakly_canonical(allowedRoot, ec);
+                if (!ec && !candidate.empty() && !rootC.empty()) {
+                    const fs::path rel = candidate.lexically_relative(rootC);
+                    if (!rel.empty() && *rel.begin() != ".." && fs::is_regular_file(candidate, ec) && !ec) {
+                        return candidate.string();
+                    }
+                }
             }
         }
         return {};
