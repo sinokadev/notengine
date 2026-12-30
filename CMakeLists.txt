@@ -186,6 +186,50 @@ endforeach()
 
 add_custom_target(notengine_demos DEPENDS ${NOTENGINE_DEMO_TARGETS})
 
+# Optional Jolt physics demo (keeps notengine core free of physics dependencies)
+option(NOTENGINE_BUILD_PHYSICS_DEMO "Build optional Jolt physics demo (demo/physics/)" OFF)
+if(NOTENGINE_BUILD_PHYSICS_DEMO)
+    find_package(Jolt CONFIG QUIET)
+    if(NOT TARGET Jolt::Jolt AND NOT TARGET Jolt)
+        if(NOT NOTENGINE_FETCH_DEPENDENCIES)
+            message(FATAL_ERROR "Jolt was not found and NOTENGINE_FETCH_DEPENDENCIES is OFF.")
+        endif()
+        message(STATUS "Jolt not found. Fetching Jolt Physics...")
+        set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+        set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+        set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+        set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+        set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            JoltPhysics
+            GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+            GIT_TAG        v5.3.0
+            GIT_SHALLOW    TRUE
+            SOURCE_SUBDIR  Build
+        )
+        FetchContent_MakeAvailable(JoltPhysics)
+    endif()
+
+    file(GLOB PHYSICS_DEMO_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/demo/physics/*.cpp")
+    set(NOTENGINE_PHYSICS_DEMO_TARGETS "")
+
+    foreach(physics_src ${PHYSICS_DEMO_SOURCES})
+        get_filename_component(physics_name ${physics_src} NAME_WE)
+        add_executable(${physics_name} EXCLUDE_FROM_ALL ${physics_src})
+        if(TARGET Jolt::Jolt)
+            target_link_libraries(${physics_name} PRIVATE notengine Jolt::Jolt)
+        else()
+            target_link_libraries(${physics_name} PRIVATE notengine Jolt)
+        endif()
+        target_include_directories(${physics_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/demo/physics")
+        set_target_properties(${physics_name} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        list(APPEND NOTENGINE_PHYSICS_DEMO_TARGETS ${physics_name})
+    endforeach()
+
+    add_custom_target(notengine_physics_demos DEPENDS ${NOTENGINE_PHYSICS_DEMO_TARGETS})
+endif()
+
 enable_testing()
 set(NOTENGINE_TEST_TARGETS "")
 
@@ -209,6 +253,7 @@ notengine_add_test(transform_and_managers transform_and_managers.cpp cpu)
 notengine_add_test(state_and_input state_and_input.cpp cpu)
 notengine_add_test(mesh_and_post mesh_and_post.cpp cpu)
 notengine_add_test(fbx_loader fbx_loader.cpp cpu)
+notengine_add_test(bounds_and_physics bounds_and_physics.cpp cpu)
 
 # Tests requiring an OpenGL 4.3 context
 notengine_add_test(group group.cpp gl)

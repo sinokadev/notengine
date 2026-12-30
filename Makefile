@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-.PHONY: all docs format cloc setting
+.PHONY: all docs format cloc setting physics setting-physics
 
 docs:
 	cd docs && doxygen Doxyfile
@@ -15,9 +15,15 @@ format:
 
 all:
 	cmake --build --preset ninja-release-all
-	
+
+physics:
+	cmake --build --preset ninja-release-physics
+
 setting:
 	cmake --preset ninja-release
+
+setting-physics:
+	cmake --preset ninja-release-physics
 
 cloc:
 	cloc --include-ext=cpp,h,frag,vert --force-lang="C++",frag --force-lang="C++",vert ./src ./include/knot ./shaders

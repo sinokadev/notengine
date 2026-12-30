@@ -24,6 +24,26 @@
             }
         },
         {
+            "name": "ninja-debug-physics",
+            "displayName": "Ninja - Debug (Physics)",
+            "description": "Configure using Ninja (Debug) with Jolt physics demos enabled",
+            "inherits": "ninja-debug",
+            "binaryDir": "${sourceDir}/build/ninja-debug-physics",
+            "cacheVariables": {
+                "NOTENGINE_BUILD_PHYSICS_DEMO": "ON"
+            }
+        },
+        {
+            "name": "ninja-release-physics",
+            "displayName": "Ninja - Release (Physics)",
+            "description": "Configure using Ninja (Release) with Jolt physics demos enabled",
+            "inherits": "ninja-release",
+            "binaryDir": "${sourceDir}/build/ninja-release-physics",
+            "cacheVariables": {
+                "NOTENGINE_BUILD_PHYSICS_DEMO": "ON"
+            }
+        },
+        {
             "name": "ninja-multi",
             "displayName": "Ninja Multi-Config",
             "description": "Configure using Ninja Multi-Config",
@@ -105,6 +125,22 @@
             "targets": [
                 "notengine_demos",
                 "notengine_tests"
+            ]
+        },
+        {
+            "name": "ninja-debug-physics",
+            "displayName": "Ninja Debug - Physics Demos",
+            "configurePreset": "ninja-debug-physics",
+            "targets": [
+                "notengine_physics_demos"
+            ]
+        },
+        {
+            "name": "ninja-release-physics",
+            "displayName": "Ninja Release - Physics Demos",
+            "configurePreset": "ninja-release-physics",
+            "targets": [
+                "notengine_physics_demos"
             ]
         },
         {
