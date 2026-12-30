@@ -137,3 +137,69 @@ jobs:
         with:
           name: not-engine-windows-vs2026
           path: build/
+
+  linux-install-verify:
+    name: Linux / Install & find_package Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CC: gcc-14
+      CXX: g++-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y \
+            cmake \
+            ninja-build \
+            build-essential \
+            gcc-14 \
+            g++-14 \
+            libgl-dev \
+            libglfw3-dev \
+            libglm-dev \
+            libopenal-dev \
+            libopenexr-dev
+
+      - name: Configure and Install
+        run: |
+          cmake -S . -B build/install-verify -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${{ runner.temp }}/notengine-prefix" \
+            -DNOTENGINE_BUILD_DEMOS=OFF \
+            -DNOTENGINE_BUILD_TESTS=OFF
+          cmake --build build/install-verify --target notengine
+          cmake --install build/install-verify
+
+      - name: Verify external find_package(notengine) link
+        run: |
+          CONSUMER_DIR="${{ runner.temp }}/notengine-consumer"
+          mkdir -p "${CONSUMER_DIR}"
+          cat <<'EOF' > "${CONSUMER_DIR}/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.20)
+          project(notengine_consumer LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+          find_package(notengine CONFIG REQUIRED)
+
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE notengine::notengine)
+          EOF
+          cat <<'EOF' > "${CONSUMER_DIR}/main.cpp"
+          #include <knot/engine.h>
+          #include <knot/version.h>
+
+          int main() {
+              (void)knot::Engine{};
+              return 0;
+          }
+          EOF
+          cmake -S "${CONSUMER_DIR}" -B "${CONSUMER_DIR}/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${{ runner.temp }}/notengine-prefix"
+          cmake --build "${CONSUMER_DIR}/build"

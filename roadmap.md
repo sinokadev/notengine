@@ -240,11 +240,11 @@
 
 #### 임시 수정 / 추후 정식 리팩토링
 - [ ] GL 리소스 소유 클래스(`Mesh`, `TextureMaterial`, `AlphaMaterial`, `PbrMaterial`, `Scene`, `Window`, `Engine`)의 정식 Rule of 5(이동 생성자·이동 대입 연산자 및 복사 정책) 구현 (0.2.4에서는 `Mesh`/`TextureMaterial`/`PbrMaterial`/`Scene` 복사 삭제 임시 방어만 적용)
-- [ ] 모델/씬 로더(OBJ+MTL, glTF, FBX)의 GPU 텍스처 소유권 관리를 `PbrMaterial::setTextureOwners()` 임시 RAII 토큰에서 전용 `Texture` 리소스 클래스로 통합 대체
+- [x] 모델/씬 로더(OBJ+MTL, glTF, FBX)의 GPU 텍스처 소유권 관리를 `PbrMaterial::setTextureOwners()` 임시 RAII 토큰에서 전용 `Texture` 리소스 클래스로 통합 대체
 - [ ] `Renderer::activeScene` raw 포인터 수명 관리 개선 (`Scene::~Scene()`에서 `clearActiveScene()` 호출 임시 방어 → `std::weak_ptr<Scene>` 또는 스크린샷 API에 명시적 `Scene&` 전달로 리팩토링)
 - [x] `Window` / `Engine` 복사 방지(`= delete`) 및 `Window::init()` 재호출 시 기존 `GLFWwindow*` 정리 처리
 - [ ] `Shaders::Registry` / `embed_shaders_to_header()`가 파일명(basename)만 키로 사용해 사용자 셰이더와 이름 충돌할 수 있는 구조 개선(상대 경로 키 또는 네임스페이스 분리)
-- [ ] CI 워크플로우에 `cmake --install` + 외부 프로젝트 `find_package(notengine)` 링크 검증 잡 추가
+- [x] CI 워크플로우에 `cmake --install` + 외부 프로젝트 `find_package(notengine)` 링크 검증 잡 추가
 
 #### Low 우선순위 버그 및 정리 항목
 - [x] `smaa.frag`의 `u_MaxSearchSteps` 상한(`16`)과 `SmaaOptions::maxSearchSteps` C++ 문서·클램프(`[1, 32]`) 불일치 통일
