@@ -12,6 +12,7 @@
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
+#include <knot/utility/bone_tween.h>
 #include <knot/utility/mesh_helper.h>
 
 #include <cmath>
@@ -70,26 +71,10 @@ std::shared_ptr<knot::Model> createSubdividedPlane(float size, int segments, con
     return model;
 }
 
-// Articulated vertical cylinder used to showcase 2-bone SSBO skinning via vertexId.
-struct SkinVertex {
-    glm::uvec4 joints;
-    glm::vec4 weights;
-};
-
 struct SkinnedColumn {
     std::shared_ptr<knot::Model> model;
-    std::vector<SkinVertex> skinData;
-    GLuint skinSSBO = 0;
-    GLuint boneSSBO = 0;
-
-    ~SkinnedColumn() {
-        if (glfwGetCurrentContext() != nullptr) {
-            if (skinSSBO != 0)
-                glDeleteBuffers(1, &skinSSBO);
-            if (boneSSBO != 0)
-                glDeleteBuffers(1, &boneSSBO);
-        }
-    }
+    knot::Skeleton skeleton;
+    knot::SkeletonAnimator animator;
 };
 
 std::unique_ptr<SkinnedColumn> createSkinnedColumn(float radius, float height, int radialSegs, int heightSegs,
@@ -97,6 +82,20 @@ std::unique_ptr<SkinnedColumn> createSkinnedColumn(float radius, float height, i
     auto out = std::make_unique<SkinnedColumn>();
     auto mesh = std::make_shared<knot::Mesh>();
     const int cols = radialSegs + 1;
+
+    // 2-bone hierarchy: root (0) -> tip (1) pivoting around y = 0.7
+    knot::Bone rootBone;
+    rootBone.name = "root";
+    rootBone.parentIndex = -1;
+    out->skeleton.bones.push_back(rootBone);
+
+    knot::Bone tipBone;
+    tipBone.name = "tip";
+    tipBone.parentIndex = 0;
+    tipBone.inverseBindMatrix = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.7f, 0.0f));
+    tipBone.restLocal.position = glm::vec3(0.0f, 0.7f, 0.0f);
+    tipBone.local = tipBone.restLocal;
+    out->skeleton.bones.push_back(tipBone);
 
     for (int y = 0; y <= heightSegs; ++y) {
         const float v = static_cast<float>(y) / static_cast<float>(heightSegs);
@@ -120,7 +119,7 @@ std::unique_ptr<SkinnedColumn> createSkinnedColumn(float radius, float height, i
             vert.Tangent = glm::vec3(-sz, 0.0f, cx);
             mesh->vertices.push_back(vert);
 
-            out->skinData.push_back({glm::uvec4(0u, 1u, 0u, 0u), glm::vec4(smoothW0, smoothW1, 0.0f, 0.0f)});
+            out->skeleton.skinVertices.push_back({glm::uvec4(0u, 1u, 0u, 0u), glm::vec4(smoothW0, smoothW1, 0.0f, 0.0f)});
         }
     }
 
@@ -141,16 +140,13 @@ std::unique_ptr<SkinnedColumn> createSkinnedColumn(float radius, float height, i
     }
 
     mesh->setup();
+    out->skeleton.uploadToGPU();
 
-    glGenBuffers(1, &out->skinSSBO);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, out->skinSSBO);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(out->skinData.size() * sizeof(SkinVertex)), out->skinData.data(), GL_STATIC_DRAW);
-
-    const glm::mat4 identity[2] = {glm::mat4(1.0f), glm::mat4(1.0f)};
-    glGenBuffers(1, &out->boneSSBO);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, out->boneSSBO);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(identity), identity, GL_DYNAMIC_DRAW);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    knot::Transform poseA = tipBone.restLocal;
+    poseA.rotation = glm::quat(glm::vec3(0.0f, -0.7f, -0.68f));
+    knot::Transform poseB = tipBone.restLocal;
+    poseB.rotation = glm::quat(glm::vec3(0.0f, 0.7f, 0.68f));
+    out->animator.play(out->skeleton, "tip", poseA, poseB, 2.2f, true, true, [](float t) { return t * t * (3.0f - 2.0f * t); });
 
     out->model = std::make_shared<knot::Model>();
     out->model->subMeshes.push_back({mesh, material});
@@ -330,42 +326,7 @@ void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec
     boneMat->setMetallic(0.85f);
 
     auto skinnedColumn = createSkinnedColumn(0.45f, 2.8f, 28, 32, boneMat);
-
-    auto skinDeformer = std::make_shared<knot::VertexDeformer>();
-    skinDeformer->id = "showcase_bone_skinning";
-    skinDeformer->dynamic = true;
-    skinDeformer->glslSource = R"(
-struct SkinData {
-    uvec4 joints;
-    vec4 weights;
-};
-
-layout(std430, binding = 10) readonly buffer SkinVertexBuffer {
-    SkinData skinVertices[];
-};
-layout(std430, binding = 11) readonly buffer BoneMatrixBuffer {
-    mat4 boneMatrices[];
-};
-
-void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec2 uv, uint vid) {
-    SkinData s = skinVertices[vid];
-    mat4 skin =
-        s.weights.x * boneMatrices[s.joints.x] +
-        s.weights.y * boneMatrices[s.joints.y] +
-        s.weights.z * boneMatrices[s.joints.z] +
-        s.weights.w * boneMatrices[s.joints.w];
-
-    pos = (skin * vec4(pos, 1.0)).xyz;
-    mat3 nMat = mat3(skin);
-    normal = normalize(nMat * normal);
-    tangent = normalize(nMat * tangent);
-}
-)";
-    skinDeformer->bind = [&](knot::Shader&) {
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, skinnedColumn->skinSSBO);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, skinnedColumn->boneSSBO);
-    };
-    boneMat->setVertexDeformer(skinDeformer);
+    boneMat->setVertexDeformer(skinnedColumn->skeleton.createDeformer("showcase_bone_skinning"));
 
     auto boneObj = std::make_shared<knot::Object>(skinnedColumn->model);
     boneObj->position = glm::vec3(exhibitX[2], 0.24f, 0.0f);
@@ -489,21 +450,8 @@ void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec
             mergeSphereLeft->position.x = exhibitX[3] - halfGap;
             mergeSphereRight->position.x = exhibitX[3] + halfGap;
 
-            // Update 2-bone matrices for the skinned column (pivot at y = 0.7)
-            const float bendAngle = std::sin(elapsed * 1.35f) * 0.68f;
-            const float twistAngle = std::cos(elapsed * 0.90f) * 0.75f;
-            glm::mat4 boneMatrices[2];
-            boneMatrices[0] = glm::mat4(1.0f);
-            glm::mat4 bone1(1.0f);
-            bone1 = glm::translate(bone1, glm::vec3(0.0f, 0.7f, 0.0f));
-            bone1 = glm::rotate(bone1, bendAngle, glm::vec3(0.0f, 0.0f, 1.0f));
-            bone1 = glm::rotate(bone1, twistAngle, glm::vec3(0.0f, 1.0f, 0.0f));
-            bone1 = glm::translate(bone1, glm::vec3(0.0f, -0.7f, 0.0f));
-            boneMatrices[1] = bone1;
-
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, skinnedColumn->boneSSBO);
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(boneMatrices), boneMatrices);
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+            // Update 2-bone tween animation via SkeletonAnimator
+            skinnedColumn->animator.update(skinnedColumn->skeleton, deltaTime);
         }
 
         glm::vec3 moveDir(0.0f);
