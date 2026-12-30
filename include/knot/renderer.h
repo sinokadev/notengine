@@ -511,7 +511,7 @@ private:
     bool heightFogTargetsReady = false;
     bool volumetricFogTargetsReady = false;
     bool refractionTargetsReady = false;
-    std::array<glm::vec3, 32> ssaoKernel{};
+    std::array<glm::vec3, 16> ssaoKernel{};
     std::shared_ptr<Shader> prePassShader;
     std::shared_ptr<Shader> ssaoShader;
     std::shared_ptr<Shader> ssaoBlurShader;
@@ -601,6 +601,7 @@ private:
         bool valid = false;
     };
     std::array<DirShadowCascadeCacheEntry, 4> dirShadowCache{};
+    bool dirShadowClearedWhenDisabled = false;
     std::vector<VisibleInstance> scratchCascadeInstances;
     std::vector<PointShadowCacheEntry> pointShadowCache;
     std::vector<PointShadowCasterKey> scratchPointShadowCasters;

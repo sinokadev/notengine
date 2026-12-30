@@ -35,14 +35,14 @@ void main() {
         return;
     }
 
-    vec3 position = reconstructViewPosition(TexCoords, depth);
     float normalLength = length(packedData.rgb);
     if (normalLength < 0.5) {
         AmbientOcclusion = 1.0;
         return;
     }
+    vec3 position = reconstructViewPosition(TexCoords, depth);
     vec3 normal = packedData.rgb / normalLength;
-    vec3 randomVector = texture(noiseTexture, TexCoords * screenSize / 4.0).xyz;
+    vec3 randomVector = texture(noiseTexture, TexCoords * screenSize * 0.25).xyz;
     vec3 tangentCandidate = randomVector - normal * dot(randomVector, normal);
     if (dot(tangentCandidate, tangentCandidate) < 0.0001) {
         vec3 helper = abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
@@ -50,18 +50,25 @@ void main() {
     }
     vec3 tangent = normalize(tangentCandidate);
     vec3 bitangent = cross(normal, tangent);
-    mat3 tbn = mat3(tangent, bitangent, normal);
+
+    // Pre-project the scaled TBN basis once per pixel so each sample avoids mat3 + mat4 multiplies.
+    vec3 scaledT = tangent * SAMPLE_RADIUS;
+    vec3 scaledB = bitangent * SAMPLE_RADIUS;
+    vec3 scaledN = normal * SAMPLE_RADIUS;
+    vec4 baseClip = projection * vec4(position, 1.0);
+    vec4 clipT = projection * vec4(scaledT, 0.0);
+    vec4 clipB = projection * vec4(scaledB, 0.0);
+    vec4 clipN = projection * vec4(scaledN, 0.0);
+    vec3 basisZ = vec3(scaledT.z, scaledB.z, scaledN.z);
 
     float occlusion = 0.0;
     for (int i = 0; i < sampleCount; ++i) {
-        vec3 samplePosition = position + tbn * samples[i] * SAMPLE_RADIUS;
-        vec4 projected = projection * vec4(samplePosition, 1.0);
+        vec3 s = samples[i];
+        vec4 projected = baseClip + clipT * s.x + clipB * s.y + clipN * s.z;
         if (projected.w <= 0.0) {
             continue;
         }
-        projected.xyz /= projected.w;
-        vec2 sampleUV = projected.xy * 0.5 + 0.5;
-
+        vec2 sampleUV = (projected.xy / projected.w) * 0.5 + 0.5;
         if (any(lessThan(sampleUV, vec2(0.0))) || any(greaterThan(sampleUV, vec2(1.0)))) {
             continue;
         }
@@ -71,8 +78,9 @@ void main() {
             continue;
         }
 
+        float sampleViewZ = position.z + dot(basisZ, s);
         float rangeWeight = smoothstep(0.0, 1.0, SAMPLE_RADIUS / max(abs(depth - sampleDepth), 0.0001));
-        float blocked = sampleDepth < -samplePosition.z - DEPTH_BIAS ? 1.0 : 0.0;
+        float blocked = sampleDepth < -sampleViewZ - DEPTH_BIAS ? 1.0 : 0.0;
         occlusion += blocked * rangeWeight;
     }
 

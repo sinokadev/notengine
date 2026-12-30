@@ -12,7 +12,11 @@ uniform float nearPlane;
 uniform bool orthographicProjection;
 uniform bool radianceAvailable;
 
-const int BINARY_SEARCH_STEPS = 8;
+const int BINARY_SEARCH_STEPS = 5;
+
+float interleavedGradientNoise(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
 
 vec3 reconstructViewPosition(vec2 uv, float depth) {
     vec4 clipPosition = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
@@ -23,11 +27,6 @@ vec3 reconstructViewPosition(vec2 uv, float depth) {
         return viewPoint;
     }
     return viewPoint * (depth / max(-viewPoint.z, 0.00001));
-}
-
-float depthDifference(vec3 viewPosition, vec2 uv) {
-    float sceneDepth = texture(gNormalDepth, uv).a;
-    return -viewPosition.z - sceneDepth;
 }
 
 void main() {
@@ -74,46 +73,48 @@ void main() {
         Reflection = vec4(0.0);
         return;
     }
-    vec2 startPixel = (startClip.xy / startClip.w * 0.5 + 0.5) * screenSize;
-    vec2 endPixel = (endClip.xy / endClip.w * 0.5 + 0.5) * screenSize;
-    vec2 deltaPixel = endPixel - startPixel;
+
+    vec2 startUV = startClip.xy / startClip.w * 0.5 + 0.5;
+    vec2 endUV = endClip.xy / endClip.w * 0.5 + 0.5;
+    vec2 deltaUV = endUV - startUV;
+    vec2 deltaPixel = deltaUV * screenSize;
     float maxAxisPixels = max(abs(deltaPixel.x), abs(deltaPixel.y));
-    const int kMaxSsrSteps = 256;
-    int stepCount = clamp(int(ceil(min(maxAxisPixels * 1.5, float(kMaxSsrSteps)))), 1, kMaxSsrSteps);
+    const int kMaxSsrSteps = 64;
+    int stepCount = clamp(int(ceil(min(maxAxisPixels * 0.5, float(kMaxSsrSteps)))), 1, kMaxSsrSteps);
+
     float startDepth = -rayOrigin.z;
     float endDepth = -rayEnd.z;
     float invStartZ = 1.0 / max(startDepth, 0.0001);
     float invEndZ = 1.0 / max(endDepth, 0.0001);
+    float invSteps = 1.0 / float(stepCount);
+    float jitter = interleavedGradientNoise(gl_FragCoord.xy);
+    float thickness = clamp(surfaceDepth * 0.02, 0.08, 0.45);
+
     float previousT = 0.0;
     float hitDistance = 0.0;
     vec2 hitUV = vec2(0.0);
     bool hit = false;
 
     for (int step = 1; step <= stepCount; ++step) {
-        float currentT = float(step) / float(stepCount);
-        vec2 currentPixel = mix(startPixel, endPixel, currentT);
-        vec2 sampleUV = currentPixel / screenSize;
+        float currentT = (float(step) - jitter) * invSteps;
+        vec2 sampleUV = startUV + deltaUV * currentT;
         if (any(lessThanEqual(sampleUV, vec2(0.0))) || any(greaterThanEqual(sampleUV, vec2(1.0)))) {
             break;
         }
 
-        float inverseRayDepth = mix(invStartZ, invEndZ, currentT);
-        float rayDepth = orthographicProjection ? mix(startDepth, endDepth, currentT) : 1.0 / max(inverseRayDepth, 0.000001);
+        float rayDepth = orthographicProjection ? mix(startDepth, endDepth, currentT) : 1.0 / max(mix(invStartZ, invEndZ, currentT), 0.000001);
         float sceneDepth = texture(gNormalDepth, sampleUV).a;
-        float thickness = clamp(surfaceDepth * 0.02, 0.08, 0.45);
         float delta = rayDepth - sceneDepth;
         if (sceneDepth > 0.0 && delta > 0.0 && delta <= thickness) {
             float lowT = previousT;
             float highT = currentT;
             for (int refine = 0; refine < BINARY_SEARCH_STEPS; ++refine) {
                 float middleT = (lowT + highT) * 0.5;
-                vec2 middlePixel = mix(startPixel, endPixel, middleT);
-                vec2 middleUV = middlePixel / screenSize;
-                float inverseMiddleDepth = mix(invStartZ, invEndZ, middleT);
-                float middleDepth = orthographicProjection ? mix(startDepth, endDepth, middleT) : 1.0 / max(inverseMiddleDepth, 0.000001);
-                vec3 middlePosition = reconstructViewPosition(middleUV, middleDepth);
-                float middleDelta = depthDifference(middlePosition, middleUV);
-                if (middleDelta > 0.0) {
+                vec2 middleUV = startUV + deltaUV * middleT;
+                float middleDepth =
+                    orthographicProjection ? mix(startDepth, endDepth, middleT) : 1.0 / max(mix(invStartZ, invEndZ, middleT), 0.000001);
+                float middleSceneDepth = texture(gNormalDepth, middleUV).a;
+                if (middleDepth - middleSceneDepth > 0.0) {
                     highT = middleT;
                 } else {
                     lowT = middleT;
@@ -121,15 +122,14 @@ void main() {
             }
 
             float hitT = (lowT + highT) * 0.5;
-            hitUV = mix(startPixel, endPixel, hitT) / screenSize;
-            float inverseHitDepth = mix(invStartZ, invEndZ, hitT);
-            float hitDepth = orthographicProjection ? mix(startDepth, endDepth, hitT) : 1.0 / max(inverseHitDepth, 0.000001);
-            vec3 refinedPosition = reconstructViewPosition(hitUV, hitDepth);
-            hitDistance = length(refinedPosition - rayOrigin);
+            hitUV = startUV + deltaUV * hitT;
+            float hitDepth = orthographicProjection ? mix(startDepth, endDepth, hitT) : 1.0 / max(mix(invStartZ, invEndZ, hitT), 0.000001);
             float refinedSceneDepth = texture(gNormalDepth, hitUV).a;
-            float refinedDelta = -refinedPosition.z - refinedSceneDepth;
+            float refinedDelta = hitDepth - refinedSceneDepth;
             hit = refinedSceneDepth > 0.0 && refinedDelta >= 0.0 && refinedDelta <= thickness;
             if (hit) {
+                vec3 refinedPosition = reconstructViewPosition(hitUV, hitDepth);
+                hitDistance = length(refinedPosition - rayOrigin);
                 break;
             }
         }

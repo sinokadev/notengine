@@ -653,7 +653,7 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
             entry.valid = false;
         }
 
-        if (depthMapFBO != 0) {
+        if (depthMapFBO != 0 && !dirShadowClearedWhenDisabled) {
             glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
 
             for (unsigned int cascade = 0; cascade < dirShadowCascadeCount; ++cascade) {
@@ -662,10 +662,13 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
             }
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            dirShadowClearedWhenDisabled = true;
         }
 
         return;
     }
+
+    dirShadowClearedWhenDisabled = false;
 
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);

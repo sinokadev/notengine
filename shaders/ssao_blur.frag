@@ -22,10 +22,11 @@ void main() {
     float totalWeight = 0.0;
 
     float depthThreshold = max(0.025, centerDepth * 0.0125);
+    float invTwoSigmaSq = -0.5 / (depthThreshold * depthThreshold);
+
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             vec2 uv = TexCoords + vec2(x, y) * texel;
-
             if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
                 continue;
             }
@@ -37,12 +38,18 @@ void main() {
             }
 
             float depthDelta = sampleData.a - centerDepth;
-            float depthWeight = exp(-(depthDelta * depthDelta) / (2.0 * depthThreshold * depthThreshold));
-            vec3 sampleNormal = sampleData.rgb / sampleNormalLength;
-            float normalWeight = pow(max(dot(sampleNormal, centerNormal), 0.0), 16.0);
+            float depthWeight = exp((depthDelta * depthDelta) * invTwoSigmaSq);
 
-            float spatialWeight = exp(-0.25 * float(x * x + y * y));
-            float weight = depthWeight * normalWeight * spatialWeight;
+            // Avoid pow(x, 16.0) transcendents by squaring 4 times.
+            float nw = max(dot(sampleData.rgb / sampleNormalLength, centerNormal), 0.0);
+            nw *= nw;
+            nw *= nw;
+            nw *= nw;
+            nw *= nw;
+
+            // Precomputed exp(-0.25 * (x*x + y*y)) for 3x3 taps.
+            float spatialWeight = (x == 0 && y == 0) ? 1.0 : ((x == 0 || y == 0) ? 0.77880078 : 0.60653066);
+            float weight = depthWeight * nw * spatialWeight;
 
             weightedAO += texture(ssaoInput, uv).r * weight;
             totalWeight += weight;

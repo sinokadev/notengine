@@ -50,17 +50,11 @@ vec3 reconstructViewPosition(vec2 uv, float depth) {
     return viewPoint * (depth / max(-viewPoint.z, 1e-5));
 }
 
-float sampleDirectionalShadow(vec3 worldPos) {
-    if (!shadowEnabled) {
-        return 1.0;
-    }
-
+float sampleDirectionalShadow(vec3 worldPos, float viewDepth, int cascadeCount) {
     int cascadeIndex = 0;
     if (csmEnabled) {
-        float viewDepth = -(csmViewMatrix * vec4(worldPos, 1.0)).z;
-        int count = clamp(csmCascadeCount, 1, 4);
-        cascadeIndex = count - 1;
-        for (int i = 0; i < count; ++i) {
+        cascadeIndex = cascadeCount - 1;
+        for (int i = 0; i < cascadeCount; ++i) {
             if (viewDepth <= dirShadowCascadeSplits[i]) {
                 cascadeIndex = i;
                 break;
@@ -122,27 +116,43 @@ void main() {
     float cosTheta = dot(rayDir, lightDir);
     float phase = henyeyGreenstein(cosTheta, clamp(anisotropy, -0.95, 0.95));
 
-    vec3 inScatter = vec3(0.0);
-    float transmittance = 1.0;
+    // Hoist loop-invariant extinction, transmittance, and scatter terms out of the raymarch.
+    float stepExtinction = fogDensity * stepLen;
+    float stepTransmittance = exp(-stepExtinction);
+    float oneMinusStepTrans = 1.0 - stepTransmittance;
+    vec3 sunScatterColor = sunColor * fogColor * (phase * 2.5);
     vec3 ambientScatter = fogColor * 0.08;
 
+    // Fast analytic path when shadows are disabled (constant medium along ray).
+    if (!shadowEnabled) {
+        float totalTransmittance = exp(-fogDensity * rayLength);
+        vec3 totalScatter = (sunScatterColor + ambientScatter) * (1.0 - totalTransmittance);
+        FragColor = vec4(totalScatter, totalTransmittance);
+        return;
+    }
+
+    int cascadeCount = clamp(csmCascadeCount, 1, 4);
+    vec3 rayStep = rayDir * stepLen;
+    vec3 samplePos = rayOrigin + rayStep * dither;
+    float viewDepth = -(csmViewMatrix * vec4(samplePos, 1.0)).z;
+    float viewDepthStep = -(csmViewMatrix * vec4(rayStep, 0.0)).z;
+
+    vec3 inScatter = vec3(0.0);
+    float transmittance = 1.0;
+
     for (int i = 0; i < steps; ++i) {
-        float t = (float(i) + dither) * stepLen;
-        vec3 samplePos = rayOrigin + rayDir * t;
+        float visibility = sampleDirectionalShadow(samplePos, viewDepth, cascadeCount);
+        vec3 stepLight = sunScatterColor * visibility + ambientScatter;
 
-        float visibility = sampleDirectionalShadow(samplePos);
-        vec3 stepLight = sunColor * fogColor * (visibility * phase * 2.5) + ambientScatter;
-
-        float stepExtinction = fogDensity * stepLen;
-        float stepTransmittance = exp(-stepExtinction);
-        vec3 stepScatter = stepLight * (1.0 - stepTransmittance);
-
-        inScatter += transmittance * stepScatter;
+        inScatter += (transmittance * oneMinusStepTrans) * stepLight;
         transmittance *= stepTransmittance;
 
         if (transmittance < 0.01) {
             break;
         }
+
+        samplePos += rayStep;
+        viewDepth += viewDepthStep;
     }
 
     FragColor = vec4(inScatter, transmittance);

@@ -337,7 +337,7 @@ struct RuntimeSettings {
 
     /** @brief [Experimental] Number of volumetric raymarch steps per pixel; clamped to [8, 128].
      *  @warning Experimental feature. */
-    int volumetric_fog_steps = 48;
+    int volumetric_fog_steps = 32;
 
     /** @brief [Experimental] Volumetric fog scattering tint color in linear RGB.
      *  @warning Experimental feature. */
