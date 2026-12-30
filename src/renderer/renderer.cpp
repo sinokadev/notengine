@@ -47,6 +47,7 @@ const char* Renderer::profilePassName(ProfilePass pass) {
 
 Renderer& Renderer::get() {
     ShaderManager::get();
+    TextureManager::get();
     static Renderer instance;
     return instance;
 }
