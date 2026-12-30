@@ -186,7 +186,7 @@ void testMaterialCustomUniforms() {
     require(!material.hasUniform("uDissolve"), "removed uniform should no longer exist");
     require(material.getUniformCount() == 9, "uniform count should decrement after removal");
 
-    material.setTexture("uNoiseTex", 42u, 0);
+    material.setTexture("uNoiseTex", nullptr);
     material.removeTexture("uNoiseTex");
     material.clearTextures();
 

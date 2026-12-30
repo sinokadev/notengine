@@ -145,7 +145,9 @@ void runTests() {
         const auto& model = objects.front()->model;
         require(!model->subMeshes.empty() && model->boundsRadius > 0, "geometry missing");
         auto material = std::dynamic_pointer_cast<knot::PbrMaterial>(model->subMeshes.front().material);
-        require(material && glIsTexture(material->albedoMap) && glIsTexture(material->metallicMap) && glIsTexture(material->roughnessMap),
+        require(material && material->albedoMap && glIsTexture(material->albedoMap->getNativeHandle()) && material->metallicMap &&
+                    glIsTexture(material->metallicMap->getNativeHandle()) && material->roughnessMap &&
+                    glIsTexture(material->roughnessMap->getNativeHandle()),
                 "glTF materials missing");
     }
 

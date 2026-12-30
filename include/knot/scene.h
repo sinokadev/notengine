@@ -114,30 +114,56 @@ public:
     /** @brief Loads an equirectangular HDR environment and derives IBL maps. */
     VoidResult loadHDRMap(const std::string& path);
 
+    /** @brief Derives the environment cubemap and IBL maps from an existing equirectangular HDR Texture. */
+    VoidResult setHDRMap(const std::shared_ptr<Texture>& hdrTexture);
+
     /** @brief Loads a separate HDR sky cubemap used only when capturing the local reflection probe. */
     VoidResult loadProbeHDRMap(const std::string& path);
+
+    /** @brief Sets the probe-only sky cubemap directly from an existing equirectangular HDR Texture. */
+    VoidResult setProbeHDRMap(const std::shared_ptr<Texture>& hdrTexture);
 
     /** @brief Create and configure a separate, solid-color HDR skymap to be used exclusively when capturing local reflection probes. */
     VoidResult setProbeSolidColor(glm::vec3 color);
 
-    /** @brief Returns the environment cubemap texture ID. */
-    unsigned int getCubeMap() const {
+    /** @brief Returns the environment cubemap texture. */
+    std::shared_ptr<Texture> getCubeMapTexture() const {
         return cubeMap;
     }
 
-    /** @brief Returns the probe-only sky cubemap, falling back to the global environment cubemap. */
-    unsigned int getProbeCubeMap() const {
-        return probeCubeMap != 0 ? probeCubeMap : cubeMap;
+    /** @brief Returns the probe-only sky cubemap texture, falling back to the global environment cubemap. */
+    std::shared_ptr<Texture> getProbeCubeMapTexture() const {
+        return probeCubeMap ? probeCubeMap : cubeMap;
     }
 
-    /** @brief Returns the diffuse irradiance cubemap texture ID. */
-    unsigned int getIrradianceMap() const {
+    /** @brief Returns the diffuse irradiance cubemap texture. */
+    std::shared_ptr<Texture> getIrradianceMapTexture() const {
         return irradianceMap;
     }
 
-    /** @brief Returns the prefilter map texture ID. */
-    unsigned int getPrefilterMap() const {
+    /** @brief Returns the prefilter map texture. */
+    std::shared_ptr<Texture> getPrefilterMapTexture() const {
         return prefilterMap;
+    }
+
+    /** @brief Returns the environment cubemap texture handle. */
+    unsigned int getCubeMap() const {
+        return cubeMap ? cubeMap->getNativeHandle() : 0u;
+    }
+
+    /** @brief Returns the probe-only sky cubemap handle, falling back to the global environment cubemap. */
+    unsigned int getProbeCubeMap() const {
+        return probeCubeMap ? probeCubeMap->getNativeHandle() : getCubeMap();
+    }
+
+    /** @brief Returns the diffuse irradiance cubemap handle. */
+    unsigned int getIrradianceMap() const {
+        return irradianceMap ? irradianceMap->getNativeHandle() : 0u;
+    }
+
+    /** @brief Returns the prefilter map handle. */
+    unsigned int getPrefilterMap() const {
+        return prefilterMap ? prefilterMap->getNativeHandle() : 0u;
     }
 
     /** @brief Configures the scene's local reflection probe.
@@ -205,10 +231,10 @@ private:
 
     std::shared_ptr<Camera> camera;
 
-    unsigned int cubeMap = 0;
-    unsigned int probeCubeMap = 0;
-    unsigned int irradianceMap = 0;
-    unsigned int prefilterMap = 0;
+    std::shared_ptr<Texture> cubeMap;
+    std::shared_ptr<Texture> probeCubeMap;
+    std::shared_ptr<Texture> irradianceMap;
+    std::shared_ptr<Texture> prefilterMap;
     std::optional<ReflectionProbe> reflectionProbe;
 };
 

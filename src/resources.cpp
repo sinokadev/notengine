@@ -18,8 +18,6 @@
 
 namespace knot {
 
-unsigned int createSolidColorTexture(glm::vec3 color);
-
 namespace {
 
 std::string sourceRoot;

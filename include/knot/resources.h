@@ -17,13 +17,11 @@
 
 #include <knot/utility.h>
 #include <knot/mesh.h>
+#include <knot/texture.h>
 
 namespace knot {
 
 struct Frustum;
-
-/** @brief Creates a 1x1 RGBA texture from a color. */
-unsigned int createSolidColorTexture(glm::vec3 color);
 
 /** @brief Sets the game source root used to resolve game-owned files.
  *  An empty path resets to the CMake-configured default, or the current working
@@ -177,9 +175,8 @@ public:
 
     /** @brief Texture binding entry applied during bind(). */
     struct TextureBinding {
-        unsigned int textureId = 0;
-        int unit = 0;
-        GLenum target = GL_TEXTURE_2D;
+        std::shared_ptr<Texture> texture;
+        int preferredUnit = -1;
     };
 
     /** @brief Creates a material using @p shader. */
@@ -226,9 +223,10 @@ public:
         return customUniforms.size();
     }
 
-    /** @brief Stores a custom texture binding (sampler uniform, OpenGL texture ID, unit, and target). */
-    void setTexture(const std::string& name, unsigned int textureId, int unit = 0, GLenum target = GL_TEXTURE_2D) {
-        customTextures[name] = TextureBinding{textureId, unit, target};
+    /** @brief Stores a custom texture binding (sampler uniform, Texture object, and optional preferred unit).
+     *  @details When @p preferredUnit is negative, TextureManager assigns a collision-free slot automatically. */
+    void setTexture(const std::string& name, std::shared_ptr<Texture> texture, int preferredUnit = -1) {
+        customTextures[name] = TextureBinding{std::move(texture), preferredUnit};
     }
 
     /** @brief Removes a stored custom texture binding by name. */
@@ -248,17 +246,26 @@ public:
 
     /** @brief Applies stored custom uniforms, textures, and the optional callback to the bound shader. */
     void applyCustomUniforms() const {
+        applyCustomUniforms(true);
+    }
+
+protected:
+    /** @brief Applies stored custom uniforms, textures, and callback, optionally resetting material slot tracking. */
+    void applyCustomUniforms(bool resetSlots) const {
         if (!shader || !shader->isValid()) {
             return;
         }
 
+        auto& textureManager = TextureManager::get();
+        if (resetSlots) {
+            textureManager.beginMaterialBindings();
+        }
+
         for (const auto& [name, binding] : customTextures) {
-            if (binding.unit < 0) {
+            if (!binding.texture || !binding.texture->isValid()) {
                 continue;
             }
-            glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(binding.unit));
-            glBindTexture(binding.target, binding.textureId);
-            shader->set(name, binding.unit);
+            textureManager.bindTexture(*shader, name, binding.texture, binding.preferredUnit);
         }
 
         for (const auto& [name, value] : customUniforms) {
@@ -283,50 +290,43 @@ private:
 /** @brief Diffuse texture material for the built-in alpha shader. */
 class TextureMaterial : public Material {
 public:
-    /** @brief Creates a material using a 2D texture.
+    /** @brief Creates a material using a Texture object.
      *  @param s Shader to use.
-     *  @param textureId OpenGL 2D texture ID.
-     *  @param ownsTexture Whether this material deletes @p textureId on destruction. */
-    TextureMaterial(std::shared_ptr<Shader> s, unsigned int textureId, bool ownsTexture = false)
-        : Material(std::move(s)), textureId(textureId), ownsTexture(ownsTexture) {
+     *  @param texture Texture object to bind on unit 0. */
+    TextureMaterial(std::shared_ptr<Shader> s, std::shared_ptr<Texture> texture) : Material(std::move(s)), texture(std::move(texture)) {
     }
 
-    TextureMaterial(const TextureMaterial&) = delete;
-    TextureMaterial& operator=(const TextureMaterial&) = delete;
-
-    ~TextureMaterial() override {
-        if (ownsTexture && textureId != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
-                glDeleteTextures(1, &textureId);
-            }
-            textureId = 0;
-        }
+    /** @brief Returns the diffuse texture assigned to this material. */
+    std::shared_ptr<Texture> getTexture() const {
+        return texture;
     }
 
-    /** @brief Binds the texture to unit 0 and sets material.diffuse. */
+    /** @brief Replaces the diffuse texture assigned to this material. */
+    void setDiffuseTexture(std::shared_ptr<Texture> newTexture) {
+        texture = std::move(newTexture);
+    }
+
+    /** @brief Binds the texture through TextureManager and sets material.diffuse. */
     void bind() override {
         if (!shader)
             return;
 
         shader->use();
-
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, textureId);
-
-        shader->set("material.diffuse", 0);
-        applyCustomUniforms();
+        auto& textureManager = TextureManager::get();
+        textureManager.beginMaterialBindings();
+        textureManager.bindTexture(*shader, "material.diffuse", texture, 0);
+        applyCustomUniforms(false);
     }
 
 private:
-    unsigned int textureId;
-    bool ownsTexture = false;
+    std::shared_ptr<Texture> texture;
 };
 
-/** @brief Solid-color texture material that owns its generated texture. */
+/** @brief Solid-color texture material backed by a 1x1 Texture object. */
 class AlphaMaterial : public TextureMaterial {
 public:
-    /** @brief Creates a material backed by an owned 1x1 texture of @p color. */
-    AlphaMaterial(std::shared_ptr<Shader> s, glm::vec3 color) : TextureMaterial(std::move(s), createSolidColorTexture(color), true), color(color) {
+    /** @brief Creates a material backed by an owned 1x1 Texture of @p color. */
+    AlphaMaterial(std::shared_ptr<Shader> s, glm::vec3 color) : TextureMaterial(std::move(s), Texture::solidColor(color)), color(color) {
     }
 
 private:
@@ -336,195 +336,96 @@ private:
 /** @brief Material for the built-in physically based renderer. */
 class PbrMaterial : public Material {
 public:
-    /** @brief Creates a PBR material, generating 1x1 fallback maps for zero IDs.
+    /** @brief Creates a PBR material, generating 1x1 fallback Textures for null maps.
      *  @param s Shader to bind.
      *  @param albedoColor Fallback base color.
      *  @param metallicFactor Fallback metallic value.
      *  @param roughnessFactor Fallback roughness value.
      *  @param aoFactor Fallback ambient-occlusion value.
-     *  @param albedoM Optional albedo texture ID.
-     *  @param metallicM Optional metallic texture ID.
-     *  @param roughnessM Optional roughness texture ID.
-     *  @param aoM Optional ambient-occlusion texture ID.
-     *  @param normalM Optional normal texture ID. */
+     *  @param albedoM Optional albedo Texture.
+     *  @param metallicM Optional metallic Texture.
+     *  @param roughnessM Optional roughness Texture.
+     *  @param aoM Optional ambient-occlusion Texture.
+     *  @param normalM Optional normal Texture. */
     PbrMaterial(std::shared_ptr<Shader> s, glm::vec3 albedoColor = glm::vec3(1.0f), float metallicFactor = 0.0f, float roughnessFactor = 0.5f,
-                float aoFactor = 1.0f, unsigned int albedoM = 0, unsigned int metallicM = 0, unsigned int roughnessM = 0, unsigned int aoM = 0,
-                unsigned int normalM = 0, float opacity = 1.0f, float aoStrength = 1.0f, bool doubleSided = false)
-        : Material(std::move(s)), albedoMap(0), metallicMap(0), roughnessMap(0), aoMap(0), normalMap(0), isAlbedoAllocated(false),
-          isMetallicAllocated(false), isRoughnessAllocated(false), isAoAllocated(false), isNormalAllocated(false), baseAlbedo(albedoColor),
-          baseMetallic(metallicFactor), baseRoughness(roughnessFactor), baseAo(aoFactor), opacity(glm::clamp(opacity, 0.0f, 1.0f)),
-          aoStrength(glm::clamp(aoStrength, 0.0f, 1.0f)), doubleSided(doubleSided) {
-
-        if (albedoM != 0) {
-            albedoMap = albedoM;
-        } else {
-            albedoMap = createSolidColorTexture(baseAlbedo);
-            isAlbedoAllocated = true;
+                float aoFactor = 1.0f, std::shared_ptr<Texture> albedoM = nullptr, std::shared_ptr<Texture> metallicM = nullptr,
+                std::shared_ptr<Texture> roughnessM = nullptr, std::shared_ptr<Texture> aoM = nullptr, std::shared_ptr<Texture> normalM = nullptr,
+                float opacity = 1.0f, float aoStrength = 1.0f, bool doubleSided = false)
+        : Material(std::move(s)), albedoMap(std::move(albedoM)), metallicMap(std::move(metallicM)), roughnessMap(std::move(roughnessM)),
+          aoMap(std::move(aoM)), normalMap(std::move(normalM)), baseAlbedo(albedoColor), baseMetallic(metallicFactor), baseRoughness(roughnessFactor),
+          baseAo(aoFactor), opacity(glm::clamp(opacity, 0.0f, 1.0f)), aoStrength(glm::clamp(aoStrength, 0.0f, 1.0f)), doubleSided(doubleSided) {
+        if (!albedoMap) {
+            albedoMap = Texture::solidColor(baseAlbedo);
         }
-
-        if (metallicM != 0) {
-            metallicMap = metallicM;
-        } else {
-            metallicMap = createSolidColorTexture(glm::vec3(baseMetallic));
-            isMetallicAllocated = true;
+        if (!metallicMap) {
+            metallicMap = Texture::solidColor(glm::vec3(baseMetallic));
         }
-
-        if (roughnessM != 0) {
-            roughnessMap = roughnessM;
-        } else {
-            roughnessMap = createSolidColorTexture(glm::vec3(baseRoughness));
-            isRoughnessAllocated = true;
+        if (!roughnessMap) {
+            roughnessMap = Texture::solidColor(glm::vec3(baseRoughness));
         }
-
-        if (aoM != 0) {
-            aoMap = aoM;
-        } else {
-            aoMap = createSolidColorTexture(glm::vec3(baseAo));
-            isAoAllocated = true;
+        if (!aoMap) {
+            aoMap = Texture::solidColor(glm::vec3(baseAo));
         }
-
-        if (normalM != 0) {
-            normalMap = normalM;
-        } else {
-            normalMap = createSolidColorTexture(glm::vec3(0.5f, 0.5f, 1.0f));
-            isNormalAllocated = true;
+        if (!normalMap) {
+            normalMap = Texture::solidColor(glm::vec3(0.5f, 0.5f, 1.0f));
         }
     }
 
-    PbrMaterial(const PbrMaterial&) = delete;
-    PbrMaterial& operator=(const PbrMaterial&) = delete;
-
-    ~PbrMaterial() override {
-        const bool hasContext = (glfwGetCurrentContext() != nullptr);
-        if (isAlbedoAllocated && albedoMap != 0) {
-            if (hasContext) {
-                glDeleteTextures(1, &albedoMap);
-            }
-            albedoMap = 0;
-            isAlbedoAllocated = false;
-        }
-        if (isMetallicAllocated && metallicMap != 0) {
-            if (hasContext) {
-                glDeleteTextures(1, &metallicMap);
-            }
-            metallicMap = 0;
-            isMetallicAllocated = false;
-        }
-        if (isRoughnessAllocated && roughnessMap != 0) {
-            if (hasContext) {
-                glDeleteTextures(1, &roughnessMap);
-            }
-            roughnessMap = 0;
-            isRoughnessAllocated = false;
-        }
-        if (isAoAllocated && aoMap != 0) {
-            if (hasContext) {
-                glDeleteTextures(1, &aoMap);
-            }
-            aoMap = 0;
-            isAoAllocated = false;
-        }
-        if (isNormalAllocated && normalMap != 0) {
-            if (hasContext) {
-                glDeleteTextures(1, &normalMap);
-            }
-            normalMap = 0;
-            isNormalAllocated = false;
-        }
+    /** @brief Replaces the albedo map; passing nullptr restores the 1x1 fallback color texture. */
+    void setAlbedoMap(std::shared_ptr<Texture> tex) {
+        albedoMap = tex ? std::move(tex) : Texture::solidColor(baseAlbedo);
     }
 
-    /** @brief Replaces the albedo map; an owned fallback texture is released. */
-    void setAlbedoMap(unsigned int texID) {
-        if (isAlbedoAllocated && albedoMap != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
-                glDeleteTextures(1, &albedoMap);
-            }
-            isAlbedoAllocated = false;
-        }
-        albedoOwner.reset();
-        albedoMap = texID;
+    /** @brief Replaces the metallic map; passing nullptr restores the 1x1 fallback texture. */
+    void setMetallicMap(std::shared_ptr<Texture> tex) {
+        metallicMap = tex ? std::move(tex) : Texture::solidColor(glm::vec3(baseMetallic));
     }
 
-    /** @brief Replaces the metallic map; an owned fallback texture is released. */
-    void setMetallicMap(unsigned int texID) {
-        if (isMetallicAllocated && metallicMap != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
-                glDeleteTextures(1, &metallicMap);
-            }
-            isMetallicAllocated = false;
-        }
-        metallicOwner.reset();
-        metallicMap = texID;
+    /** @brief Replaces the roughness map; passing nullptr restores the 1x1 fallback texture. */
+    void setRoughnessMap(std::shared_ptr<Texture> tex) {
+        roughnessMap = tex ? std::move(tex) : Texture::solidColor(glm::vec3(baseRoughness));
     }
 
-    /** @brief Replaces the roughness map; an owned fallback texture is released. */
-    void setRoughnessMap(unsigned int texID) {
-        if (isRoughnessAllocated && roughnessMap != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
-                glDeleteTextures(1, &roughnessMap);
-            }
-            isRoughnessAllocated = false;
-        }
-        roughnessOwner.reset();
-        roughnessMap = texID;
+    /** @brief Replaces the ambient-occlusion map; passing nullptr restores the 1x1 fallback texture. */
+    void setAoMap(std::shared_ptr<Texture> tex) {
+        aoMap = tex ? std::move(tex) : Texture::solidColor(glm::vec3(baseAo));
     }
 
-    /** @brief Replaces the ambient-occlusion map; an owned fallback texture is released. */
-    void setAoMap(unsigned int texID) {
-        if (isAoAllocated && aoMap != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
-                glDeleteTextures(1, &aoMap);
-            }
-            isAoAllocated = false;
-        }
-        aoOwner.reset();
-        aoMap = texID;
-    }
-
-    /** @brief Replaces the normal map; an owned fallback texture is released. */
-    void setNormalMap(unsigned int texID) {
-        if (isNormalAllocated && normalMap != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
-                glDeleteTextures(1, &normalMap);
-            }
-            isNormalAllocated = false;
-        }
-        normalOwner.reset();
-        normalMap = texID;
-    }
-
-    /** @brief Attaches shared ownership tokens for externally loaded map textures. */
-    void setTextureOwners(std::shared_ptr<const void> albedo, std::shared_ptr<const void> metallic, std::shared_ptr<const void> roughness,
-                          std::shared_ptr<const void> ao, std::shared_ptr<const void> normal) {
-        albedoOwner = std::move(albedo);
-        metallicOwner = std::move(metallic);
-        roughnessOwner = std::move(roughness);
-        aoOwner = std::move(ao);
-        normalOwner = std::move(normal);
+    /** @brief Replaces the normal map; passing nullptr restores the flat tangent-space normal fallback. */
+    void setNormalMap(std::shared_ptr<Texture> tex) {
+        normalMap = tex ? std::move(tex) : Texture::solidColor(glm::vec3(0.5f, 0.5f, 1.0f));
     }
 
     /** @brief Sets the fallback albedo base color. Has no visible effect while an albedo map is set. */
     void setAlbedoColor(const glm::vec3& color) {
         baseAlbedo = color;
-        refreshFallback(albedoMap, isAlbedoAllocated, baseAlbedo);
+        if (albedoMap && albedoMap->isFallback()) {
+            albedoMap->updateSolidColor(baseAlbedo);
+        }
     }
 
     /** @brief Sets the fallback metallic factor. Has no visible effect while a metallic map is set. */
     void setMetallic(float metallic) {
         baseMetallic = metallic;
-        refreshFallback(metallicMap, isMetallicAllocated, glm::vec3(baseMetallic));
+        if (metallicMap && metallicMap->isFallback()) {
+            metallicMap->updateSolidColor(glm::vec3(baseMetallic));
+        }
     }
 
     /** @brief Sets the fallback roughness factor. Has no visible effect while a roughness map is set. */
     void setRoughness(float roughness) {
         baseRoughness = roughness;
-        refreshFallback(roughnessMap, isRoughnessAllocated, glm::vec3(baseRoughness));
+        if (roughnessMap && roughnessMap->isFallback()) {
+            roughnessMap->updateSolidColor(glm::vec3(baseRoughness));
+        }
     }
 
     /** @brief Sets the fallback ambient-occlusion factor. Has no visible effect while an AO map is set. */
     void setAo(float ao) {
         baseAo = ao;
-        refreshFallback(aoMap, isAoAllocated, glm::vec3(baseAo));
+        if (aoMap && aoMap->isFallback()) {
+            aoMap->updateSolidColor(glm::vec3(baseAo));
+        }
     }
 
     /** @brief Returns the material opacity used for opaque/translucent classification. */
@@ -534,57 +435,49 @@ public:
 
     /** @brief Returns whether a roughness texture was supplied instead of the scalar fallback. */
     bool hasRoughnessMap() const {
-        return roughnessMap != 0 && !isRoughnessAllocated;
+        return roughnessMap && roughnessMap->isValid() && !roughnessMap->isFallback();
     }
 
     /** @brief Returns whether the bound albedo map uses linear color values (fallback texture). */
     bool isAlbedoMapLinear() const {
-        return isAlbedoAllocated;
+        return albedoMap && albedoMap->isFallback();
     }
 
-    /** @brief Binds PBR maps to texture units 0 through 4. */
+    /** @brief Binds PBR maps to texture units 0 through 4 via TextureManager. */
     void bind() override {
         if (!shader)
             return;
 
         shader->use();
+        auto& textureManager = TextureManager::get();
+        textureManager.beginMaterialBindings();
 
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, albedoMap);
-        shader->set("material.albedoMap", 0);
-        shader->set("albedoMapIsLinear", isAlbedoAllocated);
+        textureManager.bindTexture(*shader, "material.albedoMap", albedoMap, 0);
+        shader->set("albedoMapIsLinear", isAlbedoMapLinear());
 
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, metallicMap);
-        shader->set("material.metallicMap", 1);
+        textureManager.bindTexture(*shader, "material.metallicMap", metallicMap, 1);
+        textureManager.bindTexture(*shader, "material.roughnessMap", roughnessMap, 2);
 
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, roughnessMap);
-        shader->set("material.roughnessMap", 2);
-
-        glActiveTexture(GL_TEXTURE3);
-        glBindTexture(GL_TEXTURE_2D, aoMap);
-        shader->set("material.aoMap", 3);
+        textureManager.bindTexture(*shader, "material.aoMap", aoMap, 3);
         shader->set("aoStrength", aoStrength);
 
-        glActiveTexture(GL_TEXTURE4);
-        glBindTexture(GL_TEXTURE_2D, normalMap);
-        shader->set("material.normalMap", 4);
+        textureManager.bindTexture(*shader, "material.normalMap", normalMap, 4);
         shader->set("materialOpacity", opacity);
-        applyCustomUniforms();
+
+        applyCustomUniforms(false);
     }
 
 public:
-    /** @brief Albedo texture ID. */
-    unsigned int albedoMap;
-    /** @brief Metallic-factor texture ID. */
-    unsigned int metallicMap;
-    /** @brief Roughness-factor texture ID. */
-    unsigned int roughnessMap;
-    /** @brief Ambient-occlusion texture ID. */
-    unsigned int aoMap;
-    /** @brief Tangent-space normal texture ID. */
-    unsigned int normalMap;
+    /** @brief Albedo texture. */
+    std::shared_ptr<Texture> albedoMap;
+    /** @brief Metallic-factor texture. */
+    std::shared_ptr<Texture> metallicMap;
+    /** @brief Roughness-factor texture. */
+    std::shared_ptr<Texture> roughnessMap;
+    /** @brief Ambient-occlusion texture. */
+    std::shared_ptr<Texture> aoMap;
+    /** @brief Tangent-space normal texture. */
+    std::shared_ptr<Texture> normalMap;
 
     /** @brief Fallback albedo used when no map is provided. */
     glm::vec3 baseAlbedo;
@@ -597,37 +490,6 @@ public:
     float opacity;
     float aoStrength;
     bool doubleSided;
-
-private:
-    bool isAlbedoAllocated = false;
-    bool isMetallicAllocated = false;
-    bool isRoughnessAllocated = false;
-    bool isAoAllocated = false;
-    bool isNormalAllocated = false;
-
-    std::shared_ptr<const void> albedoOwner;
-    std::shared_ptr<const void> metallicOwner;
-    std::shared_ptr<const void> roughnessOwner;
-    std::shared_ptr<const void> aoOwner;
-    std::shared_ptr<const void> normalOwner;
-
-    // The base* values only reach the shader through the 1x1 fallback textures made in the
-    // constructor, so a setter has to rewrite the texel. Done in place so the texture id stays the same.
-    static void refreshFallback(unsigned int map, bool allocated, const glm::vec3& value) {
-        if (!allocated || map == 0) {
-            return;
-        }
-
-        const glm::vec3 color = glm::clamp(value, 0.0f, 1.0f) * 255.0f;
-        const unsigned char texel[] = {static_cast<unsigned char>(color.r), static_cast<unsigned char>(color.g), static_cast<unsigned char>(color.b),
-                                       255};
-
-        GLint previous = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
-        glBindTexture(GL_TEXTURE_2D, map);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, texel);
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
-    }
 };
 
 /** @brief A pairing of mesh geometry and material for a sub-mesh. */

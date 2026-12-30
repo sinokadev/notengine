@@ -39,22 +39,29 @@ They are applied automatically every time ``Material::bind()`` runs during
    auto customShader = knot::ShaderManager::get().createShader(source, "custom_effect");
    auto material = std::make_shared<knot::Material>(customShader);
 
-   material->setTexture("uNoiseTex", noiseTexId, 0);
+   auto noiseTex = knot::Texture::fromFile("assets/noise.png");
+   material->setTexture("uNoiseTex", noiseTex);
    material->setUniform("uTint", glm::vec3(1.0f, 0.4f, 0.2f));
    material->setUniformCallback([&](knot::Shader& shader) {
        shader.set("uPulse", pulseValue);
    });
 
+   // Main loop: update any custom uniform before rendering.
+   while (window.isOpen()) {
+       material->setUniform("uDissolve", dissolve);
+       renderer.renderScene(scene, aspectRatio);
+   }
+
 Supported methods on :cpp:class:`knot::Material`:
 
 - ``setUniform(name, value)`` / ``removeUniform(name)`` / ``clearUniforms()`` / ``hasUniform(name)`` / ``getUniformCount()``
-- ``setTexture(name, textureId, unit = 0, target = GL_TEXTURE_2D)`` / ``removeTexture(name)`` / ``clearTextures()``
+- ``setTexture(name, std::shared_ptr<Texture>, preferredUnit = -1)`` / ``removeTexture(name)`` / ``clearTextures()``
 - ``setUniformCallback(callback)``
 
-``Material::setUniform`` accepts the same types as ``Shader::set``. Texture
-units ``0`` through ``4`` are free on plain ``Material`` instances; on
-``PbrMaterial`` they are occupied by the PBR maps (albedo, metallic, roughness,
-AO, normal).
+``Material::setUniform`` accepts the same types as ``Shader::set``. When
+``preferredUnit`` is negative, ``TextureManager`` assigns a collision-free
+texture unit automatically (using slots ``0..4``, overflowing to ``20..31``
+without touching engine-reserved units ``5..19``).
 
 Scene shader uniforms
 ---------------------

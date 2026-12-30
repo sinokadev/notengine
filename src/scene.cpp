@@ -59,17 +59,44 @@ glm::quat readQuat(const nlohmann::json& parent, const char* key) {
     return glm::quat(v[0], v[1], v[2], v[3]);
 }
 
-unsigned int
-createCubeMapFromHDR(const std::string& path) { // 나중에 path 대신 텍스쳐 클래스나 텍스쳐 아이디 입력받도록 하고 path에서 부터 불러오는건 별도 함수로
-                                                // 분리하거나 애초에 이걸 사용하는 클래스 또한 텍스쳐 아이디나 객체를 입력받도록
-    const unsigned int hdrTexture = loadHDRTexture(path);
-    if (hdrTexture == 0) {
-        return 0;
+std::shared_ptr<Texture> createCubeMapFromHDRTexture(const std::shared_ptr<Texture>& hdrTexture, int size = 512) {
+    if (!hdrTexture || !hdrTexture->isValid()) {
+        return nullptr;
     }
+    const unsigned int native = bakeHDRMapToCubemap(hdrTexture->getNativeHandle(), size);
+    if (native == 0) {
+        return nullptr;
+    }
+    TextureDesc desc;
+    desc.type = TextureType::TextureCube;
+    desc.format = TextureFormat::RGBA16F;
+    desc.width = size;
+    desc.height = size;
+    desc.minFilter = TextureFilter::LinearMipmapLinear;
+    desc.magFilter = TextureFilter::Linear;
+    desc.wrapS = TextureWrap::ClampToEdge;
+    desc.wrapT = TextureWrap::ClampToEdge;
+    desc.wrapR = TextureWrap::ClampToEdge;
+    desc.generateMipmaps = false;
+    return Texture::wrapNative(native, desc, true);
+}
 
-    const unsigned int cubemap = bakeHDRMapToCubemap(hdrTexture, 512);
-    glDeleteTextures(1, &hdrTexture);
-    return cubemap;
+std::shared_ptr<Texture> wrapBakedCubeMap(unsigned int native, int size, bool mipmapped) {
+    if (native == 0) {
+        return nullptr;
+    }
+    TextureDesc desc;
+    desc.type = TextureType::TextureCube;
+    desc.format = TextureFormat::RGBA16F;
+    desc.width = size;
+    desc.height = size;
+    desc.minFilter = mipmapped ? TextureFilter::LinearMipmapLinear : TextureFilter::Linear;
+    desc.magFilter = TextureFilter::Linear;
+    desc.wrapS = TextureWrap::ClampToEdge;
+    desc.wrapT = TextureWrap::ClampToEdge;
+    desc.wrapR = TextureWrap::ClampToEdge;
+    desc.generateMipmaps = false;
+    return Texture::wrapNative(native, desc, true);
 }
 } // namespace
 
@@ -86,33 +113,10 @@ void Scene::clear() {
     releaseReflectionProbeMaps();
     reflectionProbe.reset();
 
-    if (probeCubeMap != 0) {
-        if (probeCubeMap != cubeMap && glfwGetCurrentContext() != nullptr)
-            glDeleteTextures(1, &probeCubeMap);
-
-        probeCubeMap = 0;
-    }
-
-    if (cubeMap != 0) {
-        if (glfwGetCurrentContext() != nullptr)
-            glDeleteTextures(1, &cubeMap);
-
-        cubeMap = 0;
-    }
-
-    if (irradianceMap != 0) {
-        if (glfwGetCurrentContext() != nullptr)
-            glDeleteTextures(1, &irradianceMap);
-
-        irradianceMap = 0;
-    }
-
-    if (prefilterMap != 0) {
-        if (glfwGetCurrentContext() != nullptr)
-            glDeleteTextures(1, &prefilterMap);
-
-        prefilterMap = 0;
-    }
+    probeCubeMap.reset();
+    cubeMap.reset();
+    irradianceMap.reset();
+    prefilterMap.reset();
 
     updateCallback = nullptr;
 
@@ -154,58 +158,56 @@ void Scene::shutdown() {
 }
 
 VoidResult Scene::loadHDRMap(const std::string& path) {
-    const unsigned int newCubeMap = createCubeMapFromHDR(path);
-    if (newCubeMap == 0) {
-        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create environment cubemap from HDR: " + path));
+    const auto hdrTexture = Texture::fromHDRFile(path);
+    if (!hdrTexture || !hdrTexture->isValid()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load HDR texture: " + path));
+    }
+    return setHDRMap(hdrTexture);
+}
+
+VoidResult Scene::setHDRMap(const std::shared_ptr<Texture>& hdrTexture) {
+    auto newCubeMap = createCubeMapFromHDRTexture(hdrTexture, 512);
+    if (!newCubeMap || !newCubeMap->isValid()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create environment cubemap from HDR texture"));
     }
 
-    const unsigned int newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
-    const unsigned int newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
-    if (newIrradianceMap == 0 || newPrefilterMap == 0) {
-        if (newPrefilterMap != 0)
-            glDeleteTextures(1, &newPrefilterMap);
-        if (newIrradianceMap != 0)
-            glDeleteTextures(1, &newIrradianceMap);
-        glDeleteTextures(1, &newCubeMap);
-        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake IBL maps from HDR: " + path));
+    auto newIrradianceMap = wrapBakedCubeMap(bakeCubemapToIrradianceMap(newCubeMap->getNativeHandle(), 32), 32, false);
+    auto newPrefilterMap = wrapBakedCubeMap(bakeCubemapToPrefilterMap(newCubeMap->getNativeHandle(), 128), 128, true);
+    if (!newIrradianceMap || !newPrefilterMap) {
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake IBL maps from HDR texture"));
     }
 
-    if (cubeMap != 0)
-        glDeleteTextures(1, &cubeMap);
-    if (irradianceMap != 0)
-        glDeleteTextures(1, &irradianceMap);
-    if (prefilterMap != 0)
-        glDeleteTextures(1, &prefilterMap);
-
-    cubeMap = newCubeMap;
-    irradianceMap = newIrradianceMap;
-    prefilterMap = newPrefilterMap;
+    cubeMap = std::move(newCubeMap);
+    irradianceMap = std::move(newIrradianceMap);
+    prefilterMap = std::move(newPrefilterMap);
     return {};
 }
 
 VoidResult Scene::loadProbeHDRMap(const std::string& path) {
-    const unsigned int newProbeCubeMap = createCubeMapFromHDR(path);
-    if (newProbeCubeMap == 0) {
-        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create probe cubemap from HDR: " + path));
+    const auto hdrTexture = Texture::fromHDRFile(path);
+    if (!hdrTexture || !hdrTexture->isValid()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to load probe HDR texture: " + path));
+    }
+    return setProbeHDRMap(hdrTexture);
+}
+
+VoidResult Scene::setProbeHDRMap(const std::shared_ptr<Texture>& hdrTexture) {
+    auto newProbeCubeMap = createCubeMapFromHDRTexture(hdrTexture, 512);
+    if (!newProbeCubeMap || !newProbeCubeMap->isValid()) {
+        return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create probe cubemap from HDR texture"));
     }
 
-    if (probeCubeMap != 0 && probeCubeMap != cubeMap)
-        glDeleteTextures(1, &probeCubeMap);
-
-    probeCubeMap = newProbeCubeMap;
+    probeCubeMap = std::move(newProbeCubeMap);
     return {};
 }
 
 VoidResult Scene::setProbeSolidColor(glm::vec3 color) {
-    const unsigned int newProbeCubeMap = createSolidColorCubeMap(color);
-    if (newProbeCubeMap == 0) {
+    auto newProbeCube = Texture::solidCubeMap(color);
+    if (!newProbeCube || !newProbeCube->isValid()) {
         return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create solid color probe cubemap"));
     }
 
-    if (probeCubeMap != 0 && probeCubeMap != cubeMap)
-        glDeleteTextures(1, &probeCubeMap);
-
-    probeCubeMap = newProbeCubeMap;
+    probeCubeMap = std::move(newProbeCube);
     return {};
 }
 
@@ -818,24 +820,18 @@ VoidResult Scene::loadSeno(const std::string& path) {
         // Commit
         // ------------------------------------------------------------
 
-        unsigned int newCubeMap = 0;
-        unsigned int newIrradianceMap = 0;
-        unsigned int newPrefilterMap = 0;
+        std::shared_ptr<Texture> newCubeMap;
+        std::shared_ptr<Texture> newIrradianceMap;
+        std::shared_ptr<Texture> newPrefilterMap;
         if (hasHDRSky) {
-            newCubeMap = createCubeMapFromHDR(skyPath);
-            if (newCubeMap == 0) {
+            const auto hdrTexture = Texture::fromHDRFile(skyPath);
+            newCubeMap = createCubeMapFromHDRTexture(hdrTexture, 512);
+            if (!newCubeMap || !newCubeMap->isValid()) {
                 return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create environment cubemap from HDR: " + skyPath));
             }
-            newIrradianceMap = bakeCubemapToIrradianceMap(newCubeMap, 32);
-            newPrefilterMap = bakeCubemapToPrefilterMap(newCubeMap, 128);
-            if (newIrradianceMap == 0 || newPrefilterMap == 0) {
-                if (glfwGetCurrentContext() != nullptr) {
-                    if (newPrefilterMap != 0)
-                        glDeleteTextures(1, &newPrefilterMap);
-                    if (newIrradianceMap != 0)
-                        glDeleteTextures(1, &newIrradianceMap);
-                    glDeleteTextures(1, &newCubeMap);
-                }
+            newIrradianceMap = wrapBakedCubeMap(bakeCubemapToIrradianceMap(newCubeMap->getNativeHandle(), 32), 32, false);
+            newPrefilterMap = wrapBakedCubeMap(bakeCubemapToPrefilterMap(newCubeMap->getNativeHandle(), 128), 128, true);
+            if (!newIrradianceMap || !newPrefilterMap) {
                 return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to bake IBL maps from HDR: " + skyPath));
             }
         }
@@ -843,9 +839,9 @@ VoidResult Scene::loadSeno(const std::string& path) {
         clear();
 
         if (hasHDRSky) {
-            cubeMap = newCubeMap;
-            irradianceMap = newIrradianceMap;
-            prefilterMap = newPrefilterMap;
+            cubeMap = std::move(newCubeMap);
+            irradianceMap = std::move(newIrradianceMap);
+            prefilterMap = std::move(newPrefilterMap);
         }
 
         for (auto& [object, id] : pendingObjects) {

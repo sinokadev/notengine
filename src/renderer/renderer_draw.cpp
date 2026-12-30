@@ -652,20 +652,20 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             refractionShader->use();
 
             glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, pbr->albedoMap);
+            glBindTexture(GL_TEXTURE_2D, pbr->albedoMap ? pbr->albedoMap->getNativeHandle() : 0u);
             refractionShader->set("material.albedoMap", 0);
             refractionShader->set("albedoMapIsLinear", pbr->isAlbedoMapLinear());
 
             glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, pbr->metallicMap);
+            glBindTexture(GL_TEXTURE_2D, pbr->metallicMap ? pbr->metallicMap->getNativeHandle() : 0u);
             refractionShader->set("material.metallicMap", 1);
 
             glActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D, pbr->roughnessMap);
+            glBindTexture(GL_TEXTURE_2D, pbr->roughnessMap ? pbr->roughnessMap->getNativeHandle() : 0u);
             refractionShader->set("material.roughnessMap", 2);
 
             glActiveTexture(GL_TEXTURE4);
-            glBindTexture(GL_TEXTURE_2D, pbr->normalMap);
+            glBindTexture(GL_TEXTURE_2D, pbr->normalMap ? pbr->normalMap->getNativeHandle() : 0u);
             refractionShader->set("material.normalMap", 4);
             refractionShader->set("materialOpacity", pbr->getOpacity());
 

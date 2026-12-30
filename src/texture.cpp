@@ -1,9 +1,15 @@
+#include <knot/texture.h>
+
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <ImfArray.h>
@@ -13,23 +19,35 @@
 #include <stb/stb_image.h>
 
 #include <glad/gl.h>
+#include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 
-#include <knot/utility.h>
+#include <knot/resources.h>
 
 namespace knot {
 
-unsigned int createSolidColorTexture(glm::vec3 color) {
-    const auto toByte = [](float c) -> unsigned char {
-        const float clamped = std::isfinite(c) ? glm::clamp(c, 0.0f, 1.0f) : 0.0f;
-        return static_cast<unsigned char>(std::round(clamped * 255.0f));
-    };
-    unsigned char pixelData[] = {toByte(color.r), toByte(color.g), toByte(color.b), 255};
+struct Texture::Storage {
+    unsigned int handle = 0;
+    TextureDesc desc{};
+    bool ownsHandle = true;
+    bool fallback = false;
 
-    return createTexture(pixelData, 1, 1, GL_RGBA);
-}
+    ~Storage() {
+        release();
+    }
+
+    void release() {
+        if (ownsHandle && handle != 0) {
+            if (glfwGetCurrentContext() != nullptr) {
+                glDeleteTextures(1, &handle);
+            }
+            handle = 0;
+        }
+    }
+};
 
 namespace {
+
 bool supportsAnisotropicFiltering() {
     static const bool supported = [] {
         GLint extensionCount = 0;
@@ -44,51 +62,167 @@ bool supportsAnisotropicFiltering() {
     }();
     return supported;
 }
-} // namespace
 
-unsigned int createTexture(unsigned char* data, int width, int height, GLenum format) {
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
+GLenum toGLTarget(TextureType type) {
+    switch (type) {
+    case TextureType::Texture2D:
+        return GL_TEXTURE_2D;
+    case TextureType::TextureCube:
+        return GL_TEXTURE_CUBE_MAP;
+    case TextureType::Texture2DArray:
+        return GL_TEXTURE_2D_ARRAY;
+    case TextureType::TextureCubeArray:
+        return GL_TEXTURE_CUBE_MAP_ARRAY;
+    }
+    return GL_TEXTURE_2D;
+}
 
-    GLint previousUnpackAlignment = 4;
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+GLenum toGLInternalFormat(TextureFormat format) {
+    switch (format) {
+    case TextureFormat::RGBA8:
+        return GL_RGBA8;
+    case TextureFormat::SRGB8_ALPHA8:
+        return GL_SRGB8_ALPHA8;
+    case TextureFormat::RGB8:
+        return GL_RGB8;
+    case TextureFormat::RG8:
+        return GL_RG8;
+    case TextureFormat::R8:
+        return GL_R8;
+    case TextureFormat::RGBA16F:
+        return GL_RGBA16F;
+    case TextureFormat::RGB16F:
+        return GL_RGB16F;
+    case TextureFormat::RG16F:
+        return GL_RG16F;
+    case TextureFormat::R16F:
+        return GL_R16F;
+    case TextureFormat::RGBA32F:
+        return GL_RGBA32F;
+    case TextureFormat::Depth24:
+        return GL_DEPTH_COMPONENT24;
+    case TextureFormat::Depth32F:
+        return GL_DEPTH_COMPONENT32F;
+    }
+    return GL_RGBA8;
+}
 
-    glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    if (supportsAnisotropicFiltering()) {
+GLenum toGLPixelFormat(TextureFormat format) {
+    switch (format) {
+    case TextureFormat::RGBA8:
+    case TextureFormat::SRGB8_ALPHA8:
+    case TextureFormat::RGBA16F:
+    case TextureFormat::RGBA32F:
+        return GL_RGBA;
+    case TextureFormat::RGB8:
+    case TextureFormat::RGB16F:
+        return GL_RGB;
+    case TextureFormat::RG8:
+    case TextureFormat::RG16F:
+        return GL_RG;
+    case TextureFormat::R8:
+    case TextureFormat::R16F:
+        return GL_RED;
+    case TextureFormat::Depth24:
+    case TextureFormat::Depth32F:
+        return GL_DEPTH_COMPONENT;
+    }
+    return GL_RGBA;
+}
+
+GLenum toGLPixelType(TexturePixelType type) {
+    switch (type) {
+    case TexturePixelType::UnsignedByte:
+        return GL_UNSIGNED_BYTE;
+    case TexturePixelType::HalfFloat:
+        return GL_HALF_FLOAT;
+    case TexturePixelType::Float:
+        return GL_FLOAT;
+    case TexturePixelType::UnsignedInt:
+        return GL_UNSIGNED_INT;
+    }
+    return GL_UNSIGNED_BYTE;
+}
+
+GLint toGLFilter(TextureFilter filter) {
+    switch (filter) {
+    case TextureFilter::Nearest:
+        return GL_NEAREST;
+    case TextureFilter::Linear:
+        return GL_LINEAR;
+    case TextureFilter::LinearMipmapLinear:
+        return GL_LINEAR_MIPMAP_LINEAR;
+    case TextureFilter::NearestMipmapNearest:
+        return GL_NEAREST_MIPMAP_NEAREST;
+    }
+    return GL_LINEAR;
+}
+
+GLint toGLWrap(TextureWrap wrap) {
+    switch (wrap) {
+    case TextureWrap::Repeat:
+        return GL_REPEAT;
+    case TextureWrap::ClampToEdge:
+        return GL_CLAMP_TO_EDGE;
+    case TextureWrap::ClampToBorder:
+        return GL_CLAMP_TO_BORDER;
+    case TextureWrap::MirroredRepeat:
+        return GL_MIRRORED_REPEAT;
+    }
+    return GL_REPEAT;
+}
+
+bool toGLImageFormat(TextureFormat format, GLenum& outFormat, const char*& outQualifier) {
+    switch (format) {
+    case TextureFormat::RGBA8:
+    case TextureFormat::SRGB8_ALPHA8:
+        outFormat = GL_RGBA8;
+        outQualifier = "rgba8";
+        return true;
+    case TextureFormat::RG8:
+        outFormat = GL_RG8;
+        outQualifier = "rg8";
+        return true;
+    case TextureFormat::R8:
+        outFormat = GL_R8;
+        outQualifier = "r8";
+        return true;
+    case TextureFormat::RGBA16F:
+        outFormat = GL_RGBA16F;
+        outQualifier = "rgba16f";
+        return true;
+    case TextureFormat::RG16F:
+        outFormat = GL_RG16F;
+        outQualifier = "rg16f";
+        return true;
+    case TextureFormat::R16F:
+        outFormat = GL_R16F;
+        outQualifier = "r16f";
+        return true;
+    case TextureFormat::RGBA32F:
+        outFormat = GL_RGBA32F;
+        outQualifier = "rgba32f";
+        return true;
+    default:
+        return false;
+    }
+}
+
+void applySamplerParameters(GLenum target, const TextureDesc& desc) {
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, toGLWrap(desc.wrapS));
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, toGLWrap(desc.wrapT));
+    if (desc.type == TextureType::TextureCube || desc.type == TextureType::TextureCubeArray) {
+        glTexParameteri(target, GL_TEXTURE_WRAP_R, toGLWrap(desc.wrapR));
+    }
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, toGLFilter(desc.minFilter));
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, toGLFilter(desc.magFilter));
+    if (desc.maxAnisotropy > 1.0f && supportsAnisotropicFiltering()) {
         float maxAniso = 1.0f;
         glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &maxAniso);
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAniso, 8.0f));
+        glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAniso, desc.maxAnisotropy));
     }
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-    return textureID;
 }
 
-unsigned int loadTextureFromFile(const std::string& path) {
-    int width, height, nrComponents;
-    stbi_set_flip_vertically_on_load(true);
-    unsigned char* data = stbi_load(path.c_str(), &width, &height, &nrComponents, 4);
-
-    if (!data) {
-        std::cout << "[Error] Texture failed to load at path: " << path << std::endl;
-        return createSolidColorTexture(glm::vec3(1.0f, 0.0f, 1.0f));
-    }
-
-    unsigned int textureID = createTexture(data, width, height, GL_RGBA);
-
-    stbi_image_free(data);
-    return textureID;
-}
-
-namespace {
 bool hasEXRExtension(const std::string& path) {
     if (path.size() < 4) {
         return false;
@@ -98,90 +232,699 @@ bool hasEXRExtension(const std::string& path) {
     return ext == ".exr";
 }
 
-unsigned int createHDRTexture2D(int width, int height, GLenum format, GLenum type, const void* data) {
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, format, type, data);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-    return textureID;
+unsigned char linearFloatToByte(float c) {
+    const float clamped = std::isfinite(c) ? glm::clamp(c, 0.0f, 1.0f) : 0.0f;
+    return static_cast<unsigned char>(std::round(clamped * 255.0f));
 }
 
-unsigned int loadEXRTexture(const std::string& path) {
-    try {
-        Imf::RgbaInputFile file(path.c_str());
-        const Imath::Box2i dw = file.dataWindow();
-        const int width = dw.max.x - dw.min.x + 1;
-        const int height = dw.max.y - dw.min.y + 1;
-        if (width <= 0 || height <= 0) {
-            std::cout << "[Error] EXR Texture has invalid dimensions at path: " << path << std::endl;
-            return 0;
-        }
-
-        Imf::Array2D<Imf::Rgba> pixels(height, width);
-        const std::ptrdiff_t baseOffset =
-            -static_cast<std::ptrdiff_t>(dw.min.x) - static_cast<std::ptrdiff_t>(dw.min.y) * static_cast<std::ptrdiff_t>(width);
-        file.setFrameBuffer(&pixels[0][0] + baseOffset, 1, static_cast<std::size_t>(width));
-        file.readPixels(dw.min.y, dw.max.y);
-
-        // Flip vertically to match OpenGL's bottom-left origin (like stbi_set_flip_vertically_on_load).
-        std::vector<Imf::Rgba> flipped(static_cast<size_t>(width) * static_cast<size_t>(height));
-        for (int y = 0; y < height; ++y) {
-            const Imf::Rgba* srcRow = pixels[height - 1 - y];
-            std::copy(srcRow, srcRow + width, flipped.data() + static_cast<size_t>(y) * width);
-        }
-
-        return createHDRTexture2D(width, height, GL_RGBA, GL_HALF_FLOAT, flipped.data());
-    } catch (const std::exception& e) {
-        std::cout << "[Error] EXR Texture failed to load at path: " << path << " (" << e.what() << ")" << std::endl;
+GLuint compileComputeShaderProgram(const char* source, const char* label) {
+    GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
+    if (shader == 0) {
         return 0;
     }
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = {};
+        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        std::cerr << "[Error] Texture compute shader compile failed (" << label << "): " << log << '\n';
+        glDeleteShader(shader);
+        return 0;
+    }
+
+    GLuint program = glCreateProgram();
+    glAttachShader(program, shader);
+    glLinkProgram(program);
+    glDeleteShader(shader);
+
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        char log[1024] = {};
+        glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+        std::cerr << "[Error] Texture compute program link failed (" << label << "): " << log << '\n';
+        glDeleteProgram(program);
+        return 0;
+    }
+
+    return program;
 }
+
+std::unordered_map<unsigned int, GLuint>& getMixProgramCache() {
+    static std::unordered_map<unsigned int, GLuint> cache;
+    return cache;
+}
+
+GLuint getOrCreateMixProgram(bool isCube, TextureFormat format) {
+    GLenum glImgFmt = GL_RGBA8;
+    const char* qualifier = nullptr;
+    if (!toGLImageFormat(format, glImgFmt, qualifier)) {
+        return 0;
+    }
+
+    const unsigned int key = (static_cast<unsigned int>(isCube ? 1 : 0) << 16u) | static_cast<unsigned int>(format);
+    auto& cache = getMixProgramCache();
+    if (auto it = cache.find(key); it != cache.end()) {
+        return it->second;
+    }
+
+    std::string src;
+    if (!isCube) {
+        src = std::string("#version 430 core\n"
+                          "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n"
+                          "layout(") +
+              qualifier +
+              ", binding = 0) readonly uniform image2D uTexA;\n"
+              "layout(" +
+              qualifier +
+              ", binding = 1) readonly uniform image2D uTexB;\n"
+              "layout(" +
+              qualifier +
+              ", binding = 2) writeonly uniform image2D uDst;\n"
+              "uniform float uMixFactor;\n"
+              "void main() {\n"
+              "    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);\n"
+              "    ivec2 size = imageSize(uDst);\n"
+              "    if (coord.x >= size.x || coord.y >= size.y) return;\n"
+              "    vec4 a = imageLoad(uTexA, coord);\n"
+              "    vec4 b = imageLoad(uTexB, coord);\n"
+              "    imageStore(uDst, coord, mix(a, b, uMixFactor));\n"
+              "}\n";
+    } else {
+        src = std::string("#version 430 core\n"
+                          "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n"
+                          "layout(") +
+              qualifier +
+              ", binding = 0) readonly uniform imageCube uTexA;\n"
+              "layout(" +
+              qualifier +
+              ", binding = 1) readonly uniform imageCube uTexB;\n"
+              "layout(" +
+              qualifier +
+              ", binding = 2) writeonly uniform imageCube uDst;\n"
+              "uniform float uMixFactor;\n"
+              "void main() {\n"
+              "    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);\n"
+              "    ivec2 size = imageSize(uDst);\n"
+              "    if (coord.x >= size.x || coord.y >= size.y || coord.z >= 6) return;\n"
+              "    vec4 a = imageLoad(uTexA, coord);\n"
+              "    vec4 b = imageLoad(uTexB, coord);\n"
+              "    imageStore(uDst, coord, mix(a, b, uMixFactor));\n"
+              "}\n";
+    }
+
+    const GLuint program = compileComputeShaderProgram(src.c_str(), isCube ? "texture_mix_cube" : "texture_mix_2d");
+    if (program != 0) {
+        cache.emplace(key, program);
+    }
+    return program;
+}
+
+const TextureDesc& defaultTextureDesc() {
+    static const TextureDesc kDefault{};
+    return kDefault;
+}
+
 } // namespace
 
-unsigned int loadHDRTexture(const std::string& path) {
-    if (hasEXRExtension(path)) {
-        return loadEXRTexture(path);
+Texture::Texture() : id(TextureManager::get().allocateId()), storage(std::make_shared<Storage>()) {
+}
+
+Texture::Texture(std::shared_ptr<Storage> s) : id(TextureManager::get().allocateId()), storage(std::move(s)) {
+}
+
+Texture::~Texture() = default;
+
+Texture::Texture(Texture&& other) noexcept : id(other.id), storage(std::move(other.storage)) {
+    other.id = 0;
+}
+
+Texture& Texture::operator=(Texture&& other) noexcept {
+    if (this != &other) {
+        id = other.id;
+        storage = std::move(other.storage);
+        other.id = 0;
+    }
+    return *this;
+}
+
+bool Texture::isValid() const {
+    return storage && storage->handle != 0;
+}
+
+const TextureDesc& Texture::getDesc() const {
+    return storage ? storage->desc : defaultTextureDesc();
+}
+
+int Texture::getWidth() const {
+    return storage && storage->handle != 0 ? storage->desc.width : 0;
+}
+
+int Texture::getHeight() const {
+    return storage && storage->handle != 0 ? storage->desc.height : 0;
+}
+
+TextureType Texture::getType() const {
+    return storage ? storage->desc.type : TextureType::Texture2D;
+}
+
+TextureFormat Texture::getFormat() const {
+    return storage ? storage->desc.format : TextureFormat::RGBA8;
+}
+
+bool Texture::isFallback() const {
+    return storage && storage->fallback;
+}
+
+unsigned int Texture::getNativeHandle() const {
+    return storage ? storage->handle : 0u;
+}
+
+VoidResult Texture::update(const void* data, TexturePixelType pixelType, bool rebuildMipmaps) {
+    if (!isValid()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Texture is not initialized"));
+    }
+    if (!data) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture update data is null"));
+    }
+    if (storage->desc.type != TextureType::Texture2D) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::update() supports Texture2D only"));
     }
 
-    int width, height, nrComponents;
+    auto result = updateRegion(0, 0, storage->desc.width, storage->desc.height, data, pixelType, 0);
+    if (!result) {
+        return result;
+    }
+    if (rebuildMipmaps) {
+        return generateMipmaps();
+    }
+    return {};
+}
+
+VoidResult Texture::updateRegion(int x, int y, int width, int height, const void* data, TexturePixelType pixelType, int level) {
+    if (!isValid()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Texture is not initialized"));
+    }
+    if (!data || width <= 0 || height <= 0 || x < 0 || y < 0 || level < 0) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid texture update region"));
+    }
+    if (storage->desc.type != TextureType::Texture2D) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::updateRegion() supports Texture2D only"));
+    }
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+
+    GLint previousTexture = 0;
+    GLint previousUnpackAlignment = 4;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, storage->handle);
+    glTexSubImage2D(GL_TEXTURE_2D, level, x, y, width, height, toGLPixelFormat(storage->desc.format), toGLPixelType(pixelType), data);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
+    return {};
+}
+
+VoidResult Texture::updateSolidColor(const glm::vec3& color) {
+    if (!isValid() || storage->desc.width != 1 || storage->desc.height != 1 || storage->desc.type != TextureType::Texture2D) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "updateSolidColor() requires a valid 1x1 Texture2D"));
+    }
+    const unsigned char texel[4] = {linearFloatToByte(color.r), linearFloatToByte(color.g), linearFloatToByte(color.b), 255};
+    return updateRegion(0, 0, 1, 1, texel, TexturePixelType::UnsignedByte, 0);
+}
+
+VoidResult Texture::generateMipmaps() {
+    if (!isValid()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Texture is not initialized"));
+    }
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+
+    const GLenum target = toGLTarget(storage->desc.type);
+    glBindTexture(target, storage->handle);
+    glGenerateMipmap(target);
+    return {};
+}
+
+VoidResult Texture::replaceWith(const std::shared_ptr<Texture>& other) {
+    if (!other || !other->isValid()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Source texture is null or invalid"));
+    }
+    // O(1) shared storage swap: zero GPU reallocation and zero pixel upload.
+    storage = other->storage;
+    return {};
+}
+
+void Texture::swapWith(Texture& other) noexcept {
+    storage.swap(other.storage);
+}
+
+VoidResult Texture::mixFrom(const std::shared_ptr<Texture>& a, const std::shared_ptr<Texture>& b, float t, bool rebuildMipmaps) {
+    if (!isValid()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Destination texture is not initialized"));
+    }
+    if (!a || !a->isValid() || !b || !b->isValid()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Source textures for mix must be valid"));
+    }
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+
+    const TextureDesc& da = a->getDesc();
+    const TextureDesc& db = b->getDesc();
+    const TextureDesc& dd = storage->desc;
+
+    if (da.type != db.type || da.type != dd.type) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::mix requires matching texture types"));
+    }
+    if (da.type != TextureType::Texture2D && da.type != TextureType::TextureCube) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::mix supports Texture2D and TextureCube"));
+    }
+    if (da.width != db.width || da.height != db.height || da.width != dd.width || da.height != dd.height) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::mix requires matching dimensions"));
+    }
+    if (da.format != db.format || da.format != dd.format) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::mix requires matching formats"));
+    }
+
+    GLenum glImgFmt = GL_RGBA8;
+    const char* qualifier = nullptr;
+    if (!toGLImageFormat(da.format, glImgFmt, qualifier)) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture format is not supported by GPU compute mix"));
+    }
+
+    const bool isCube = (da.type == TextureType::TextureCube);
+    const GLuint program = getOrCreateMixProgram(isCube, da.format);
+    if (program == 0) {
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create texture mix compute program"));
+    }
+
+    glUseProgram(program);
+    const GLint mixLoc = glGetUniformLocation(program, "uMixFactor");
+    if (mixLoc >= 0) {
+        glUniform1f(mixLoc, glm::clamp(t, 0.0f, 1.0f));
+    }
+
+    const GLboolean layered = isCube ? GL_TRUE : GL_FALSE;
+    glBindImageTexture(0, a->getNativeHandle(), 0, layered, 0, GL_READ_ONLY, glImgFmt);
+    glBindImageTexture(1, b->getNativeHandle(), 0, layered, 0, GL_READ_ONLY, glImgFmt);
+    glBindImageTexture(2, storage->handle, 0, layered, 0, GL_WRITE_ONLY, glImgFmt);
+
+    const GLuint groupsX = static_cast<GLuint>((da.width + 7) / 8);
+    const GLuint groupsY = static_cast<GLuint>((da.height + 7) / 8);
+    const GLuint groupsZ = isCube ? 6u : 1u;
+
+    glDispatchCompute(groupsX, groupsY, groupsZ);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+
+    if (rebuildMipmaps) {
+        return generateMipmaps();
+    }
+    return {};
+}
+
+VoidResult Texture::mix(const std::shared_ptr<Texture>& a, const std::shared_ptr<Texture>& b, float t, const std::shared_ptr<Texture>& dst,
+                        bool rebuildMipmaps) {
+    if (!dst) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Destination texture is null"));
+    }
+    return dst->mixFrom(a, b, t, rebuildMipmaps);
+}
+
+std::shared_ptr<Texture> Texture::createMixed(const std::shared_ptr<Texture>& a, const std::shared_ptr<Texture>& b, float t, bool rebuildMipmaps) {
+    if (!a || !a->isValid() || !b || !b->isValid()) {
+        return nullptr;
+    }
+    TextureDesc desc = a->getDesc();
+    desc.generateMipmaps = rebuildMipmaps;
+    auto dst = Texture::createEmpty(desc);
+    if (!dst) {
+        return nullptr;
+    }
+    if (!dst->mixFrom(a, b, t, rebuildMipmaps)) {
+        return nullptr;
+    }
+    return dst;
+}
+
+std::shared_ptr<Texture> Texture::createEmpty(const TextureDesc& desc) {
+    if (desc.width <= 0 || desc.height <= 0 || glfwGetCurrentContext() == nullptr) {
+        return nullptr;
+    }
+
+    GLuint handle = 0;
+    glGenTextures(1, &handle);
+    if (handle == 0) {
+        return nullptr;
+    }
+
+    const GLenum target = toGLTarget(desc.type);
+    const GLenum internalFormat = toGLInternalFormat(desc.format);
+    const GLenum pixelFormat = toGLPixelFormat(desc.format);
+    const GLenum pixelType = (desc.format == TextureFormat::RGBA16F || desc.format == TextureFormat::RGB16F || desc.format == TextureFormat::RG16F ||
+                              desc.format == TextureFormat::R16F || desc.format == TextureFormat::RGBA32F)
+                                 ? GL_FLOAT
+                                 : GL_UNSIGNED_BYTE;
+
+    glBindTexture(target, handle);
+    if (desc.type == TextureType::TextureCube) {
+        for (int face = 0; face < 6; ++face) {
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, static_cast<GLint>(internalFormat), desc.width, desc.height, 0, pixelFormat,
+                         pixelType, nullptr);
+        }
+    } else if (desc.type == TextureType::Texture2DArray) {
+        glTexImage3D(target, 0, static_cast<GLint>(internalFormat), desc.width, desc.height, std::max(1, desc.layers), 0, pixelFormat, pixelType,
+                     nullptr);
+    } else {
+        glTexImage2D(target, 0, static_cast<GLint>(internalFormat), desc.width, desc.height, 0, pixelFormat, pixelType, nullptr);
+    }
+
+    applySamplerParameters(target, desc);
+    if (desc.generateMipmaps) {
+        glGenerateMipmap(target);
+    }
+
+    auto storage = std::make_shared<Storage>();
+    storage->handle = handle;
+    storage->desc = desc;
+    storage->ownsHandle = true;
+    return std::shared_ptr<Texture>(new Texture(std::move(storage)));
+}
+
+std::shared_ptr<Texture> Texture::fromMemory(const void* data, const TextureDesc& desc, TexturePixelType pixelType) {
+    if (!data || desc.width <= 0 || desc.height <= 0 || glfwGetCurrentContext() == nullptr) {
+        return nullptr;
+    }
+
+    GLuint handle = 0;
+    glGenTextures(1, &handle);
+    if (handle == 0) {
+        return nullptr;
+    }
+
+    GLint previousUnpackAlignment = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+    const GLenum target = toGLTarget(desc.type);
+    glBindTexture(target, handle);
+    glTexImage2D(target, 0, static_cast<GLint>(toGLInternalFormat(desc.format)), desc.width, desc.height, 0, toGLPixelFormat(desc.format),
+                 toGLPixelType(pixelType), data);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
+
+    if (desc.generateMipmaps) {
+        glGenerateMipmap(target);
+    }
+    applySamplerParameters(target, desc);
+
+    auto storage = std::make_shared<Storage>();
+    storage->handle = handle;
+    storage->desc = desc;
+    storage->ownsHandle = true;
+    return std::shared_ptr<Texture>(new Texture(std::move(storage)));
+}
+
+std::shared_ptr<Texture> Texture::fromMemory(const void* data, int width, int height, TextureFormat format, bool generateMipmaps) {
+    TextureDesc desc;
+    desc.type = TextureType::Texture2D;
+    desc.format = format;
+    desc.width = width;
+    desc.height = height;
+    desc.generateMipmaps = generateMipmaps;
+    desc.minFilter = generateMipmaps ? TextureFilter::LinearMipmapLinear : TextureFilter::Linear;
+    desc.magFilter = TextureFilter::Linear;
+    desc.wrapS = TextureWrap::Repeat;
+    desc.wrapT = TextureWrap::Repeat;
+    return fromMemory(data, desc, TexturePixelType::UnsignedByte);
+}
+
+std::shared_ptr<Texture> Texture::solidColor(const glm::vec3& color) {
+    const unsigned char pixelData[4] = {linearFloatToByte(color.r), linearFloatToByte(color.g), linearFloatToByte(color.b), 255};
+    TextureDesc desc;
+    desc.type = TextureType::Texture2D;
+    desc.format = TextureFormat::RGBA8;
+    desc.width = 1;
+    desc.height = 1;
+    desc.generateMipmaps = true;
+    desc.minFilter = TextureFilter::LinearMipmapLinear;
+    desc.magFilter = TextureFilter::Linear;
+    desc.wrapS = TextureWrap::Repeat;
+    desc.wrapT = TextureWrap::Repeat;
+
+    auto tex = fromMemory(pixelData, desc, TexturePixelType::UnsignedByte);
+    if (tex && tex->storage) {
+        tex->storage->fallback = true;
+    }
+    return tex;
+}
+
+std::shared_ptr<Texture> Texture::solidCubeMap(const glm::vec3& color) {
+    if (glfwGetCurrentContext() == nullptr) {
+        return nullptr;
+    }
+
+    GLuint handle = 0;
+    glGenTextures(1, &handle);
+    if (handle == 0) {
+        return nullptr;
+    }
+
+    TextureDesc desc;
+    desc.type = TextureType::TextureCube;
+    desc.format = TextureFormat::RGBA16F;
+    desc.width = 1;
+    desc.height = 1;
+    desc.minFilter = TextureFilter::Linear;
+    desc.magFilter = TextureFilter::Linear;
+    desc.wrapS = TextureWrap::ClampToEdge;
+    desc.wrapT = TextureWrap::ClampToEdge;
+    desc.wrapR = TextureWrap::ClampToEdge;
+    desc.generateMipmaps = false;
+    desc.maxAnisotropy = 1.0f;
+
+    const float pixelData[4] = {color.r, color.g, color.b, 1.0f};
+    glBindTexture(GL_TEXTURE_CUBE_MAP, handle);
+    for (int i = 0; i < 6; ++i) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, pixelData);
+    }
+    applySamplerParameters(GL_TEXTURE_CUBE_MAP, desc);
+
+    auto storage = std::make_shared<Storage>();
+    storage->handle = handle;
+    storage->desc = desc;
+    storage->ownsHandle = true;
+    storage->fallback = true;
+    return std::shared_ptr<Texture>(new Texture(std::move(storage)));
+}
+
+std::shared_ptr<Texture> Texture::fromFile(const std::string& path, bool generateMipmaps) {
+    int width = 0;
+    int height = 0;
+    int nrComponents = 0;
     stbi_set_flip_vertically_on_load(true);
-    float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 4);
+    unsigned char* data = stbi_load(path.c_str(), &width, &height, &nrComponents, 4);
 
     if (!data) {
-        std::cout << "[Error] HDR Texture failed to load at path: " << path << std::endl;
-        return 0;
+        std::cout << "[Error] Texture failed to load at path: " << path << std::endl;
+        return solidColor(glm::vec3(1.0f, 0.0f, 1.0f));
     }
 
-    unsigned int textureID = createHDRTexture2D(width, height, GL_RGBA, GL_FLOAT, data);
-
+    auto tex = fromMemory(data, width, height, TextureFormat::RGBA8, generateMipmaps);
     stbi_image_free(data);
-    return textureID;
+    return tex;
 }
 
-unsigned int createSolidColorCubeMap(glm::vec3 color) {
-    unsigned int cubeMapID;
-    glGenTextures(1, &cubeMapID);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMapID);
-
-    float pixelData[3] = {color.r, color.g, color.b};
-
-    for (unsigned int i = 0; i < 6; ++i) {
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 1, 1, 0, GL_RGB, GL_FLOAT, pixelData);
+std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
+    if (glfwGetCurrentContext() == nullptr) {
+        return nullptr;
     }
 
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    TextureDesc desc;
+    desc.type = TextureType::Texture2D;
+    desc.format = TextureFormat::RGBA16F;
+    desc.minFilter = TextureFilter::Linear;
+    desc.magFilter = TextureFilter::Linear;
+    desc.wrapS = TextureWrap::ClampToEdge;
+    desc.wrapT = TextureWrap::ClampToEdge;
+    desc.generateMipmaps = false;
+    desc.maxAnisotropy = 1.0f;
 
-    return cubeMapID;
+    if (hasEXRExtension(path)) {
+        try {
+            Imf::RgbaInputFile file(path.c_str());
+            const Imath::Box2i dw = file.dataWindow();
+            const int width = dw.max.x - dw.min.x + 1;
+            const int height = dw.max.y - dw.min.y + 1;
+            if (width <= 0 || height <= 0) {
+                std::cout << "[Error] EXR Texture has invalid dimensions at path: " << path << std::endl;
+                return nullptr;
+            }
+
+            Imf::Array2D<Imf::Rgba> pixels(height, width);
+            const std::ptrdiff_t baseOffset =
+                -static_cast<std::ptrdiff_t>(dw.min.x) - static_cast<std::ptrdiff_t>(dw.min.y) * static_cast<std::ptrdiff_t>(width);
+            file.setFrameBuffer(&pixels[0][0] + baseOffset, 1, static_cast<std::size_t>(width));
+            file.readPixels(dw.min.y, dw.max.y);
+
+            std::vector<Imf::Rgba> flipped(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+            for (int y = 0; y < height; ++y) {
+                const Imf::Rgba* srcRow = pixels[height - 1 - y];
+                std::copy(srcRow, srcRow + width, flipped.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(width));
+            }
+
+            desc.width = width;
+            desc.height = height;
+            return fromMemory(flipped.data(), desc, TexturePixelType::HalfFloat);
+        } catch (const std::exception& e) {
+            std::cout << "[Error] EXR Texture failed to load at path: " << path << " (" << e.what() << ")" << std::endl;
+            return nullptr;
+        }
+    }
+
+    int width = 0;
+    int height = 0;
+    int nrComponents = 0;
+    stbi_set_flip_vertically_on_load(true);
+    float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 4);
+    if (!data) {
+        std::cout << "[Error] HDR Texture failed to load at path: " << path << std::endl;
+        return nullptr;
+    }
+
+    desc.width = width;
+    desc.height = height;
+    auto tex = fromMemory(data, desc, TexturePixelType::Float);
+    stbi_image_free(data);
+    return tex;
 }
+
+std::shared_ptr<Texture> Texture::wrapNative(unsigned int nativeHandle, const TextureDesc& desc, bool ownsHandle) {
+    if (nativeHandle == 0) {
+        return nullptr;
+    }
+    auto storage = std::make_shared<Storage>();
+    storage->handle = nativeHandle;
+    storage->desc = desc;
+    storage->ownsHandle = ownsHandle;
+    return std::shared_ptr<Texture>(new Texture(std::move(storage)));
+}
+
+TextureManager& TextureManager::get() {
+    static TextureManager instance;
+    return instance;
+}
+
+TextureId TextureManager::allocateId() {
+    return nextId++;
+}
+
+void TextureManager::beginMaterialBindings() {
+    activeMaterialSlots.clear();
+    usedSlotMask = 0;
+}
+
+int TextureManager::allocateMaterialSlot(TextureId textureId, int preferredUnit) {
+    if (auto it = activeMaterialSlots.find(textureId); it != activeMaterialSlots.end()) {
+        return it->second;
+    }
+
+    if (preferredUnit >= 0 && preferredUnit < kFirstEngineReservedUnit) {
+        const unsigned int bit = 1u << static_cast<unsigned int>(preferredUnit);
+        if ((usedSlotMask & bit) == 0u) {
+            usedSlotMask |= bit;
+            activeMaterialSlots.emplace(textureId, preferredUnit);
+            return preferredUnit;
+        }
+    }
+
+    for (int slot = 0; slot < kFirstEngineReservedUnit; ++slot) {
+        const unsigned int bit = 1u << static_cast<unsigned int>(slot);
+        if ((usedSlotMask & bit) == 0u) {
+            usedSlotMask |= bit;
+            activeMaterialSlots.emplace(textureId, slot);
+            return slot;
+        }
+    }
+
+    // Overflow beyond material slots 0..4 into units 20..31 so engine reserved slots 5..19 never collide.
+    for (int slot = 20; slot < 32; ++slot) {
+        const unsigned int bit = 1u << static_cast<unsigned int>(slot);
+        if ((usedSlotMask & bit) == 0u) {
+            usedSlotMask |= bit;
+            activeMaterialSlots.emplace(textureId, slot);
+            return slot;
+        }
+    }
+
+    return -1;
+}
+
+int TextureManager::bindTexture(const std::shared_ptr<Texture>& texture, int preferredUnit) {
+    if (!texture || !texture->isValid()) {
+        return -1;
+    }
+
+    int unit = -1;
+    if (preferredUnit >= kFirstEngineReservedUnit) {
+        unit = preferredUnit;
+    } else {
+        unit = allocateMaterialSlot(texture->getId(), preferredUnit);
+    }
+
+    if (unit < 0) {
+        return -1;
+    }
+
+    glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(unit));
+    glBindTexture(toGLTarget(texture->getType()), texture->getNativeHandle());
+    return unit;
+}
+
+int TextureManager::bindTexture(const Shader& shader, const std::string& samplerName, const std::shared_ptr<Texture>& texture, int preferredUnit) {
+    const int unit = bindTexture(texture, preferredUnit);
+    if (unit >= 0) {
+        shader.set(samplerName, unit);
+    }
+    return unit;
+}
+
+unsigned int TextureManager::getMix2DProgram() {
+    if (mix2DProgram == 0) {
+        mix2DProgram = getOrCreateMixProgram(false, TextureFormat::RGBA8);
+    }
+    return mix2DProgram;
+}
+
+unsigned int TextureManager::getMixCubeProgram() {
+    if (mixCubeProgram == 0) {
+        mixCubeProgram = getOrCreateMixProgram(true, TextureFormat::RGBA16F);
+    }
+    return mixCubeProgram;
+}
+
+void TextureManager::shutdown() {
+    const bool hasContext = (glfwGetCurrentContext() != nullptr);
+    auto& cache = getMixProgramCache();
+    if (hasContext) {
+        for (auto& [key, program] : cache) {
+            (void)key;
+            if (program != 0) {
+                glDeleteProgram(program);
+            }
+        }
+    }
+    cache.clear();
+    mix2DProgram = 0;
+    mixCubeProgram = 0;
+    activeMaterialSlots.clear();
+    usedSlotMask = 0;
+}
+
 } // namespace knot

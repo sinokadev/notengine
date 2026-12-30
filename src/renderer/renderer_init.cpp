@@ -709,6 +709,7 @@ void Renderer::shutdown() {
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
     shutdownAutoExposure();
+    TextureManager::get().shutdown();
     elapsedTime = 0.0;
     frameCount = 0;
 

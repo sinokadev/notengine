@@ -16,23 +16,7 @@
 namespace knot {
 namespace {
 
-struct OwnedGlTexture {
-    unsigned int id = 0;
-
-    explicit OwnedGlTexture(unsigned int texId) : id(texId) {
-    }
-
-    ~OwnedGlTexture() {
-        if (id != 0 && glfwGetCurrentContext() != nullptr) {
-            glDeleteTextures(1, &id);
-        }
-    }
-
-    OwnedGlTexture(const OwnedGlTexture&) = delete;
-    OwnedGlTexture& operator=(const OwnedGlTexture&) = delete;
-};
-
-using OwnedTexturePtr = std::shared_ptr<OwnedGlTexture>;
+using TexturePtr = std::shared_ptr<Texture>;
 
 std::string getObjDirectory(const std::string& filePath) {
     return std::filesystem::path(filePath).parent_path().string();
@@ -443,9 +427,9 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
         }
     }
 
-    std::unordered_map<std::string, OwnedTexturePtr> textureCache;
+    std::unordered_map<std::string, TexturePtr> textureCache;
 
-    auto getTexture = [&objDir, &textureCache](const std::string& texName) -> OwnedTexturePtr {
+    auto getTexture = [&objDir, &textureCache](const std::string& texName) -> TexturePtr {
         if (texName.empty())
             return nullptr;
 
@@ -467,10 +451,9 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
             return nullptr;
         }
 
-        const unsigned int textureId = loadTextureFromFile(pathStr);
-        OwnedTexturePtr owned = textureId != 0 ? std::make_shared<OwnedGlTexture>(textureId) : nullptr;
-        textureCache.emplace(pathStr, owned);
-        return owned;
+        TexturePtr texture = Texture::fromFile(pathStr);
+        textureCache.emplace(pathStr, texture);
+        return texture;
     };
 
     auto createMaterial = [&materials, &getTexture, pbrShader](int materialId) -> std::shared_ptr<PbrMaterial> {
@@ -478,10 +461,10 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
         float metallicFactor = 0.0f;
         float roughnessFactor = 0.5f;
 
-        OwnedTexturePtr albedoOwner;
-        OwnedTexturePtr metallicOwner;
-        OwnedTexturePtr roughnessOwner;
-        OwnedTexturePtr normalOwner;
+        TexturePtr albedoTex;
+        TexturePtr metallicTex;
+        TexturePtr roughnessTex;
+        TexturePtr normalTex;
 
         if (materialId >= 0 && materialId < static_cast<int>(materials.size())) {
             const tinyobj::material_t& mtl = materials[materialId];
@@ -489,17 +472,17 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
             albedoColor = glm::vec3(mtl.diffuse[0], mtl.diffuse[1], mtl.diffuse[2]);
 
             if (!mtl.diffuse_texname.empty()) {
-                albedoOwner = getTexture(mtl.diffuse_texname);
+                albedoTex = getTexture(mtl.diffuse_texname);
             }
 
             if (!mtl.metallic_texname.empty()) {
-                metallicOwner = getTexture(mtl.metallic_texname);
+                metallicTex = getTexture(mtl.metallic_texname);
             } else if (mtl.metallic > 0.0f) {
                 metallicFactor = glm::clamp(mtl.metallic, 0.0f, 1.0f);
             }
 
             if (!mtl.roughness_texname.empty()) {
-                roughnessOwner = getTexture(mtl.roughness_texname);
+                roughnessTex = getTexture(mtl.roughness_texname);
             } else if (mtl.roughness > 0.0f) {
                 roughnessFactor = glm::clamp(mtl.roughness, 0.0f, 1.0f);
             } else if (mtl.shininess > 0.0f) {
@@ -508,18 +491,15 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
                 roughnessFactor = 1.0f;
             }
 
-            normalOwner = getTexture(mtl.normal_texname);
+            normalTex = getTexture(mtl.normal_texname);
 
-            if (!normalOwner) {
-                normalOwner = getTexture(mtl.bump_texname);
+            if (!normalTex) {
+                normalTex = getTexture(mtl.bump_texname);
             }
         }
 
-        auto material = std::make_shared<PbrMaterial>(pbrShader, albedoColor, metallicFactor, roughnessFactor, 1.0f,
-                                                      albedoOwner ? albedoOwner->id : 0u, metallicOwner ? metallicOwner->id : 0u,
-                                                      roughnessOwner ? roughnessOwner->id : 0u, 0u, normalOwner ? normalOwner->id : 0u);
-        material->setTextureOwners(std::move(albedoOwner), std::move(metallicOwner), std::move(roughnessOwner), nullptr, std::move(normalOwner));
-        return material;
+        return std::make_shared<PbrMaterial>(pbrShader, albedoColor, metallicFactor, roughnessFactor, 1.0f, std::move(albedoTex),
+                                             std::move(metallicTex), std::move(roughnessTex), nullptr, std::move(normalTex));
     };
 
     auto model = std::make_shared<Model>();
@@ -555,7 +535,7 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
 // implementation guard so we can call stbi_load_from_memory for embedded images.
 #include <stb/stb_image.h>
 
-#include <knot/utility/texture.h>
+#include <knot/texture.h>
 
 namespace {
 
@@ -622,9 +602,8 @@ GLTFData readGLTF(const std::string& filePath) {
 }
 
 /** @brief Loads a glTF texture, optionally extracting a packed channel and applying its factor. */
-knot::OwnedTexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std::string& gltfDir,
-                                       std::unordered_map<std::string, knot::OwnedTexturePtr>& cache, int channel = -1,
-                                       glm::vec3 factor = glm::vec3(1.0f)) {
+knot::TexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std::string& gltfDir,
+                                  std::unordered_map<std::string, knot::TexturePtr>& cache, int channel = -1, glm::vec3 factor = glm::vec3(1.0f)) {
     if (!view.texture || !view.texture->image)
         return nullptr;
 
@@ -673,11 +652,10 @@ knot::OwnedTexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std
             }
         }
     }
-    const unsigned int texId = knot::createTexture(pixels, w, h, GL_RGBA);
+    knot::TexturePtr texture = knot::Texture::fromMemory(pixels, w, h, knot::TextureFormat::RGBA8, true);
     stbi_image_free(pixels);
-    knot::OwnedTexturePtr owned = texId != 0 ? std::make_shared<knot::OwnedGlTexture>(texId) : nullptr;
-    cache.emplace(key, owned);
-    return owned;
+    cache.emplace(key, texture);
+    return texture;
 }
 
 /** @brief Converts a single cgltf_primitive into a knot::Mesh. */
@@ -765,7 +743,7 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim) {
 
 /** @brief Creates a PbrMaterial from a cgltf_material. */
 std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, const std::string& gltfDir,
-                                                     std::unordered_map<std::string, knot::OwnedTexturePtr>& texCache,
+                                                     std::unordered_map<std::string, knot::TexturePtr>& texCache,
                                                      std::shared_ptr<knot::Shader> shader) {
     glm::vec3 albedoColor(1.0f);
     float metallicFactor = 1.0f;
@@ -774,20 +752,20 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
     float aoStrength = 1.0f;
     bool doubleSided = false;
 
-    knot::OwnedTexturePtr albedoOwner;
-    knot::OwnedTexturePtr metallicOwner;
-    knot::OwnedTexturePtr roughnessOwner;
-    knot::OwnedTexturePtr normalOwner;
-    knot::OwnedTexturePtr aoOwner;
+    knot::TexturePtr albedoTex;
+    knot::TexturePtr metallicTex;
+    knot::TexturePtr roughnessTex;
+    knot::TexturePtr normalTex;
+    knot::TexturePtr aoTex;
 
     if (mat && mat->has_pbr_metallic_roughness) {
         const cgltf_pbr_metallic_roughness& pbr = mat->pbr_metallic_roughness;
         albedoColor = glm::vec3(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2]);
         metallicFactor = pbr.metallic_factor;
         roughnessFactor = pbr.roughness_factor;
-        albedoOwner = cgltfLoadTexture(pbr.base_color_texture, gltfDir, texCache, -1, albedoColor);
-        metallicOwner = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 2, glm::vec3(metallicFactor));
-        roughnessOwner = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 1, glm::vec3(roughnessFactor));
+        albedoTex = cgltfLoadTexture(pbr.base_color_texture, gltfDir, texCache, -1, albedoColor);
+        metallicTex = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 2, glm::vec3(metallicFactor));
+        roughnessTex = cgltfLoadTexture(pbr.metallic_roughness_texture, gltfDir, texCache, 1, glm::vec3(roughnessFactor));
     }
 
     if (mat) {
@@ -797,16 +775,13 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
         // Approximate transmitted surfaces as translucent so the refrigerator contents remain visible.
         if (mat->has_transmission && mat->transmission.transmission_factor > 0.0f)
             opacity = glm::clamp(1.0f - mat->transmission.transmission_factor, 0.08f, 1.0f);
-        normalOwner = cgltfLoadTexture(mat->normal_texture, gltfDir, texCache);
-        aoOwner = cgltfLoadTexture(mat->occlusion_texture, gltfDir, texCache);
+        normalTex = cgltfLoadTexture(mat->normal_texture, gltfDir, texCache);
+        aoTex = cgltfLoadTexture(mat->occlusion_texture, gltfDir, texCache);
     }
 
-    auto material = std::make_shared<knot::PbrMaterial>(
-        shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, albedoOwner ? albedoOwner->id : 0u, metallicOwner ? metallicOwner->id : 0u,
-        roughnessOwner ? roughnessOwner->id : 0u, aoOwner ? aoOwner->id : 0u, normalOwner ? normalOwner->id : 0u, opacity, aoStrength, doubleSided);
-    material->setTextureOwners(std::move(albedoOwner), std::move(metallicOwner), std::move(roughnessOwner), std::move(aoOwner),
-                               std::move(normalOwner));
-    return material;
+    return std::make_shared<knot::PbrMaterial>(shader, albedoColor, metallicFactor, roughnessFactor, 1.0f, std::move(albedoTex),
+                                               std::move(metallicTex), std::move(roughnessTex), std::move(aoTex), std::move(normalTex), opacity,
+                                               aoStrength, doubleSided);
 }
 
 } // anonymous namespace
@@ -822,7 +797,7 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
         return nullptr;
 
     const std::string gltfDir = std::filesystem::path(filePath).parent_path().string();
-    std::unordered_map<std::string, OwnedTexturePtr> texCache;
+    std::unordered_map<std::string, TexturePtr> texCache;
 
     auto model = std::make_shared<Model>();
 
@@ -863,7 +838,7 @@ GLTFParseResult loadSceneGLTF(const std::string& filePath, std::shared_ptr<Shade
         return {};
 
     const std::string gltfDir = std::filesystem::path(filePath).parent_path().string();
-    std::unordered_map<std::string, OwnedTexturePtr> texCache;
+    std::unordered_map<std::string, TexturePtr> texCache;
 
     const cgltf_scene* scene = data->scene;
     if (!scene && data->scenes_count > 0)

@@ -146,7 +146,7 @@ int main() {
 
         // The shader samples the fallback texture, not baseAlbedo, so check the texel changed too.
         unsigned char texel[4] = {};
-        glBindTexture(GL_TEXTURE_2D, pbr0->albedoMap);
+        glBindTexture(GL_TEXTURE_2D, pbr0->albedoMap->getNativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
         require(texel[0] == 127 && texel[1] == 127 && texel[2] == 127, "setAlbedoColor did not update fallback albedo texel");
 
