@@ -765,10 +765,10 @@ void Renderer::shutdown() {
     instanceGroups.clear();
     shadowGroups.clear();
 
-    const bool hasContextForQueries = (glfwGetCurrentContext() != nullptr);
+    const bool hasContextForQueries = renderer_detail::hasActiveGLContext();
     profiler.shutdown(hasContextForQueries);
 
-    const bool hasContext = (glfwGetCurrentContext() != nullptr);
+    const bool hasContext = hasContextForQueries;
 
     const auto deleteBuffer = [hasContext](GLuint& handle) {
         if (handle != 0) {

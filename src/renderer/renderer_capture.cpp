@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <knot/utility/cubemap_baker.h>
+#include "renderer_internal.h"
 
 #ifdef _WIN32
 #define STBIW_WINDOWS_UTF8
@@ -117,7 +118,7 @@ VoidResult Renderer::readFramebufferToTexture(const std::shared_ptr<Texture>& ta
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
 
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!renderer_detail::hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
 
@@ -189,7 +190,7 @@ VoidResult Renderer::renderToTexture(Scene& scene, const std::shared_ptr<Texture
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
 
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!renderer_detail::hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
 
@@ -345,7 +346,7 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
 
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!renderer_detail::hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
 

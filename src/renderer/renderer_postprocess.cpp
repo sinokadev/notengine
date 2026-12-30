@@ -179,7 +179,7 @@ bool Renderer::initAutoExposure() {
 }
 
 void Renderer::shutdownAutoExposure() {
-    const bool hasContext = (glfwGetCurrentContext() != nullptr);
+    const bool hasContext = renderer_detail::hasActiveGLContext();
 
     if (autoExposureHistogramProgram != 0) {
         if (hasContext) {

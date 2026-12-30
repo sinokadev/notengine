@@ -16,6 +16,10 @@
 namespace knot {
 namespace renderer_detail {
 
+inline bool hasActiveGLContext() {
+    return glfwGetCurrentContext() != nullptr || (glGetString != nullptr && glGetString(GL_VERSION) != nullptr);
+}
+
 inline bool isIdentChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
 }

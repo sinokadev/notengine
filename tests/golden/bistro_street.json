@@ -1,0 +1,90 @@
+{
+  "camera": {
+    "far": 500.0,
+    "fov": 55.0,
+    "front": [
+      0.9964345693588257,
+      0.01900588534772396,
+      -0.08220063894987106
+    ],
+    "near": 0.10000000149011612,
+    "position": [
+      -19.973466873168945,
+      4.738639831542969,
+      1.3314661979675293
+    ],
+    "rotation_wxyz": [
+      -0.7355671525001526,
+      -0.006990666966885328,
+      0.6773852705955505,
+      -0.006437753327190876
+    ]
+  },
+  "fbx_path": "/home/sinokadev/knot/assets/Bistro_v5_2/BistroExterior.fbx",
+  "post": {
+    "bloom": true,
+    "bloom_filter_radius": 0.0024999999441206455,
+    "bloom_intensity": 0.02500000037252903,
+    "bloom_knee": 0.3499999940395355,
+    "bloom_threshold": 1.7999999523162842,
+    "dof": true,
+    "dof_auto_focus": true,
+    "dof_focus_range": 12.0,
+    "dof_max_blur": 2.0,
+    "fxaa": false,
+    "god_rays": false,
+    "lens_flare": true,
+    "motion_blur": true,
+    "smaa": true,
+    "vignette": false
+  },
+  "resolution": {
+    "height": 998,
+    "render_scale": 2.0,
+    "width": 1920
+  },
+  "runtime_settings": {
+    "ambient": 1.0,
+    "atmospheric_scattering": false,
+    "auto_exposure": true,
+    "color_grading": false,
+    "color_grading_contrast": 1.0800000429153442,
+    "color_grading_saturation": 1.059999942779541,
+    "color_grading_temperature": 0.05999999865889549,
+    "csm": true,
+    "exposure": 1.149999976158142,
+    "exposure_compensation": 1.0,
+    "height_fog": false,
+    "pcss": false,
+    "pcss_blocker_samples": 16,
+    "pcss_light_size": 0.004999999888241291,
+    "pcss_pcf_samples": 32,
+    "reflection_probe": true,
+    "reflection_probe_intensity": 1.100000023841858,
+    "refraction": true,
+    "shadow": true,
+    "shadow_pcf_steps": 1,
+    "sky_ibl_intensity": 0.44999998807907104,
+    "skymap": true,
+    "ssao": true,
+    "ssgi": true,
+    "ssr": true,
+    "ssr_full_resolution": false,
+    "tonemap_mode": "ACES",
+    "volumetric_fog": true,
+    "volumetric_fog_anisotropy": 0.5,
+    "volumetric_fog_density": 0.0035000001080334187,
+    "volumetric_fog_max_distance": 80.0,
+    "volumetric_fog_steps": 32
+  },
+  "scene": "bistro",
+  "sky": {
+    "hdr_path": "/home/sinokadev/knot/assets/DaySkyHDRI001A_4K_HDR.exr",
+    "use_day_sky": true
+  },
+  "sun": {
+    "azimuth_deg": -139.0,
+    "elevation_deg": 46.0,
+    "intensity": 1.0
+  }
+}

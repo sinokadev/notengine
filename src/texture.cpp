@@ -29,6 +29,12 @@
 
 namespace knot {
 
+namespace {
+inline bool hasActiveGLContext() {
+    return glfwGetCurrentContext() != nullptr || (glGetString != nullptr && glGetString(GL_VERSION) != nullptr);
+}
+} // namespace
+
 struct Texture::Storage {
     unsigned int handle = 0;
     TextureDesc desc{};
@@ -41,7 +47,7 @@ struct Texture::Storage {
 
     void release() {
         if (ownsHandle && handle != 0) {
-            if (glfwGetCurrentContext() != nullptr) {
+            if (hasActiveGLContext()) {
                 glDeleteTextures(1, &handle);
             }
             handle = 0;
@@ -463,7 +469,7 @@ VoidResult Texture::updateRegion(int x, int y, int width, int height, const void
     if (storage->desc.type != TextureType::Texture2D) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::updateRegion() supports Texture2D only"));
     }
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
 
@@ -492,7 +498,7 @@ VoidResult Texture::generateMipmaps() {
     if (!isValid()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Texture is not initialized"));
     }
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
 
@@ -509,7 +515,7 @@ VoidResult Texture::saveToFile(const std::string& path, bool flipVertically) con
     if (path.empty()) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Output path is empty"));
     }
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
     if (storage->desc.type != TextureType::Texture2D) {
@@ -669,7 +675,7 @@ VoidResult Texture::mixFrom(const std::shared_ptr<Texture>& a, const std::shared
     if (!a || !a->isValid() || !b || !b->isValid()) {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Source textures for mix must be valid"));
     }
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!hasActiveGLContext()) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
     }
 
@@ -751,7 +757,7 @@ std::shared_ptr<Texture> Texture::createMixed(const std::shared_ptr<Texture>& a,
 }
 
 std::shared_ptr<Texture> Texture::createEmpty(const TextureDesc& desc) {
-    if (desc.width <= 0 || desc.height <= 0 || glfwGetCurrentContext() == nullptr) {
+    if (desc.width <= 0 || desc.height <= 0 || !hasActiveGLContext()) {
         return nullptr;
     }
 
@@ -795,7 +801,7 @@ std::shared_ptr<Texture> Texture::createEmpty(const TextureDesc& desc) {
 }
 
 std::shared_ptr<Texture> Texture::fromMemory(const void* data, const TextureDesc& desc, TexturePixelType pixelType) {
-    if (!data || desc.width <= 0 || desc.height <= 0 || glfwGetCurrentContext() == nullptr) {
+    if (!data || desc.width <= 0 || desc.height <= 0 || !hasActiveGLContext()) {
         return nullptr;
     }
 
@@ -862,7 +868,7 @@ std::shared_ptr<Texture> Texture::solidColor(const glm::vec3& color) {
 }
 
 std::shared_ptr<Texture> Texture::solidCubeMap(const glm::vec3& color) {
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!hasActiveGLContext()) {
         return nullptr;
     }
 
@@ -918,7 +924,7 @@ std::shared_ptr<Texture> Texture::fromFile(const std::string& path, bool generat
 }
 
 std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
-    if (glfwGetCurrentContext() == nullptr) {
+    if (!hasActiveGLContext()) {
         return nullptr;
     }
 
@@ -1093,7 +1099,7 @@ unsigned int TextureManager::getMixCubeProgram() {
 }
 
 void TextureManager::shutdown() {
-    const bool hasContext = (glfwGetCurrentContext() != nullptr);
+    const bool hasContext = hasActiveGLContext();
     auto& cache = getMixProgramCache();
     if (hasContext) {
         for (auto& [key, program] : cache) {

@@ -14,6 +14,7 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <nlohmann/json.hpp>
 
 #include <knot/engine.h>
 #include <knot/post.h>
@@ -249,6 +250,105 @@ int main(int argc, char** argv) {
     bool settingsPanelVisible = true;
     int frameCount = 0;
     int fps = 0;
+    std::chrono::steady_clock::time_point copyToastUntil{};
+
+    auto copyGoldenSnapshot = [&]() {
+        auto* windowHandle = engine.getWindow().getHandle();
+        int fbW = 1280;
+        int fbH = 720;
+        glfwGetFramebufferSize(windowHandle, &fbW, &fbH);
+
+        const glm::vec3 camFront = camera->getFront();
+        const auto& rs = knot::runtime_settings;
+        nlohmann::json snap = {
+            {"scene", "bistro"},
+            {"fbx_path", fbxPath},
+            {"resolution",
+             {
+                 {"width", fbW},
+                 {"height", fbH},
+                 {"render_scale", knot::Renderer::get().getRenderScale()},
+             }},
+            {"camera",
+             {
+                 {"position", {camera->position.x, camera->position.y, camera->position.z}},
+                 {"rotation_wxyz", {camera->rotation.w, camera->rotation.x, camera->rotation.y, camera->rotation.z}},
+                 {"front", {camFront.x, camFront.y, camFront.z}},
+                 {"fov", camera->fov},
+                 {"near", camera->nearPlane},
+                 {"far", camera->farPlane},
+             }},
+            {"sky",
+             {
+                 {"use_day_sky", useDaySky},
+                 {"hdr_path", useDaySky ? dayHdr : duskHdr},
+             }},
+            {"sun",
+             {
+                 {"elevation_deg", sunElevationDeg},
+                 {"azimuth_deg", sunAzimuthDeg},
+                 {"intensity", sunIntensity},
+             }},
+            {"post",
+             {
+                 {"bloom", bloomEnabled},
+                 {"bloom_threshold", bloomOptions.threshold},
+                 {"bloom_knee", bloomOptions.knee},
+                 {"bloom_intensity", bloomOptions.intensity},
+                 {"bloom_filter_radius", bloomOptions.filterRadius},
+                 {"god_rays", godRaysEnabled},
+                 {"fxaa", fxaaEnabled},
+                 {"smaa", smaaEnabled},
+                 {"vignette", vignetteEnabled},
+                 {"dof", dofEnabled},
+                 {"dof_auto_focus", dofAutoFocus},
+                 {"dof_max_blur", dofOptions.maxBlur},
+                 {"dof_focus_range", dofOptions.focusRange},
+                 {"motion_blur", motionBlurEnabled},
+                 {"lens_flare", lensFlareEnabled},
+             }},
+            {"runtime_settings",
+             {
+                 {"shadow", rs.shadow},
+                 {"csm", rs.csm},
+                 {"pcss", rs.pcss},
+                 {"pcss_light_size", rs.pcss_light_size},
+                 {"pcss_blocker_samples", rs.pcss_blocker_samples},
+                 {"pcss_pcf_samples", rs.pcss_pcf_samples},
+                 {"shadow_pcf_steps", rs.shadow_pcf_steps},
+                 {"ssao", rs.ssao},
+                 {"ssgi", rs.ssgi},
+                 {"ssr", rs.ssr},
+                 {"ssr_full_resolution", rs.ssr_full_resolution},
+                 {"refraction", rs.refraction},
+                 {"height_fog", rs.height_fog},
+                 {"volumetric_fog", rs.volumetric_fog},
+                 {"volumetric_fog_density", rs.volumetric_fog_density},
+                 {"volumetric_fog_anisotropy", rs.volumetric_fog_anisotropy},
+                 {"volumetric_fog_max_distance", rs.volumetric_fog_max_distance},
+                 {"volumetric_fog_steps", rs.volumetric_fog_steps},
+                 {"atmospheric_scattering", rs.atmospheric_scattering},
+                 {"skymap", rs.skymap},
+                 {"reflection_probe", rs.reflection_probe},
+                 {"reflection_probe_intensity", rs.reflection_probe_intensity},
+                 {"sky_ibl_intensity", rs.sky_ibl_intensity},
+                 {"ambient", rs.ambient},
+                 {"auto_exposure", rs.auto_exposure},
+                 {"exposure", rs.exposure},
+                 {"exposure_compensation", rs.exposure_compensation},
+                 {"tonemap_mode", toneMapModeName(rs.tonemap_mode)},
+                 {"color_grading", rs.color_grading},
+                 {"color_grading_contrast", rs.color_grading_contrast},
+                 {"color_grading_temperature", rs.color_grading_temperature},
+                 {"color_grading_saturation", rs.color_grading_saturation},
+             }},
+        };
+
+        const std::string jsonStr = snap.dump(2);
+        glfwSetClipboardString(windowHandle, jsonStr.c_str());
+        copyToastUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        std::cout << "\n--- GOLDEN SNAPSHOT BEGIN ---\n" << jsonStr << "\n--- GOLDEN SNAPSHOT END ---\n";
+    };
 
     auto updateSunLight = [&]() {
         const float elevRad = glm::radians(sunElevationDeg);
@@ -337,6 +437,9 @@ int main(int argc, char** argv) {
                         std::cerr << "[Error] Failed to save screenshot: " << res.error().message << '\n';
                     }
                     ev.handled = true;
+                } else if (ev.key == knot::ScanCode::F3) {
+                    copyGoldenSnapshot();
+                    ev.handled = true;
                 } else if (ev.key == knot::ScanCode::U) {
                     knot::runtime_settings.auto_exposure = !knot::runtime_settings.auto_exposure;
                     std::cout << "[Info] Auto Exposure: " << (knot::runtime_settings.auto_exposure ? "ON\n" : "OFF\n");
@@ -414,8 +517,11 @@ int main(int argc, char** argv) {
                                 "[Experimental FBX] Bistro | Objects: " + std::to_string(objectCount) +
                                     " | PointLights: " + std::to_string(pointLightCount) + " | FPS: " + std::to_string(fps));
         knot::utility::drawText(12, 30,
-                                settingsPanelVisible ? "F1: Hide settings | ESC: Cursor | WASD/EQ+Shift | F2: Shot"
-                                                     : "F1: Show settings | ESC: Cursor | WASD/EQ+Shift | F2: Shot");
+                                settingsPanelVisible ? "F1: Hide settings | ESC: Cursor | WASD/EQ+Shift | F2: Shot | F3: Copy Golden"
+                                                     : "F1: Show settings | ESC: Cursor | WASD/EQ+Shift | F2: Shot | F3: Copy Golden");
+        if (std::chrono::steady_clock::now() < copyToastUntil) {
+            knot::utility::drawText(12, 48, "[Copied Golden Snapshot JSON to clipboard & stdout]");
+        }
 
         if (renderScalePending && glfwGetMouseButton(windowHandle, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
             if (const auto scaleResult = knot::Renderer::get().setRenderScale(renderScale); !scaleResult) {
@@ -676,6 +782,13 @@ int main(int argc, char** argv) {
 
         knot::utility::drawText(col3, dy, "Max Distance: " + std::to_string(static_cast<int>(knot::runtime_settings.volumetric_fog_max_distance)));
         knot::utility::drawSlider(windowHandle, col3, dy + 18, 192, knot::runtime_settings.volumetric_fog_max_distance, 10.0f, 250.0f);
+        dy += 48;
+
+        knot::utility::drawText(col3, dy, "-- Golden Test --");
+        dy += 20;
+        if (knot::utility::drawButton(windowHandle, col3, dy, "F3: Copy Golden JSON")) {
+            copyGoldenSnapshot();
+        }
     });
 
     engine.setStartupLoopCallback([&]() {
