@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -17,6 +19,7 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
+#include <stb/stb_image_write.h>
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -230,6 +233,32 @@ bool hasEXRExtension(const std::string& path) {
     std::string ext = path.substr(path.size() - 4);
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext == ".exr";
+}
+
+std::string getLowerExtension(const std::string& path) {
+    const std::string ext = std::filesystem::path(path).extension().string();
+    std::string lower;
+    lower.reserve(ext.size());
+    std::transform(ext.begin(), ext.end(), std::back_inserter(lower), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower;
+}
+
+bool isDepthFormat(TextureFormat format) {
+    return format == TextureFormat::Depth24 || format == TextureFormat::Depth32F;
+}
+
+bool isFloatFormat(TextureFormat format) {
+    return format == TextureFormat::RGBA16F || format == TextureFormat::RGB16F || format == TextureFormat::RG16F || format == TextureFormat::R16F ||
+           format == TextureFormat::RGBA32F;
+}
+
+template <typename T> void flipRowsVertically(std::vector<T>& data, int width, int height, std::size_t components) {
+    const std::size_t rowElements = static_cast<std::size_t>(width) * components;
+    for (int row = 0; row < height / 2; ++row) {
+        T* topRow = data.data() + static_cast<std::size_t>(row) * rowElements;
+        T* bottomRow = data.data() + static_cast<std::size_t>(height - row - 1) * rowElements;
+        std::swap_ranges(topRow, topRow + rowElements, bottomRow);
+    }
 }
 
 unsigned char linearFloatToByte(float c) {
@@ -470,6 +499,153 @@ VoidResult Texture::generateMipmaps() {
     const GLenum target = toGLTarget(storage->desc.type);
     glBindTexture(target, storage->handle);
     glGenerateMipmap(target);
+    return {};
+}
+
+VoidResult Texture::saveToFile(const std::string& path, bool flipVertically) const {
+    if (!isValid()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Texture is not initialized"));
+    }
+    if (path.empty()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Output path is empty"));
+    }
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+    if (storage->desc.type != TextureType::Texture2D) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture::saveToFile() supports Texture2D only"));
+    }
+
+    const int width = storage->desc.width;
+    const int height = storage->desc.height;
+    if (width <= 0 || height <= 0) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture has invalid dimensions"));
+    }
+
+    const std::string ext = getLowerExtension(path);
+    const bool isPng = ext == ".png";
+    const bool isJpg = ext == ".jpg" || ext == ".jpeg";
+    const bool isBmp = ext == ".bmp";
+    const bool isTga = ext == ".tga";
+    const bool isHdr = ext == ".hdr";
+    const bool isExr = ext == ".exr";
+    if (!isPng && !isJpg && !isBmp && !isTga && !isHdr && !isExr) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument,
+                                          "Unsupported texture export format '" + ext + "' (supported: .png, .jpg, .jpeg, .bmp, .tga, .hdr, .exr)"));
+    }
+
+    const std::size_t pixelWidth = static_cast<std::size_t>(width);
+    const std::size_t pixelHeight = static_cast<std::size_t>(height);
+    if (pixelWidth > std::numeric_limits<std::size_t>::max() / 4u / pixelHeight) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture dimensions overflow"));
+    }
+
+    const std::filesystem::path outputPath(path);
+    if (!outputPath.parent_path().empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(outputPath.parent_path(), error);
+        if (error) {
+            return std::unexpected(
+                make_error(ErrorCode::IoFailed, "Failed to create output directory: " + outputPath.parent_path().string() + ": " + error.message()));
+        }
+    }
+
+    GLint previousTexture = 0;
+    GLint previousPackAlignment = 4;
+    GLint previousPixelPackBuffer = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &previousPackAlignment);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPixelPackBuffer);
+
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, storage->handle);
+
+    const std::size_t pixelCount = pixelWidth * pixelHeight;
+    const bool depthTex = isDepthFormat(storage->desc.format);
+    const bool floatTex = isFloatFormat(storage->desc.format);
+    const bool writeHdr = isHdr || isExr;
+
+    std::vector<float> floatPixels;
+    std::vector<unsigned char> bytePixels;
+
+    if (writeHdr || depthTex || floatTex) {
+        floatPixels.resize(pixelCount * 4u);
+        if (depthTex) {
+            std::vector<float> depthValues(pixelCount);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, depthValues.data());
+            for (std::size_t i = 0; i < pixelCount; ++i) {
+                const float d = depthValues[i];
+                floatPixels[i * 4u + 0u] = d;
+                floatPixels[i * 4u + 1u] = d;
+                floatPixels[i * 4u + 2u] = d;
+                floatPixels[i * 4u + 3u] = 1.0f;
+            }
+        } else {
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, floatPixels.data());
+        }
+    } else {
+        bytePixels.resize(pixelCount * 4u);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, bytePixels.data());
+    }
+
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(previousPixelPackBuffer));
+    glPixelStorei(GL_PACK_ALIGNMENT, previousPackAlignment);
+
+    if (writeHdr) {
+        if (flipVertically) {
+            flipRowsVertically(floatPixels, width, height, 4u);
+        }
+        if (isExr) {
+            try {
+                std::vector<Imf::Rgba> exrPixels(pixelCount);
+                for (std::size_t i = 0; i < pixelCount; ++i) {
+                    exrPixels[i] = Imf::Rgba(floatPixels[i * 4u + 0u], floatPixels[i * 4u + 1u], floatPixels[i * 4u + 2u], floatPixels[i * 4u + 3u]);
+                }
+                Imf::RgbaOutputFile file(path.c_str(), width, height, Imf::WRITE_RGBA);
+                file.setFrameBuffer(exrPixels.data(), 1, pixelWidth);
+                file.writePixels(height);
+                return {};
+            } catch (const std::exception& e) {
+                return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to write EXR texture '" + path + "': " + e.what()));
+            }
+        }
+        if (stbi_write_hdr(path.c_str(), width, height, 4, floatPixels.data()) == 0) {
+            return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to write HDR texture: " + path));
+        }
+        return {};
+    }
+
+    if (bytePixels.empty()) {
+        bytePixels.resize(pixelCount * 4u);
+        for (std::size_t i = 0; i < pixelCount * 4u; ++i) {
+            bytePixels[i] = linearFloatToByte(floatPixels[i]);
+        }
+    }
+
+    if (flipVertically) {
+        flipRowsVertically(bytePixels, width, height, 4u);
+    }
+
+    int written = 0;
+    if (isPng) {
+        const std::size_t rowBytes = pixelWidth * 4u;
+        if (rowBytes > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            return std::unexpected(make_error(ErrorCode::InvalidArgument, "Texture row size exceeds PNG stride limit"));
+        }
+        written = stbi_write_png(path.c_str(), width, height, 4, bytePixels.data(), static_cast<int>(rowBytes));
+    } else if (isJpg) {
+        written = stbi_write_jpg(path.c_str(), width, height, 4, bytePixels.data(), 90);
+    } else if (isBmp) {
+        written = stbi_write_bmp(path.c_str(), width, height, 4, bytePixels.data());
+    } else if (isTga) {
+        written = stbi_write_tga(path.c_str(), width, height, 4, bytePixels.data());
+    }
+
+    if (written == 0) {
+        return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to write texture file: " + path));
+    }
     return {};
 }
 

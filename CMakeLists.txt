@@ -217,6 +217,7 @@ notengine_add_test(seno_gltf seno_gltf.cpp gl)
 notengine_add_test(point_shadows point_shadows.cpp gl)
 notengine_add_test(auto_exposure auto_exposure.cpp gl)
 notengine_add_test(gpu_particle_gl gpu_particle_gl.cpp gl)
+notengine_add_test(render_to_texture render_to_texture.cpp gl)
 
 add_custom_target(notengine_tests DEPENDS ${NOTENGINE_TEST_TARGETS})
 

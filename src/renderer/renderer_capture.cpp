@@ -4,8 +4,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
-#include <filesystem>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -42,71 +42,190 @@ private:
     glm::vec3 up;
 };
 
-bool writePng(const std::string& path, int width, int height, std::vector<unsigned char>& pixels) {
-    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4u;
-
-    if (rowBytes > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+bool readbackFormatInfo(TextureFormat format, GLenum& outGLFormat, GLenum& outGLType, TexturePixelType& outPixelType, std::size_t& outComponents,
+                        std::size_t& outElementSize) {
+    switch (format) {
+    case TextureFormat::RGBA8:
+    case TextureFormat::SRGB8_ALPHA8:
+        outGLFormat = GL_RGBA;
+        outGLType = GL_UNSIGNED_BYTE;
+        outPixelType = TexturePixelType::UnsignedByte;
+        outComponents = 4u;
+        outElementSize = sizeof(unsigned char);
+        return true;
+    case TextureFormat::RGB8:
+        outGLFormat = GL_RGB;
+        outGLType = GL_UNSIGNED_BYTE;
+        outPixelType = TexturePixelType::UnsignedByte;
+        outComponents = 3u;
+        outElementSize = sizeof(unsigned char);
+        return true;
+    case TextureFormat::RG8:
+        outGLFormat = GL_RG;
+        outGLType = GL_UNSIGNED_BYTE;
+        outPixelType = TexturePixelType::UnsignedByte;
+        outComponents = 2u;
+        outElementSize = sizeof(unsigned char);
+        return true;
+    case TextureFormat::R8:
+        outGLFormat = GL_RED;
+        outGLType = GL_UNSIGNED_BYTE;
+        outPixelType = TexturePixelType::UnsignedByte;
+        outComponents = 1u;
+        outElementSize = sizeof(unsigned char);
+        return true;
+    case TextureFormat::RGBA16F:
+    case TextureFormat::RGBA32F:
+        outGLFormat = GL_RGBA;
+        outGLType = GL_FLOAT;
+        outPixelType = TexturePixelType::Float;
+        outComponents = 4u;
+        outElementSize = sizeof(float);
+        return true;
+    case TextureFormat::RGB16F:
+        outGLFormat = GL_RGB;
+        outGLType = GL_FLOAT;
+        outPixelType = TexturePixelType::Float;
+        outComponents = 3u;
+        outElementSize = sizeof(float);
+        return true;
+    case TextureFormat::RG16F:
+        outGLFormat = GL_RG;
+        outGLType = GL_FLOAT;
+        outPixelType = TexturePixelType::Float;
+        outComponents = 2u;
+        outElementSize = sizeof(float);
+        return true;
+    case TextureFormat::R16F:
+        outGLFormat = GL_RED;
+        outGLType = GL_FLOAT;
+        outPixelType = TexturePixelType::Float;
+        outComponents = 1u;
+        outElementSize = sizeof(float);
+        return true;
+    case TextureFormat::Depth24:
+    case TextureFormat::Depth32F:
         return false;
     }
-
-    for (int row = 0; row < height / 2; ++row) {
-        auto* topRow = pixels.data() + static_cast<std::size_t>(row) * rowBytes;
-        auto* bottomRow = pixels.data() + static_cast<std::size_t>(height - row - 1) * rowBytes;
-        std::swap_ranges(topRow, topRow + rowBytes, bottomRow);
-    }
-
-    return stbi_write_png(path.c_str(), width, height, 4, pixels.data(), static_cast<int>(rowBytes)) != 0;
+    return false;
 }
 
 } // namespace
 
-VoidResult Renderer::saveScreenshot(const std::string& path, int width, int height) {
+VoidResult Renderer::readFramebufferToTexture(const std::shared_ptr<Texture>& target) {
     if (!initialized) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
     }
 
-    if (path.empty() || width <= 0 || height <= 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid screenshot parameters"));
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+
+    if (!target || !target->isValid()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Target texture is null or invalid"));
+    }
+
+    const TextureDesc& desc = target->getDesc();
+    if (desc.type != TextureType::Texture2D) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Renderer::readFramebufferToTexture() supports Texture2D targets only"));
+    }
+
+    GLenum glFormat = GL_RGBA;
+    GLenum glType = GL_UNSIGNED_BYTE;
+    TexturePixelType pixelType = TexturePixelType::UnsignedByte;
+    std::size_t components = 4u;
+    std::size_t elementSize = sizeof(unsigned char);
+    if (!readbackFormatInfo(desc.format, glFormat, glType, pixelType, components, elementSize)) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Renderer::readFramebufferToTexture() requires a color texture format"));
+    }
+
+    const int width = desc.width;
+    const int height = desc.height;
+    if (width <= 0 || height <= 0 || framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid framebuffer or target texture dimensions"));
+    }
+
+    if (width != framebufferWidth || height != framebufferHeight) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Target texture dimensions (" + std::to_string(width) + "x" +
+                                                                          std::to_string(height) + ") must match framebuffer dimensions (" +
+                                                                          std::to_string(framebufferWidth) + "x" + std::to_string(framebufferHeight) +
+                                                                          ")"));
+    }
+
+    const std::size_t pixelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    const std::size_t bytesPerPixel = components * elementSize;
+    if (static_cast<std::size_t>(width) > std::numeric_limits<std::size_t>::max() / bytesPerPixel / static_cast<std::size_t>(height)) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Framebuffer readback dimensions overflow"));
+    }
+
+    GLint previousReadFramebuffer = 0;
+    GLint previousReadBuffer = 0;
+    GLint previousPixelPackBuffer = 0;
+    GLint previousPackAlignment = 4;
+
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_READ_BUFFER, &previousReadBuffer);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPixelPackBuffer);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &previousPackAlignment);
+
+    std::vector<std::byte> pixels(pixelCount * bytesPerPixel);
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, glFormat, glType, pixels.data());
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+    glReadBuffer(static_cast<GLenum>(previousReadBuffer));
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(previousPixelPackBuffer));
+    glPixelStorei(GL_PACK_ALIGNMENT, previousPackAlignment);
+
+    return target->update(pixels.data(), pixelType, desc.generateMipmaps);
+}
+
+VoidResult Renderer::renderToTexture(Scene& scene, const std::shared_ptr<Texture>& target, float aspectRatio) {
+    if (!initialized) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
+    }
+
+    if (glfwGetCurrentContext() == nullptr) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+
+    if (!target || !target->isValid()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Render target texture is null or invalid"));
+    }
+
+    const TextureDesc& desc = target->getDesc();
+    if (desc.type != TextureType::Texture2D) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Renderer::renderToTexture() supports Texture2D targets only"));
+    }
+
+    if (desc.format == TextureFormat::Depth24 || desc.format == TextureFormat::Depth32F) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Renderer::renderToTexture() requires a color texture format"));
+    }
+
+    const int width = desc.width;
+    const int height = desc.height;
+    if (width <= 0 || height <= 0) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Render target texture has invalid dimensions"));
     }
 
     GLint maxTextureSize = 0;
     GLint maxRenderbufferSize = 0;
-
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRenderbufferSize);
 
     const GLint maxCaptureSize = std::min(maxTextureSize, maxRenderbufferSize);
-
     if (width > maxCaptureSize || height > maxCaptureSize) {
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Screenshot dimensions exceed the GPU capture limit (" +
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Render target dimensions exceed the GPU limit (" +
                                                                           std::to_string(maxCaptureSize) + "): " + std::to_string(width) + "x" +
                                                                           std::to_string(height)));
     }
 
-    const bool rerenderAtTargetResolution = width != framebufferWidth || height != framebufferHeight;
-
-    if (rerenderAtTargetResolution && !activeScene) {
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Cannot render a high-resolution screenshot without an active scene"));
-    }
-
-    const std::filesystem::path outputPath(path);
-
-    if (!outputPath.parent_path().empty()) {
-        std::error_code error;
-        std::filesystem::create_directories(outputPath.parent_path(), error);
-
-        if (error) {
-            return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to create screenshot directory: " + outputPath.parent_path().string() +
-                                                                       ": " + error.message()));
-        }
-    }
-
-    const std::size_t captureWidth = static_cast<std::size_t>(width);
-    const std::size_t captureHeight = static_cast<std::size_t>(height);
-
-    if (captureWidth > std::numeric_limits<std::size_t>::max() / 4u / captureHeight) {
-        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Screenshot dimensions overflow"));
-    }
+    const float resolvedAspectRatio =
+        (aspectRatio > 0.0f && std::isfinite(aspectRatio)) ? aspectRatio : static_cast<float>(width) / static_cast<float>(height);
 
     GLint previousReadFramebuffer = 0;
     GLint previousDrawFramebuffer = 0;
@@ -114,8 +233,6 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
     GLint previousDrawBuffer = 0;
     GLint previousTexture = 0;
     GLint previousRenderbuffer = 0;
-    GLint previousPixelPackBuffer = 0;
-    GLint previousPackAlignment = 0;
     GLint previousActiveTexture = 0;
     GLint previousViewport[4] = {};
     GLfloat clearColor[4] = {};
@@ -126,97 +243,71 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
     glGetIntegerv(GL_DRAW_BUFFER0, &previousDrawBuffer);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPixelPackBuffer);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &previousPackAlignment);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
     glGetIntegerv(GL_VIEWPORT, previousViewport);
     glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
 
-    std::vector<unsigned char> pixels(captureWidth * captureHeight * 4u);
-    bool captureSucceeded = true;
-    Error captureError{ErrorCode::InternalError, "Screenshot capture failed"};
-
-    GLuint captureFBO = 0;
-    GLuint captureTexture = 0;
-    GLuint captureDepth = 0;
-
     const int oldFramebufferWidth = framebufferWidth;
     const int oldFramebufferHeight = framebufferHeight;
+    Scene* const oldActiveScene = activeScene;
+    const bool oldCapturingScreenshot = capturingScreenshot;
+    const bool needResize = (width != oldFramebufferWidth || height != oldFramebufferHeight);
 
-    if (rerenderAtTargetResolution) {
-        glGenFramebuffers(1, &captureFBO);
-        glGenTextures(1, &captureTexture);
-        glGenRenderbuffers(1, &captureDepth);
+    GLuint targetFBO = 0;
+    GLuint targetDepth = 0;
+    bool renderSucceeded = true;
+    Error renderError{ErrorCode::InternalError, "Render to texture failed"};
 
-        glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+    glGenFramebuffers(1, &targetFBO);
+    glGenRenderbuffers(1, &targetDepth);
 
-        glBindTexture(GL_TEXTURE_2D, captureTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, captureTexture, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target->getNativeHandle(), 0);
 
-        glBindRenderbuffer(GL_RENDERBUFFER, captureDepth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, targetDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, targetDepth);
 
-        glDrawBuffer(GL_COLOR_ATTACHMENT0);
-        captureSucceeded = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
 
-        if (!captureSucceeded) {
-            captureError = make_error(ErrorCode::OpenGLError, "Screenshot capture framebuffer is not complete");
-        }
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        renderSucceeded = false;
+        renderError = make_error(ErrorCode::OpenGLError, "Render target framebuffer is not complete");
+    }
 
-        if (captureSucceeded) {
+    if (renderSucceeded) {
+        if (needResize) {
             framebufferWidth = width;
             framebufferHeight = height;
             updateRenderResolution();
-
             resizeSSAOTargets(renderWidth, renderHeight);
-            captureSucceeded = resizePostProcessTargets(renderWidth, renderHeight);
-
-            if (!captureSucceeded) {
-                captureError = make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for screenshot");
+            if (!resizePostProcessTargets(renderWidth, renderHeight)) {
+                renderSucceeded = false;
+                renderError = make_error(ErrorCode::OpenGLError, "Failed to resize post-process targets for renderToTexture");
             }
+        }
 
+        if (renderSucceeded) {
             glViewport(0, 0, width, height);
             glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-            if (captureSucceeded) {
-                capturingScreenshot = true;
-                auto sceneResult = renderScene(*activeScene, static_cast<float>(width) / static_cast<float>(height));
-                capturingScreenshot = false;
+            capturingScreenshot = true;
+            auto sceneResult = renderScene(scene, resolvedAspectRatio);
+            capturingScreenshot = oldCapturingScreenshot;
 
-                captureSucceeded = static_cast<bool>(sceneResult);
-
-                if (!sceneResult) {
-                    captureError = sceneResult.error();
-                }
+            if (!sceneResult) {
+                renderSucceeded = false;
+                renderError = sceneResult.error();
             }
         }
-
-        if (captureSucceeded) {
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, captureFBO);
-            glReadBuffer(GL_COLOR_ATTACHMENT0);
-        }
-    } else {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-        glReadBuffer(GL_BACK);
     }
 
-    if (captureSucceeded) {
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    }
+    glDeleteRenderbuffers(1, &targetDepth);
+    glDeleteFramebuffers(1, &targetFBO);
 
-    if (captureFBO != 0)
-        glDeleteFramebuffers(1, &captureFBO);
-    if (captureTexture != 0)
-        glDeleteTextures(1, &captureTexture);
-    if (captureDepth != 0)
-        glDeleteRenderbuffers(1, &captureDepth);
-
-    if (rerenderAtTargetResolution) {
+    if (needResize) {
         framebufferWidth = oldFramebufferWidth;
         framebufferHeight = oldFramebufferHeight;
         updateRenderResolution();
@@ -224,23 +315,26 @@ VoidResult Renderer::saveScreenshot(const std::string& path, int width, int heig
         resizePostProcessTargets(renderWidth, renderHeight);
     }
 
-    glActiveTexture(previousActiveTexture);
-    glBindTexture(GL_TEXTURE_2D, previousTexture);
-    glBindRenderbuffer(GL_RENDERBUFFER, previousRenderbuffer);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-    glReadBuffer(previousReadBuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-    glDrawBuffer(previousDrawBuffer);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, previousPixelPackBuffer);
-    glPixelStorei(GL_PACK_ALIGNMENT, previousPackAlignment);
-    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    activeScene = oldActiveScene;
+    capturingScreenshot = oldCapturingScreenshot;
 
-    if (!captureSucceeded) {
-        return std::unexpected(captureError);
+    if (renderSucceeded && desc.generateMipmaps) {
+        glBindTexture(GL_TEXTURE_2D, target->getNativeHandle());
+        glGenerateMipmap(GL_TEXTURE_2D);
     }
 
-    if (!writePng(path, width, height, pixels)) {
-        return std::unexpected(make_error(ErrorCode::IoFailed, "Failed to write screenshot: " + path));
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+    glReadBuffer(static_cast<GLenum>(previousReadBuffer));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+    glDrawBuffer(static_cast<GLenum>(previousDrawBuffer));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+
+    if (!renderSucceeded) {
+        return std::unexpected(renderError);
     }
 
     return {};

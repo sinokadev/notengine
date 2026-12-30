@@ -139,6 +139,15 @@ public:
     /** @brief Regenerates mipmaps for this texture. */
     VoidResult generateMipmaps();
 
+    /** @brief Exports a 2D texture to an image file.
+     *  @details Determines the output format from the file extension (case-insensitive):
+     *           `.png`, `.jpg`/`.jpeg`, `.bmp`, `.tga`, `.hdr`, and `.exr`.
+     *           Missing parent directories are created automatically.
+     *  @param path Output file path.
+     *  @param flipVertically Flip rows vertically (OpenGL bottom-left origin to top-left image origin).
+     *  @return Success or an error describing why export failed. */
+    VoidResult saveToFile(const std::string& path, bool flipVertically = true) const;
+
     /** @brief Replaces this texture's backing GPU storage with @p other's in O(1) time.
      *  @details Performs zero GPU allocation or pixel upload; all existing references to this
      *           Texture object immediately observe the new image. */

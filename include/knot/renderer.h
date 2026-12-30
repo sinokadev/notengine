@@ -182,9 +182,19 @@ public:
     float getAdaptedExposure() const;
     /** @brief Returns the latest target exposure multiplier. */
     float getTargetExposure() const;
-    /** @brief Saves the current scene as a PNG, rerendering when the requested resolution differs.
-     *  @return Success or a capture/save error. */
-    VoidResult saveScreenshot(const std::string& path, int width, int height);
+    /** @brief Reads the default framebuffer (GL_BACK) into a 2D color Texture matching its dimensions.
+     *  @param target Valid 2D color Texture object whose dimensions match the current framebuffer.
+     *  @return Success or an error describing why the readback failed. */
+    VoidResult readFramebufferToTexture(const std::shared_ptr<Texture>& target);
+    /** @brief Renders @p scene into a 2D color Texture target (matching the texture's dimensions).
+     *  @details Temporarily binds an FBO backed by @p target and a depth renderbuffer, resizes internal
+     *           offscreen targets if the resolution differs, renders the scene, regenerates mipmaps
+     *           if enabled on @p target, and restores all previous OpenGL and renderer state.
+     *  @param scene Scene to render.
+     *  @param target Valid 2D color Texture object to render into.
+     *  @param aspectRatio Viewport width-to-height ratio; values <= 0 use target width / height.
+     *  @return Success or an error describing why rendering failed. */
+    VoidResult renderToTexture(Scene& scene, const std::shared_ptr<Texture>& target, float aspectRatio = -1.0f);
     /** @brief Renders one model using an explicit world transform. */
     void renderSingle(const std::shared_ptr<Model>& model, const glm::mat4& worldMatrix, const Camera& camera, float aspectRatio,
                       bool captureRadiance = false);
