@@ -227,7 +227,6 @@ int main(int argc, char** argv) {
     float lastX = 640.0f;
     float lastY = 360.0f;
     bool firstMouse = true;
-    bool paused = false;
     bool godRaysEnabled = false;
     bool fxaaEnabled = false;
     bool smaaEnabled = true;
@@ -373,9 +372,10 @@ int main(int argc, char** argv) {
         if (ev.type == knot::KeyInput) {
             if (ev.action == knot::KeyState::PRESS) {
                 if (ev.key == knot::ScanCode::ESCAPE) {
-                    paused = !paused;
+                    const bool freeze = engine.getTimeScale() > 0.0f;
+                    engine.setTimeScale(freeze ? 0.0f : 1.0f);
                     firstMouse = true;
-                    glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+                    glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, freeze ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::F1) {
                     settingsPanelVisible = !settingsPanelVisible;
@@ -466,7 +466,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (ev.type == knot::MouseMoved && !paused) {
+        if (ev.type == knot::MouseMoved && engine.getTimeScale() > 0.0f) {
             if (firstMouse) {
                 lastX = static_cast<float>(ev.x);
                 lastY = static_cast<float>(ev.y);
@@ -487,7 +487,7 @@ int main(int argc, char** argv) {
 
     scene.setUpdateCallback([&](knot::Scene&, float dt) {
         ++frameCount;
-        if (paused)
+        if (dt <= 0.0f)
             return;
 
         const float speedMul = keys[knot::ScanCode::LSHIFT] ? 4.0f : 1.0f;

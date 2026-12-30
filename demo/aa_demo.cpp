@@ -452,8 +452,7 @@ int main() {
     float lastX = 640.0f;
     float lastY = 360.0f;
     bool firstMouse = true;
-    bool paused = false;
-    bool animate = true;
+    bool cursorUnlocked = false;
     float animTime = 0.0f;
     int frameCount = 0;
     int fps = 0;
@@ -475,9 +474,9 @@ int main() {
         if (ev.type == knot::KeyInput) {
             if (ev.action == knot::KeyState::PRESS) {
                 if (ev.key == knot::ScanCode::ESCAPE) {
-                    paused = !paused;
+                    cursorUnlocked = !cursorUnlocked;
                     firstMouse = true;
-                    glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+                    glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorUnlocked ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
                     ev.handled = true;
                 }
 
@@ -507,8 +506,9 @@ int main() {
                 }
 
                 if (ev.key == knot::ScanCode::SPACE) {
-                    animate = !animate;
-                    std::cout << "[Info] Motion: " << (animate ? "ON\n" : "OFF\n");
+                    const bool running = engine.getTimeScale() > 0.0f;
+                    engine.setTimeScale(running ? 0.0f : 1.0f);
+                    std::cout << "[Info] TimeScale: " << engine.getTimeScale() << "x\n";
                     ev.handled = true;
                 }
 
@@ -528,7 +528,7 @@ int main() {
             }
         }
 
-        if (ev.type == knot::MouseMoved && !paused) {
+        if (ev.type == knot::MouseMoved && !cursorUnlocked) {
             if (firstMouse) {
                 lastX = static_cast<float>(ev.x);
                 lastY = static_cast<float>(ev.y);
@@ -551,7 +551,7 @@ int main() {
     scene.setUpdateCallback([&](knot::Scene&, float dt) {
         ++frameCount;
 
-        if (animate) {
+        if (dt > 0.0f) {
             animTime += dt;
 
             for (auto& spoke : spokes) {
@@ -574,9 +574,11 @@ int main() {
             }
         }
 
-        if (paused) {
+        if (cursorUnlocked) {
             return;
         }
+
+        const float moveDt = engine.getUnscaledDeltaTime();
 
         const float speedMul = keys[knot::ScanCode::LSHIFT] ? 4.0f : 1.0f;
         glm::vec3 moveDir(0.0f);
@@ -595,7 +597,7 @@ int main() {
             moveDir -= camera->getUp();
 
         if (glm::length(moveDir) > 0.0f) {
-            camera->move(glm::normalize(moveDir) * speedMul, dt);
+            camera->move(glm::normalize(moveDir) * speedMul, moveDt);
         }
     });
 
@@ -608,10 +610,10 @@ int main() {
         if (knot::utility::drawButton(windowHandle, 12, 56, "Cycle AA (M)")) {
             cycleAAMode();
         }
-        knot::utility::drawText(12, 88, std::string("Motion: ") + (animate ? "ON" : "OFF") + " (SPACE)");
+        knot::utility::drawText(12, 88, std::string("Motion: ") + (engine.getTimeScale() > 0.0f ? "ON" : "OFF") + " (SPACE)");
         if (knot::utility::drawButton(windowHandle, 12, 108, "Toggle motion (SPACE)")) {
-            animate = !animate;
-            std::cout << "[Info] Motion: " << (animate ? "ON\n" : "OFF\n");
+            engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);
+            std::cout << "[Info] TimeScale: " << engine.getTimeScale() << "x\n";
         }
         knot::utility::drawText(12, 140, std::string("View: ") + cameraPresets[presetIndex].name + " (C / R:Reset)");
         if (knot::utility::drawButton(windowHandle, 12, 160, "Next view (C)")) {

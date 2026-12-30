@@ -31,6 +31,9 @@ public:
     /** @brief Callback invoked by update() once per engine frame. */
     using UpdateCallback = std::function<void(Scene&, float)>;
 
+    /** @brief Callback invoked by fixedUpdate() on each fixed simulation step. */
+    using FixedUpdateCallback = std::function<void(Scene&, float)>;
+
     /** @brief Creates an empty scene. */
     Scene();
     Scene(const Scene&) = delete;
@@ -56,6 +59,9 @@ public:
 
     /** @brief Sets the per-frame scene update callback. */
     void setUpdateCallback(UpdateCallback callback);
+
+    /** @brief Sets the fixed-timestep scene simulation callback. */
+    void setFixedUpdateCallback(FixedUpdateCallback callback);
 
     /**
      * @brief Registers a particle system that the scene advances and draws.
@@ -110,6 +116,10 @@ public:
      *  Registered particle systems are advanced first.
      *  @param dt Elapsed frame time in seconds. */
     void update(float dt);
+
+    /** @brief Invokes the fixed-timestep callback when one is registered.
+     *  @param fixedDt Fixed simulation step duration in seconds. */
+    void fixedUpdate(float fixedDt);
 
     /** @brief Loads an equirectangular HDR environment and derives IBL maps. */
     VoidResult loadHDRMap(const std::string& path);
@@ -213,6 +223,7 @@ private:
     LightManager lightManager;
 
     UpdateCallback updateCallback;
+    FixedUpdateCallback fixedUpdateCallback;
 
     /** @brief Particle systems owned by the scene. */
     std::vector<std::shared_ptr<ParticleSystem>> particleSystems;

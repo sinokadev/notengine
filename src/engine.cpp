@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <cmath>
+
 #include <knot/audio.h>
 #include <knot/engine.h>
 #include <knot/manager.h>
@@ -145,15 +148,10 @@ VoidResult Engine::run() {
     lastFrame = glfwGetTime();
     while (!window.isClose() && !shouldQuit) {
         const double currentFrame = glfwGetTime();
-        deltaTime = fixedDeltaTime > 0.0f ? fixedDeltaTime : static_cast<float>(currentFrame - lastFrame);
+        const float rawDt = fixedDeltaTime > 0.0f ? fixedDeltaTime : static_cast<float>(currentFrame - lastFrame);
         lastFrame = currentFrame;
 
-        millisecondRemainder += deltaTime * 1000.0f;
-        deltaTimeMs = static_cast<int>(millisecondRemainder);
-        millisecondRemainder -= static_cast<float>(deltaTimeMs);
-
-        update();
-        processTimer();
+        stepSimulation(rawDt);
         auto renderResult = render();
         if (!renderResult) {
             shutdown();
@@ -197,7 +195,12 @@ void Engine::shutdown() {
     startupLoopCallback = nullptr;
     timers.clear();
 
+    unscaledDeltaTime = 0.0f;
     deltaTime = 0.0f;
+    fixedAccumulator = 0.0f;
+    fixedInterpolationAlpha = 0.0f;
+    unscaledMillisecondRemainder = 0.0f;
+    unscaledDeltaTimeMs = 0;
     millisecondRemainder = 0.0f;
     deltaTimeMs = 0;
     lastFrame = 0.0;
@@ -256,6 +259,58 @@ VoidResult Engine::saveScreenshot(const std::string& path, int width, int height
     }
 
     return target->saveToFile(path);
+}
+
+void Engine::setTimeScale(float scale) {
+    if (!std::isfinite(scale) || scale <= 0.0f) {
+        timeScale = 0.0f;
+        return;
+    }
+    timeScale = scale;
+}
+
+void Engine::setFixedTimeStep(float seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0001f) {
+        fixedTimeStep = 0.0001f;
+        return;
+    }
+    fixedTimeStep = seconds;
+}
+
+void Engine::setMaxFixedStepsPerFrame(int maxSteps) {
+    maxFixedStepsPerFrame = std::max(1, maxSteps);
+}
+
+void Engine::stepSimulation(float rawDeltaSeconds) {
+    unscaledDeltaTime = (std::isfinite(rawDeltaSeconds) && rawDeltaSeconds > 0.0f) ? rawDeltaSeconds : 0.0f;
+    deltaTime = paused ? 0.0f : (unscaledDeltaTime * timeScale);
+
+    unscaledMillisecondRemainder += unscaledDeltaTime * 1000.0f;
+    unscaledDeltaTimeMs = static_cast<int>(unscaledMillisecondRemainder);
+    unscaledMillisecondRemainder -= static_cast<float>(unscaledDeltaTimeMs);
+
+    millisecondRemainder += deltaTime * 1000.0f;
+    deltaTimeMs = static_cast<int>(millisecondRemainder);
+    millisecondRemainder -= static_cast<float>(deltaTimeMs);
+
+    if (scene && deltaTime > 0.0f && fixedTimeStep > 0.0f) {
+        const float maxAccum = fixedTimeStep * static_cast<float>(maxFixedStepsPerFrame);
+        fixedAccumulator = std::min(fixedAccumulator + deltaTime, maxAccum);
+
+        int steps = 0;
+        while (fixedAccumulator + 1e-6f >= fixedTimeStep && steps < maxFixedStepsPerFrame) {
+            scene->fixedUpdate(fixedTimeStep);
+            fixedAccumulator = std::max(0.0f, fixedAccumulator - fixedTimeStep);
+            ++steps;
+        }
+    }
+
+    fixedInterpolationAlpha = fixedTimeStep > 0.0f ? std::clamp(fixedAccumulator / fixedTimeStep, 0.0f, 1.0f) : 0.0f;
+
+    if (scene) {
+        update();
+    }
+    processTimer();
 }
 
 void Engine::quit() {

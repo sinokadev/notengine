@@ -268,7 +268,6 @@ int main() {
 
     std::size_t windIndex = 1;
     std::size_t rateIndex = 1;
-    bool paused = false;
     bool texturesEnabled = true;
 
     const auto applyDynamicSettings = [&]() {
@@ -319,13 +318,9 @@ int main() {
                 }
 
                 if (event.key == knot::ScanCode::SPACE) {
-                    paused = !paused;
-
-                    for (auto& emitter : emitters) {
-                        emitter.system->setPaused(paused);
-                    }
-
-                    std::cout << "[Info] GPU particles " << (paused ? "paused" : "resumed") << '\n';
+                    const bool freeze = engine.getTimeScale() > 0.0f;
+                    engine.setTimeScale(freeze ? 0.0f : 1.0f);
+                    std::cout << "[Info] TimeScale: " << engine.getTimeScale() << "x\n";
                     event.handled = true;
                 }
 
@@ -441,7 +436,7 @@ int main() {
         }
 
         if (glm::length(moveDir) > 0.0f) {
-            camera->move(glm::normalize(moveDir), deltaTime);
+            camera->move(glm::normalize(moveDir), engine.getUnscaledDeltaTime());
         }
     });
 

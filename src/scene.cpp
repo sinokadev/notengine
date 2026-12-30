@@ -73,6 +73,7 @@ void Scene::clear() {
     prefilterMap.reset();
 
     updateCallback = nullptr;
+    fixedUpdateCallback = nullptr;
 
     clearParticleSystems();
     clearGpuParticleSystems();
@@ -169,6 +170,10 @@ void Scene::setUpdateCallback(UpdateCallback callback) {
     updateCallback = std::move(callback);
 }
 
+void Scene::setFixedUpdateCallback(FixedUpdateCallback callback) {
+    fixedUpdateCallback = std::move(callback);
+}
+
 ObjectManager& Scene::getObjectManager() {
     return objectManager;
 }
@@ -205,6 +210,12 @@ void Scene::update(float dt) {
 
     if (updateCallback) {
         updateCallback(*this, dt);
+    }
+}
+
+void Scene::fixedUpdate(float fixedDt) {
+    if (fixedUpdateCallback) {
+        fixedUpdateCallback(*this, fixedDt);
     }
 }
 

@@ -126,7 +126,6 @@ int main() {
     scene.setCamera(camera);
 
     std::unordered_map<knot::ScanCode, bool> keys;
-    bool paused = false;
     bool firstMouse = true;
     float lastX = 640.0f;
     float lastY = 360.0f;
@@ -142,9 +141,10 @@ int main() {
         if (ev.type == knot::KeyInput) {
             if (ev.action == knot::KeyState::PRESS) {
                 if (ev.key == knot::ScanCode::ESCAPE) {
-                    paused = !paused;
+                    const bool freeze = engine.getTimeScale() > 0.0f;
+                    engine.setTimeScale(freeze ? 0.0f : 1.0f);
                     firstMouse = true;
-                    glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+                    glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, freeze ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::F) {
                     spawnDynamicSphere(camera->position + camera->getFront() * 1.4f, glm::vec3(0.25f, 0.92f, 0.65f), camera->getFront() * 16.0f);
@@ -160,7 +160,7 @@ int main() {
         } else if (ev.type == knot::MouseButton && ev.action == knot::KeyState::PRESS && ev.mouseButton == knot::MouseKey::BUTTON_LEFT) {
             spawnDynamicSphere(camera->position + camera->getFront() * 1.4f, glm::vec3(0.25f, 0.92f, 0.65f), camera->getFront() * 16.0f);
             ev.handled = true;
-        } else if (ev.type == knot::MouseMoved && !paused) {
+        } else if (ev.type == knot::MouseMoved && engine.getTimeScale() > 0.0f) {
             if (firstMouse) {
                 lastX = static_cast<float>(ev.x);
                 lastY = static_cast<float>(ev.y);
@@ -175,7 +175,7 @@ int main() {
     });
 
     scene.setUpdateCallback([&](knot::Scene&, float dt) {
-        if (paused)
+        if (dt <= 0.0f)
             return;
 
         physics.update(dt);

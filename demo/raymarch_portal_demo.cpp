@@ -85,7 +85,6 @@ int main() {
 
     std::unordered_map<knot::ScanCode, bool> keyStates;
     bool cursorCaptured = true;
-    bool paused = false;
     int portalMode = 0;
     float elapsed = 0.0f;
     double lastX = 1280.0 * 0.5;
@@ -121,7 +120,7 @@ int main() {
                     std::cout << "[Info] Portal mode: Twisted Gyroid\n";
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::SPACE) {
-                    paused = !paused;
+                    engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);
                     event.handled = true;
                 }
                 keyStates[event.key] = true;
@@ -139,7 +138,7 @@ int main() {
     });
 
     scene.setUpdateCallback([&](knot::Scene&, float deltaTime) {
-        if (!paused) {
+        if (deltaTime > 0.0f) {
             elapsed += deltaTime;
             portalMaterial->setUniform("u_Time", elapsed);
         }
@@ -159,7 +158,7 @@ int main() {
             moveDir.y -= 1.0f;
 
         if (glm::length(moveDir) > 0.0f) {
-            camera->move(glm::normalize(moveDir), deltaTime);
+            camera->move(glm::normalize(moveDir), engine.getUnscaledDeltaTime());
         }
     });
 

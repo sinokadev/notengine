@@ -109,7 +109,6 @@ int main() {
 
     std::unordered_map<knot::ScanCode, bool> keyStates;
     bool cursorCaptured = true;
-    bool animateReflector = true;
     double lastX = static_cast<double>(engine.getWindow().getFramebufferWidth()) * 0.5;
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
     float orbitAngle = 0.0f;
@@ -137,7 +136,7 @@ int main() {
                     std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::SPACE) {
-                    animateReflector = !animateReflector;
+                    engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);
                     event.handled = true;
                 }
                 keyStates[event.key] = true;
@@ -169,9 +168,9 @@ int main() {
         if (keyStates[knot::ScanCode::Q])
             moveDirection.y -= 1.0f;
         if (glm::length(moveDirection) > 0.0f)
-            camera->move(glm::normalize(moveDirection), deltaTime);
+            camera->move(glm::normalize(moveDirection), engine.getUnscaledDeltaTime());
 
-        if (animateReflector) {
+        if (deltaTime > 0.0f) {
             orbitAngle += deltaTime * 0.65f;
             movingSphere->position = {std::cos(orbitAngle) * 3.0f, 2.2f, std::sin(orbitAngle) * 3.0f};
         }

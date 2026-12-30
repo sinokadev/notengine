@@ -153,13 +153,110 @@ public:
     Window& getWindow();
 
     /**
-     * @brief Gets the elapsed time since the previous frame.
+     * @brief Gets the scaled simulation delta time since the previous frame.
      *
-     * @return The frame delta time in seconds.
+     * Equals @c 0.0f while paused, and @c getUnscaledDeltaTime() * getTimeScale() otherwise.
+     *
+     * @return The scaled frame delta time in seconds.
      */
     float getDeltaTime() const {
         return deltaTime;
     }
+
+    /**
+     * @brief Gets the unscaled real-time delta since the previous frame.
+     *
+     * Unaffected by setTimeScale() and setPaused().
+     *
+     * @return The unscaled frame delta time in seconds.
+     */
+    float getUnscaledDeltaTime() const {
+        return unscaledDeltaTime;
+    }
+
+    /**
+     * @brief Sets the simulation time scale multiplier.
+     *
+     * Values <= 0 or non-finite clamp to 0.0f (freezes scaled simulation time without changing the pause flag).
+     * Affects deltaTime, fixedUpdate() accumulation, timers (after/repeat), and renderer time uniforms.
+     *
+     * @param scale Non-negative time multiplier (1.0f = real time, 0.5f = half speed, 2.0f = double speed).
+     */
+    void setTimeScale(float scale);
+
+    /** @brief Returns the configured simulation time scale multiplier. */
+    float getTimeScale() const {
+        return timeScale;
+    }
+
+    /** @brief Pauses or resumes simulation time without altering the configured time scale. */
+    void setPaused(bool value) {
+        paused = value;
+    }
+
+    /** @brief Pauses simulation time (deltaTime becomes 0 and fixedUpdate/timers stop advancing). */
+    void pause() {
+        paused = true;
+    }
+
+    /** @brief Resumes simulation time using the previously configured time scale. */
+    void resume() {
+        paused = false;
+    }
+
+    /** @brief Toggles the simulation pause state. */
+    void togglePause() {
+        paused = !paused;
+    }
+
+    /** @brief Reports whether simulation time is currently paused. */
+    bool isPaused() const {
+        return paused;
+    }
+
+    /**
+     * @brief Sets the fixed simulation timestep used by Scene::fixedUpdate().
+     *
+     * @param seconds Fixed step interval in seconds (clamped to >= 0.0001f; default 1/60s).
+     */
+    void setFixedTimeStep(float seconds);
+
+    /** @brief Returns the fixed simulation timestep in seconds. */
+    float getFixedTimeStep() const {
+        return fixedTimeStep;
+    }
+
+    /**
+     * @brief Sets the maximum number of fixedUpdate() substeps allowed per frame.
+     *
+     * Caps catch-up work after frame stalls to prevent a spiral of death.
+     *
+     * @param maxSteps Maximum substeps per frame (clamped to >= 1; default 8).
+     */
+    void setMaxFixedStepsPerFrame(int maxSteps);
+
+    /** @brief Returns the maximum number of fixedUpdate() substeps per frame. */
+    int getMaxFixedStepsPerFrame() const {
+        return maxFixedStepsPerFrame;
+    }
+
+    /**
+     * @brief Returns the normalized remainder of the fixed-timestep accumulator in [0, 1].
+     *
+     * Useful for interpolating rendered transforms between the previous and current fixedUpdate() states.
+     */
+    float getFixedInterpolationAlpha() const {
+        return fixedInterpolationAlpha;
+    }
+
+    /**
+     * @brief Advances simulation time, fixedUpdate() accumulator, Scene::update(), and timers by @p rawDeltaSeconds.
+     *
+     * Called automatically once per frame inside run(). Can also be called directly in deterministic tests.
+     *
+     * @param rawDeltaSeconds Unscaled frame delta in seconds.
+     */
+    void stepSimulation(float rawDeltaSeconds);
 
     /**
      * @brief Pins the frame delta used by the main loop.
@@ -182,15 +279,24 @@ public:
     }
 
     /**
-     * @brief Gets the elapsed time since the previous frame.
+     * @brief Gets the scaled elapsed time since the previous frame in milliseconds.
      *
      * Sub-millisecond remainders are carried across frames so high frame
      * rates still advance integer millisecond clocks.
      *
-     * @return The frame delta time in milliseconds.
+     * @return The scaled frame delta time in milliseconds.
      */
     int getDeltaTimeMs() const {
         return deltaTimeMs;
+    }
+
+    /**
+     * @brief Gets the unscaled elapsed time since the previous frame in milliseconds.
+     *
+     * @return The unscaled frame delta time in milliseconds.
+     */
+    int getUnscaledDeltaTimeMs() const {
+        return unscaledDeltaTimeMs;
     }
 
     /**
@@ -324,8 +430,17 @@ private:
 
     bool initialized = false;
     bool configActive = false;
+    float unscaledDeltaTime = 0.0f;
     float deltaTime = 0.0f;
     float fixedDeltaTime = 0.0f;
+    float timeScale = 1.0f;
+    bool paused = false;
+    float fixedTimeStep = 1.0f / 60.0f;
+    float fixedAccumulator = 0.0f;
+    float fixedInterpolationAlpha = 0.0f;
+    int maxFixedStepsPerFrame = 8;
+    float unscaledMillisecondRemainder = 0.0f;
+    int unscaledDeltaTimeMs = 0;
     float millisecondRemainder = 0.0f;
     int deltaTimeMs = 0;
     double lastFrame = 0.0;

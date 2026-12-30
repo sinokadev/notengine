@@ -200,7 +200,6 @@ int main() {
     }
 
     float elapsed = 0.0f;
-    bool paused = false;
     float waveAmp = 0.28f;
     float latexPulse = 0.0f;
     float mergeFactor = 0.0f;
@@ -419,7 +418,7 @@ void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, cursorCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::SPACE) {
-                    paused = !paused;
+                    engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);
                     event.handled = true;
                 }
                 keyStates[event.key] = true;
@@ -437,7 +436,7 @@ void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec
     });
 
     scene.setUpdateCallback([&](knot::Scene&, float deltaTime) {
-        if (!paused) {
+        if (deltaTime > 0.0f) {
             elapsed += deltaTime;
 
             // Smooth tweened animation curves for each exhibit
@@ -469,7 +468,7 @@ void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec
             moveDir.y -= 1.0f;
 
         if (glm::length(moveDir) > 0.0f) {
-            camera->move(glm::normalize(moveDir), deltaTime);
+            camera->move(glm::normalize(moveDir), engine.getUnscaledDeltaTime());
         }
     });
 
