@@ -66,6 +66,10 @@ uniform bool ssaoEnabled;
 uniform bool ssgiEnabled;
 uniform bool ssgiRadiancePass;
 uniform bool ssrEnabled;
+uniform bool atmosphericSkyEnabled;
+uniform vec3 atmosphericZenithColor;
+uniform vec3 atmosphericHorizonColor;
+uniform vec3 atmosphericGroundColor;
 
 vec3 sampleEdgeAwareSSGI(vec2 uv) {
     vec4 center = texture(ssgiNormalDepth, uv);
@@ -319,6 +323,12 @@ void main() {
     }
 
     vec3 irradiance = texture(irradianceMap, N).rgb * skyIblIntensity;
+    if (atmosphericSkyEnabled) {
+        float up = clamp(N.y, -1.0, 1.0);
+        vec3 atmoIrr = (up >= 0.0) ? mix(atmosphericHorizonColor, atmosphericZenithColor, pow(up, 0.6))
+                                   : mix(atmosphericHorizonColor, atmosphericGroundColor, clamp(-up, 0.0, 1.0));
+        irradiance = atmoIrr * skyIblIntensity;
+    }
     if (probeWeight > 0.0) {
         vec3 probeIrradiance = texture(reflectionProbeIrradianceMap, N).rgb * reflectionProbeIntensity;
         irradiance = mix(irradiance, probeIrradiance, probeWeight);
@@ -327,6 +337,12 @@ void main() {
 
     vec3 R = reflect(-V, N);
     vec3 prefilteredColor = textureLod(prefilterMap, R, roughness * maxReflectionLOD).rgb * skyIblIntensity;
+    if (atmosphericSkyEnabled) {
+        float rUp = clamp(R.y, -1.0, 1.0);
+        vec3 atmoSpec = (rUp >= 0.0) ? mix(atmosphericHorizonColor, atmosphericZenithColor, pow(rUp, 0.5))
+                                     : mix(atmosphericHorizonColor, atmosphericGroundColor, clamp(-rUp, 0.0, 1.0));
+        prefilteredColor = atmoSpec * skyIblIntensity;
+    }
     if (probeWeight > 0.0) {
         vec3 localReflectionDirection = boxProjectedDirection(FragPos, R);
         vec3 probePrefiltered =

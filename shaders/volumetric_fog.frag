@@ -1,0 +1,149 @@
+#version 430 core
+
+in vec2 v_TexCoord;
+out vec4 FragColor;
+
+uniform sampler2D gNormalDepth;
+uniform sampler2DArray csmShadowMapRaw;
+
+uniform mat4 inverseProjection;
+uniform mat4 inverseView;
+uniform mat4 csmViewMatrix;
+uniform mat4 dirLightSpaceMatrix[4];
+uniform float dirShadowCascadeSplits[4];
+uniform int csmCascadeCount;
+uniform bool csmEnabled;
+uniform bool shadowEnabled;
+uniform bool orthographicProjection;
+
+uniform vec3 cameraPosition;
+uniform vec3 sunDirection;
+uniform vec3 sunColor;
+uniform vec3 fogColor;
+uniform float fogDensity;
+uniform float anisotropy;
+uniform float maxDistance;
+uniform int stepCount;
+uniform int frameIndex;
+
+const float PI = 3.14159265359;
+
+float interleavedGradientNoise(vec2 pixel) {
+    vec2 jitter = pixel + float(frameIndex & 63) * vec2(5.588238, 11.176476);
+    return fract(52.9829189 * fract(dot(jitter, vec2(0.06711056, 0.00583715))));
+}
+
+float henyeyGreenstein(float cosTheta, float g) {
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - g2) / (4.0 * PI * pow(denom, 1.5));
+}
+
+vec3 reconstructViewPosition(vec2 uv, float depth) {
+    vec4 clipPos = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 viewRay = inverseProjection * clipPos;
+    vec3 viewPoint = viewRay.xyz / max(abs(viewRay.w), 1e-5);
+    if (orthographicProjection) {
+        viewPoint.z = -depth;
+        return viewPoint;
+    }
+    return viewPoint * (depth / max(-viewPoint.z, 1e-5));
+}
+
+float sampleDirectionalShadow(vec3 worldPos) {
+    if (!shadowEnabled) {
+        return 1.0;
+    }
+
+    int cascadeIndex = 0;
+    if (csmEnabled) {
+        float viewDepth = -(csmViewMatrix * vec4(worldPos, 1.0)).z;
+        int count = clamp(csmCascadeCount, 1, 4);
+        cascadeIndex = count - 1;
+        for (int i = 0; i < count; ++i) {
+            if (viewDepth <= dirShadowCascadeSplits[i]) {
+                cascadeIndex = i;
+                break;
+            }
+        }
+    }
+
+    vec4 lightClip = dirLightSpaceMatrix[cascadeIndex] * vec4(worldPos, 1.0);
+    if (abs(lightClip.w) < 1e-6) {
+        return 1.0;
+    }
+    vec3 projCoords = lightClip.xyz / lightClip.w * 0.5 + 0.5;
+    if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0 || projCoords.z > 1.0) {
+        return 1.0;
+    }
+
+    float closestDepth = texture(csmShadowMapRaw, vec3(projCoords.xy, float(cascadeIndex))).r;
+    const float bias = 0.0025;
+    return (projCoords.z - bias <= closestDepth) ? 1.0 : 0.0;
+}
+
+void main() {
+    if (fogDensity <= 0.0) {
+        FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    float surfaceDepth = texture(gNormalDepth, v_TexCoord).a;
+    vec3 rayOrigin = cameraPosition;
+    vec3 rayDir;
+    float rayLength;
+
+    if (surfaceDepth > 0.0) {
+        vec3 viewPos = reconstructViewPosition(v_TexCoord, surfaceDepth);
+        vec3 worldPos = (inverseView * vec4(viewPos, 1.0)).xyz;
+        if (orthographicProjection) {
+            rayDir = normalize(mat3(inverseView) * vec3(0.0, 0.0, -1.0));
+            rayOrigin = worldPos - rayDir * surfaceDepth;
+            rayLength = min(surfaceDepth, maxDistance);
+        } else {
+            vec3 toSurface = worldPos - cameraPosition;
+            float dist = length(toSurface);
+            rayDir = toSurface / max(dist, 1e-5);
+            rayLength = min(dist, maxDistance);
+        }
+    } else {
+        vec4 clipPos = vec4(v_TexCoord * 2.0 - 1.0, 1.0, 1.0);
+        vec4 viewFar = inverseProjection * clipPos;
+        vec3 viewDir = orthographicProjection ? vec3(0.0, 0.0, -1.0) : normalize(viewFar.xyz / max(abs(viewFar.w), 1e-5));
+        rayDir = normalize(mat3(inverseView) * viewDir);
+        rayLength = maxDistance;
+    }
+
+    int steps = clamp(stepCount, 8, 128);
+    float stepLen = rayLength / float(steps);
+    float dither = interleavedGradientNoise(gl_FragCoord.xy);
+
+    vec3 lightDir = normalize(sunDirection);
+    float cosTheta = dot(rayDir, lightDir);
+    float phase = henyeyGreenstein(cosTheta, clamp(anisotropy, -0.95, 0.95));
+
+    vec3 inScatter = vec3(0.0);
+    float transmittance = 1.0;
+    vec3 ambientScatter = fogColor * 0.08;
+
+    for (int i = 0; i < steps; ++i) {
+        float t = (float(i) + dither) * stepLen;
+        vec3 samplePos = rayOrigin + rayDir * t;
+
+        float visibility = sampleDirectionalShadow(samplePos);
+        vec3 stepLight = sunColor * fogColor * (visibility * phase * 2.5) + ambientScatter;
+
+        float stepExtinction = fogDensity * stepLen;
+        float stepTransmittance = exp(-stepExtinction);
+        vec3 stepScatter = stepLight * (1.0 - stepTransmittance);
+
+        inScatter += transmittance * stepScatter;
+        transmittance *= stepTransmittance;
+
+        if (transmittance < 0.01) {
+            break;
+        }
+    }
+
+    FragColor = vec4(inScatter, transmittance);
+}

@@ -8,6 +8,17 @@ uniform float u_Exposure;
 uniform int u_TonemapMode;
 uniform int u_AutoExposure;
 
+// [Experimental] Color Grading uniforms
+uniform bool u_ColorGradingEnabled;
+uniform float u_CgExposure;
+uniform float u_CgContrast;
+uniform float u_CgSaturation;
+uniform float u_CgTemperature;
+uniform float u_CgTint;
+uniform vec3 u_CgLift;
+uniform vec3 u_CgGamma;
+uniform vec3 u_CgGain;
+
 layout(std430, binding = 2) readonly buffer ExposureBuffer {
     float adaptedExposure;
     float targetExposure;
@@ -208,11 +219,44 @@ vec3 toneMapSoftLegacy(vec3 color) {
     return mapped;
 }
 
+vec3 applyColorGradingPreTonemap(vec3 color) {
+    // Exposure offset in stops (EV)
+    color *= exp2(u_CgExposure);
+
+    // White balance (Temperature: cool/blue <-> warm/amber, Tint: green <-> magenta)
+    float temp = clamp(u_CgTemperature, -1.0, 1.0);
+    float tint = clamp(u_CgTint, -1.0, 1.0);
+    vec3 wb = vec3(1.0 + temp * 0.25 + tint * 0.08, 1.0 - tint * 0.16, 1.0 - temp * 0.25 + tint * 0.08);
+    color = max(color * wb, vec3(0.0));
+
+    // Contrast around 18% mid-gray in linear space
+    color = max((color - vec3(0.18)) * max(u_CgContrast, 0.0) + vec3(0.18), vec3(0.0));
+
+    // Saturation
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = max(mix(vec3(luma), color, max(u_CgSaturation, 0.0)), vec3(0.0));
+
+    return color;
+}
+
+vec3 applyColorGradingPostTonemap(vec3 color) {
+    // Lift / Gamma / Gain in display [0, 1] space
+    color = color * max(u_CgGain, vec3(0.0)) + u_CgLift * (vec3(1.0) - color);
+    color = clamp(color, 0.0, 1.0);
+    vec3 invGamma = vec3(1.0) / max(vec3(1.0) + u_CgGamma, vec3(0.05));
+    color = pow(color, invGamma);
+    return clamp(color, 0.0, 1.0);
+}
+
 void main() {
     vec4 hdr = texture(u_InputTex, v_TexCoord);
 
     float activeExposure = (u_AutoExposure != 0) ? adaptedExposure : u_Exposure;
     vec3 exposed = max(hdr.rgb * activeExposure, vec3(0.0));
+
+    if (u_ColorGradingEnabled) {
+        exposed = applyColorGradingPreTonemap(exposed);
+    }
 
     vec3 mapped;
 
@@ -252,6 +296,10 @@ void main() {
     default:
         mapped = toneMapACES(exposed);
         break;
+    }
+
+    if (u_ColorGradingEnabled) {
+        mapped = applyColorGradingPostTonemap(mapped);
     }
 
     FragColor = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), hdr.a);
