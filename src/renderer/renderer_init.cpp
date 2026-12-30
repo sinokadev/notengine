@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <random>
@@ -16,6 +17,20 @@
 
 namespace knot {
 
+namespace renderer_detail {
+namespace {
+std::atomic<bool> g_rendererContextAlive{false};
+}
+
+bool isRendererContextAlive() {
+    return g_rendererContextAlive.load(std::memory_order_acquire);
+}
+
+void setRendererContextAlive(bool alive) {
+    g_rendererContextAlive.store(alive, std::memory_order_release);
+}
+} // namespace renderer_detail
+
 VoidResult Renderer::init(GLADloadfunc loadProc) {
     if (initialized) {
         return {};
@@ -24,6 +39,7 @@ VoidResult Renderer::init(GLADloadfunc loadProc) {
     if (auto result = initGLContext(loadProc); !result) {
         return result;
     }
+    renderer_detail::setRendererContextAlive(true);
 
     if (auto result = initGeometry(); !result) {
         shutdown();
@@ -940,6 +956,7 @@ void Renderer::shutdown() {
     renderScale = 1.0f;
     maxTextureSizeLimit = 0;
     initialized = false;
+    renderer_detail::setRendererContextAlive(false);
 }
 
 bool Renderer::initParticlePass() {

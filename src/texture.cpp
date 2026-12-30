@@ -29,9 +29,13 @@
 
 namespace knot {
 
+namespace renderer_detail {
+bool isRendererContextAlive();
+}
+
 namespace {
 inline bool hasActiveGLContext() {
-    return glfwGetCurrentContext() != nullptr || (glGetString != nullptr && glGetString(GL_VERSION) != nullptr);
+    return glfwGetCurrentContext() != nullptr || renderer_detail::isRendererContextAlive();
 }
 } // namespace
 

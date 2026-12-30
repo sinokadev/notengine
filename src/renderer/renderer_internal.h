@@ -16,8 +16,11 @@
 namespace knot {
 namespace renderer_detail {
 
+bool isRendererContextAlive();
+void setRendererContextAlive(bool alive);
+
 inline bool hasActiveGLContext() {
-    return glfwGetCurrentContext() != nullptr || (glGetString != nullptr && glGetString(GL_VERSION) != nullptr);
+    return glfwGetCurrentContext() != nullptr || isRendererContextAlive();
 }
 
 inline bool isIdentChar(char c) {
