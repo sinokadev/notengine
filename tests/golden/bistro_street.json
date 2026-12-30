@@ -55,7 +55,7 @@
     "exposure": 1.149999976158142,
     "exposure_compensation": 1.0,
     "height_fog": false,
-    "pcss": false,
+    "pcss": true,
     "pcss_blocker_samples": 16,
     "pcss_light_size": 0.004999999888241291,
     "pcss_pcf_samples": 32,
