@@ -373,8 +373,10 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         runtime_settings.ssgi && ssgiTargetsReady && ssgiShader && ssgiShader->isValid() && ssgiBlurShader && ssgiBlurShader->isValid();
     const bool runSSR = runtime_settings.ssr && ssrTargetsReady && ssrShader && ssrShader->isValid() && ssrBlurShader && ssrBlurShader->isValid();
     const bool runHeightFog = runtime_settings.height_fog && heightFogTargetsReady && heightFogShader && heightFogShader->isValid();
+    const bool runVolumetricFog = runtime_settings.volumetric_fog && volumetricFogTargetsReady && volumetricFogShader &&
+                                  volumetricFogShader->isValid() && volumetricCompositeShader && volumetricCompositeShader->isValid();
 
-    if ((runSSAO || runSSGI || runSSR || runHeightFog) && prePassShader && prePassShader->isValid()) {
+    if ((runSSAO || runSSGI || runSSR || runHeightFog || runVolumetricFog) && prePassShader && prePassShader->isValid()) {
         if (profilingEnabled) {
             profilerBeginGpu(ProfilePass::PrePass);
             cpuBegin = Clock::now();
@@ -546,6 +548,12 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
             profilerAddCpu(ProfilePass::HeightFog, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count());
         }
         postProcessInput = heightFogTexture;
+    }
+
+    if (runVolumetricFog) {
+        renderer_detail::ScopedDebugGroup debugGroup("VolumetricFog");
+        renderVolumetricFog(scene, aspectRatio, postProcessInput);
+        postProcessInput = volumetricCompositeTexture;
     }
 
     if (profilingEnabled) {

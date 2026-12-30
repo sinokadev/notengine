@@ -409,6 +409,14 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, heightFogTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
 
+    volumetricWidth = std::max(1, width / 2);
+    volumetricHeight = std::max(1, height / 2);
+    glBindTexture(GL_TEXTURE_2D, volumetricFogTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, volumetricWidth, volumetricHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+
+    glBindTexture(GL_TEXTURE_2D, volumetricCompositeTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+
     glBindTexture(GL_TEXTURE_2D, refractionColorTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
     glGenerateMipmap(GL_TEXTURE_2D);
@@ -429,6 +437,13 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, heightFogFBO);
     heightFogTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     complete = heightFogTargetsReady && complete;
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, volumetricFogFBO);
+    const bool volumetricHalfReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, volumetricCompositeFBO);
+    const bool volumetricCompReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    volumetricFogTargetsReady = volumetricHalfReady && volumetricCompReady;
+    complete = volumetricFogTargetsReady && complete;
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, refractionFBO);
     refractionTargetsReady = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
@@ -679,6 +694,140 @@ void Renderer::renderHeightFog(Scene& scene, float aspectRatio) {
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextureBindings[i]));
     }
 
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+void Renderer::renderVolumetricFog(Scene& scene, float aspectRatio, GLuint inputColorTexture) {
+    if (!volumetricFogTargetsReady || !volumetricFogShader || !volumetricFogShader->isValid() || !volumetricCompositeShader ||
+        !volumetricCompositeShader->isValid() || !inputColorTexture) {
+        return;
+    }
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousViewport[4] = {};
+    GLint previousActiveTexture = GL_TEXTURE0;
+    std::array<GLint, 3> previousTexture2DBindings{};
+
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean depthMask = GL_TRUE;
+
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+
+    for (std::size_t i = 0; i < previousTexture2DBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture2DBindings[i]);
+    }
+
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+
+    const Camera& camera = scene.getCamera();
+    const glm::mat4 view = camera.getViewMatrix();
+    const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+    const glm::mat4 inverseView = glm::inverse(view);
+    const glm::mat4 inverseProjection = glm::inverse(projection);
+
+    glm::vec3 sunDirection(0.0f, 1.0f, 0.0f);
+    glm::vec3 sunColor(1.0f, 0.95f, 0.85f);
+    if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(scene.getLightManager().getDirLights())) {
+        glm::vec3 d = -activeDirLight->getDirection();
+        if (glm::length(d) > 0.0001f) {
+            sunDirection = glm::normalize(d);
+        }
+        sunColor = glm::max(activeDirLight->color * sanitizeNonNegative(activeDirLight->intensity, 1.0f), glm::vec3(0.0f));
+    }
+
+    // Pass 1: Half-resolution raymarched volumetric scattering + shadow map sampling
+    glBindFramebuffer(GL_FRAMEBUFFER, volumetricFogFBO);
+    glViewport(0, 0, volumetricWidth, volumetricHeight);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, prePassTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapRaw);
+
+    volumetricFogShader->use();
+    volumetricFogShader->set("gNormalDepth", 0);
+    volumetricFogShader->set("csmShadowMapRaw", 1);
+    volumetricFogShader->set("inverseProjection", inverseProjection);
+    volumetricFogShader->set("inverseView", inverseView);
+    volumetricFogShader->set("csmViewMatrix", view);
+    volumetricFogShader->set("csmCascadeCount", static_cast<int>(runtime_settings.csm ? dirShadowCascadeCount : 1u));
+    volumetricFogShader->set("csmEnabled", runtime_settings.csm);
+    volumetricFogShader->set("shadowEnabled", runtime_settings.shadow && depthMapRaw != 0);
+    volumetricFogShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+
+    for (unsigned int cascade = 0; cascade < EngineConfig::renderer_max_dir_shadow_cascades; ++cascade) {
+        volumetricFogShader->set("dirLightSpaceMatrix[" + std::to_string(cascade) + "]", dirLightSpaceMatrices[cascade]);
+        volumetricFogShader->set("dirShadowCascadeSplits[" + std::to_string(cascade) + "]", dirShadowCascadeSplits[cascade]);
+    }
+
+    volumetricFogShader->set("cameraPosition", camera.position);
+    volumetricFogShader->set("sunDirection", sunDirection);
+    volumetricFogShader->set("sunColor", sunColor);
+    volumetricFogShader->set("fogColor", glm::max(runtime_settings.volumetric_fog_color, glm::vec3(0.0f)));
+    volumetricFogShader->set("fogDensity", sanitizeNonNegative(runtime_settings.volumetric_fog_density, 0.0035f));
+    volumetricFogShader->set("anisotropy", std::clamp(runtime_settings.volumetric_fog_anisotropy, -0.95f, 0.95f));
+    volumetricFogShader->set("maxDistance", sanitizeAtLeast(runtime_settings.volumetric_fog_max_distance, 1.0f, 80.0f));
+    volumetricFogShader->set("stepCount", std::clamp(runtime_settings.volumetric_fog_steps, 8, 128));
+    volumetricFogShader->set("frameIndex", static_cast<int>(frameCount));
+
+    renderQuad();
+
+    // Pass 2: Full-resolution depth-aware bilateral upsample & composite into linear HDR target
+    glBindFramebuffer(GL_FRAMEBUFFER, volumetricCompositeFBO);
+    glViewport(0, 0, renderWidth, renderHeight);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, inputColorTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, volumetricFogTexture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, prePassTexture);
+
+    volumetricCompositeShader->use();
+    volumetricCompositeShader->set("u_SceneColorTex", 0);
+    volumetricCompositeShader->set("u_VolumetricTex", 1);
+    volumetricCompositeShader->set("gNormalDepth", 2);
+    volumetricCompositeShader->set("u_VolumetricTexelSize", glm::vec2(1.0f / static_cast<float>(std::max(1, volumetricWidth)),
+                                                                      1.0f / static_cast<float>(std::max(1, volumetricHeight))));
+
+    renderQuad();
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    glDepthMask(depthMask);
+
+    if (depthTestEnabled) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    if (blendEnabled) {
+        glEnable(GL_BLEND);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    if (cullFaceEnabled) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+
+    for (std::size_t i = 0; i < previousTexture2DBindings.size(); ++i) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture2DBindings[i]));
+    }
     glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 }
 
@@ -961,6 +1110,21 @@ VoidResult Renderer::renderPostProcessing(GLuint outputFramebuffer, GLuint input
         toneMapShader->set("u_Exposure", sanitizeNonNegative(runtime_settings.exposure, 1.0f));
         toneMapShader->set("u_AutoExposure", useAutoExposure ? 1 : 0);
         toneMapShader->set("u_TonemapMode", static_cast<int>(runtime_settings.tonemap_mode));
+
+        // [Experimental] Color Grading parameters
+        toneMapShader->set("u_ColorGradingEnabled", runtime_settings.color_grading);
+        if (runtime_settings.color_grading) {
+            toneMapShader->set("u_CgExposure",
+                               std::isfinite(runtime_settings.color_grading_exposure) ? runtime_settings.color_grading_exposure : 0.0f);
+            toneMapShader->set("u_CgContrast", sanitizeNonNegative(runtime_settings.color_grading_contrast, 1.0f));
+            toneMapShader->set("u_CgSaturation", sanitizeNonNegative(runtime_settings.color_grading_saturation, 1.0f));
+            toneMapShader->set("u_CgTemperature",
+                               std::isfinite(runtime_settings.color_grading_temperature) ? runtime_settings.color_grading_temperature : 0.0f);
+            toneMapShader->set("u_CgTint", std::isfinite(runtime_settings.color_grading_tint) ? runtime_settings.color_grading_tint : 0.0f);
+            toneMapShader->set("u_CgLift", runtime_settings.color_grading_lift);
+            toneMapShader->set("u_CgGamma", runtime_settings.color_grading_gamma);
+            toneMapShader->set("u_CgGain", runtime_settings.color_grading_gain);
+        }
 
         glActiveTexture(GL_TEXTURE0 + EngineConfig::post_process_input_texture_unit);
         glBindTexture(GL_TEXTURE_2D, currentInputTexture);

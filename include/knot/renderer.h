@@ -395,6 +395,7 @@ private:
     bool resizePostProcessTargets(int width, int height);
     void updateRenderResolution();
     void renderHeightFog(Scene& scene, float aspectRatio);
+    void renderVolumetricFog(Scene& scene, float aspectRatio, GLuint inputColorTexture);
     VoidResult renderPostProcessing(GLuint outputFramebuffer, GLuint inputTexture);
 
     bool initialized = false;
@@ -406,6 +407,7 @@ private:
     std::shared_ptr<Mesh> skyboxMesh;
 
     std::shared_ptr<Shader> skyboxShader;
+    std::shared_ptr<Shader> atmosphericSkyShader;
 
     GLuint brdfLUTTexture = 0;
 
@@ -434,6 +436,10 @@ private:
     GLuint sceneDepthTexture = 0;
     GLuint heightFogFBO = 0;
     GLuint heightFogTexture = 0;
+    GLuint volumetricFogFBO = 0;
+    GLuint volumetricFogTexture = 0;
+    GLuint volumetricCompositeFBO = 0;
+    GLuint volumetricCompositeTexture = 0;
     GLuint refractionFBO = 0;
     GLuint refractionColorTexture = 0;
     GLuint refractionDepthTexture = 0;
@@ -447,8 +453,11 @@ private:
     int ssrHeight = 0;
     int postProcessWidth = 0;
     int postProcessHeight = 0;
+    int volumetricWidth = 0;
+    int volumetricHeight = 0;
     bool postProcessTargetsReady = false;
     bool heightFogTargetsReady = false;
+    bool volumetricFogTargetsReady = false;
     bool refractionTargetsReady = false;
     std::array<glm::vec3, 32> ssaoKernel{};
     std::shared_ptr<Shader> prePassShader;
@@ -461,6 +470,8 @@ private:
     std::shared_ptr<Shader> ssrBlurShader;
     std::shared_ptr<Shader> ssrDebugShader;
     std::shared_ptr<Shader> heightFogShader;
+    std::shared_ptr<Shader> volumetricFogShader;
+    std::shared_ptr<Shader> volumetricCompositeShader;
     std::shared_ptr<Shader> refractionShader;
     std::shared_ptr<Shader> toneMapShader;
     std::vector<PostProcessPass> postProcessPasses;

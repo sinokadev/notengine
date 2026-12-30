@@ -266,7 +266,8 @@ public:
 
         glm::vec2 sunScreenPos(0.5f, 0.5f);
         float visibility = 0.0f;
-        if (clip.w > 0.0001f) {
+        // Suppress screen-space god rays when experimental volumetric fog is active to avoid overlapping shafts.
+        if (!runtime_settings.volumetric_fog && clip.w > 0.0001f) {
             const glm::vec3 ndc = glm::vec3(clip) / clip.w;
             sunScreenPos = glm::vec2(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f);
             const float edge = std::max(std::abs(ndc.x), std::abs(ndc.y));

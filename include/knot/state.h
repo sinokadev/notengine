@@ -297,6 +297,87 @@ struct RuntimeSettings {
 
     /** @brief Index of refraction used by the refraction pass (e.g., 1.52 for glass, 1.33 for water); clamped to >= 1.0f. */
     float refraction_ior = 1.52f;
+
+    // -------------------------------------------------------------------------
+    // [Experimental] Visual Upgrade Test Options
+    // -------------------------------------------------------------------------
+
+    /** @brief [Experimental] Enables physically based Rayleigh/Mie procedural sky synced to the active directional light.
+     *  @warning Experimental feature. */
+    bool atmospheric_scattering = false;
+
+    /** @brief [Experimental] Sun radiance multiplier for procedural atmospheric scattering.
+     *  @warning Experimental feature. */
+    float atmospheric_sun_intensity = 20.0f;
+
+    /** @brief [Experimental] Rayleigh scattering strength multiplier (sky hue and sunset reddening).
+     *  @warning Experimental feature. */
+    float atmospheric_rayleigh_scale = 1.0f;
+
+    /** @brief [Experimental] Mie scattering strength multiplier (sun halo and aerial haze).
+     *  @warning Experimental feature. */
+    float atmospheric_mie_scale = 1.0f;
+
+    /** @brief [Experimental] Enables half-resolution raymarched volumetric fog sampling the directional shadow map.
+     *  Suppresses Screen Space God Rays while active to prevent double-scattering overlap.
+     *  @warning Experimental feature. */
+    bool volumetric_fog = false;
+
+    /** @brief [Experimental] Volumetric fog extinction/scattering density; clamped to >= 0.0f.
+     *  @warning Experimental feature. */
+    float volumetric_fog_density = 0.0035f;
+
+    /** @brief [Experimental] Henyey-Greenstein phase anisotropy parameter g in [-0.95, 0.95].
+     *  @warning Experimental feature. */
+    float volumetric_fog_anisotropy = 0.5f;
+
+    /** @brief [Experimental] Maximum raymarch distance in world units for volumetric fog; clamped to >= 1.0f.
+     *  @warning Experimental feature. */
+    float volumetric_fog_max_distance = 80.0f;
+
+    /** @brief [Experimental] Number of volumetric raymarch steps per pixel; clamped to [8, 128].
+     *  @warning Experimental feature. */
+    int volumetric_fog_steps = 48;
+
+    /** @brief [Experimental] Volumetric fog scattering tint color in linear RGB.
+     *  @warning Experimental feature. */
+    glm::vec3 volumetric_fog_color = glm::vec3(0.95f, 0.92f, 0.88f);
+
+    /** @brief [Experimental] Enables cinematic color grading in the tonemap stage.
+     *  @warning Experimental feature. */
+    bool color_grading = false;
+
+    /** @brief [Experimental] Color grading exposure offset in stops (EV).
+     *  @warning Experimental feature. */
+    float color_grading_exposure = 0.05f;
+
+    /** @brief [Experimental] Color grading contrast multiplier around mid-gray (1.0 = neutral).
+     *  @warning Experimental feature. */
+    float color_grading_contrast = 1.08f;
+
+    /** @brief [Experimental] Color grading saturation multiplier (1.0 = neutral).
+     *  @warning Experimental feature. */
+    float color_grading_saturation = 1.06f;
+
+    /** @brief [Experimental] Color temperature shift (-1.0 = cool/blue, +1.0 = warm/amber).
+     *  @warning Experimental feature. */
+    float color_grading_temperature = 0.06f;
+
+    /** @brief [Experimental] Color tint shift (-1.0 = green, +1.0 = magenta).
+     *  @warning Experimental feature. */
+    float color_grading_tint = 0.0f;
+
+    /** @brief [Experimental] Shadow lift RGB offset (default preset: subtle cool shadows).
+     *  @warning Experimental feature. */
+    glm::vec3 color_grading_lift = glm::vec3(-0.015f, -0.005f, 0.02f);
+
+    /** @brief [Experimental] Midtone gamma RGB offset (0.0 = neutral).
+     *  @warning Experimental feature. */
+    glm::vec3 color_grading_gamma = glm::vec3(0.0f, 0.0f, 0.0f);
+
+    /** @brief [Experimental] Highlight gain RGB multiplier (default preset: subtle warm highlights).
+     *  @warning Experimental feature. */
+    glm::vec3 color_grading_gain = glm::vec3(1.05f, 1.01f, 0.96f);
 };
 
 /**
