@@ -270,25 +270,53 @@ void Renderer::renderSkybox(unsigned int cubemapID, const Camera& camera, float 
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
 
-    // Remove camera translation so the skybox stays centered around the view.
-    skyboxShader->use();
-
     glm::mat4 view = glm::mat4(glm::mat3(camera.getViewMatrix()));
     glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
 
-    skyboxShader->set("view", view);
-    skyboxShader->set("projection", projection);
-    skyboxShader->set("ambientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
-    skyboxShader->set("captureRadiance", captureRadiance);
+    if (runtime_settings.atmospheric_scattering && atmosphericSkyShader && atmosphericSkyShader->isValid()) {
+        glm::vec3 sunDirection(0.0f, 1.0f, 0.0f);
+        glm::vec3 sunColor(1.0f, 0.98f, 0.94f);
+        if (activeScene) {
+            if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(activeScene->getLightManager().getDirLights())) {
+                glm::vec3 dir = -activeDirLight->getDirection();
+                if (glm::length(dir) > 0.0001f) {
+                    sunDirection = glm::normalize(dir);
+                }
+                sunColor = glm::max(activeDirLight->color, glm::vec3(0.0f));
+            }
+        }
 
-    // Bind the cubemap and draw the skybox cube.
-    glBindVertexArray(skyboxMesh->vao);
+        atmosphericSkyShader->use();
+        atmosphericSkyShader->set("view", view);
+        atmosphericSkyShader->set("projection", projection);
+        atmosphericSkyShader->set("u_SunDirection", sunDirection);
+        atmosphericSkyShader->set("u_SunColor", sunColor);
+        atmosphericSkyShader->set("u_SunIntensity", sanitizeNonNegative(runtime_settings.atmospheric_sun_intensity, 20.0f));
+        atmosphericSkyShader->set("u_RayleighScale", sanitizeNonNegative(runtime_settings.atmospheric_rayleigh_scale, 1.0f));
+        atmosphericSkyShader->set("u_MieScale", sanitizeNonNegative(runtime_settings.atmospheric_mie_scale, 1.0f));
+        atmosphericSkyShader->set("u_AmbientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
+        atmosphericSkyShader->set("u_CaptureRadiance", captureRadiance);
 
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapID);
-    skyboxShader->set("skybox", 0);
+        glBindVertexArray(skyboxMesh->vao);
+        glDrawElements(GL_TRIANGLES, skyboxMesh->indexCount, GL_UNSIGNED_INT, nullptr);
+    } else {
+        // Remove camera translation so the skybox stays centered around the view.
+        skyboxShader->use();
 
-    glDrawElements(GL_TRIANGLES, skyboxMesh->indexCount, GL_UNSIGNED_INT, nullptr);
+        skyboxShader->set("view", view);
+        skyboxShader->set("projection", projection);
+        skyboxShader->set("ambientIntensity", sanitizeNonNegative(runtime_settings.ambient, 1.0f));
+        skyboxShader->set("captureRadiance", captureRadiance);
+
+        // Bind the cubemap and draw the skybox cube.
+        glBindVertexArray(skyboxMesh->vao);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapID);
+        skyboxShader->set("skybox", 0);
+
+        glDrawElements(GL_TRIANGLES, skyboxMesh->indexCount, GL_UNSIGNED_INT, nullptr);
+    }
 
     // Restore the depth and culling state used by the main scene pass.
     glBindVertexArray(0);
@@ -528,6 +556,39 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
         }
 
         shader->set("skyIblIntensity", sanitizeNonNegative(runtime_settings.sky_ibl_intensity, 1.0f));
+
+        // [Experimental] Sync hemisphere ambient lighting to procedural atmospheric sky when active.
+        shader->set("atmosphericSkyEnabled", runtime_settings.atmospheric_scattering);
+        if (runtime_settings.atmospheric_scattering) {
+            glm::vec3 sunDir(0.0f, 1.0f, 0.0f);
+            glm::vec3 sunColor(1.0f, 0.98f, 0.94f);
+            if (const DirLight* activeDirLight = renderer_detail::selectActiveDirLight(dirLights)) {
+                glm::vec3 d = -activeDirLight->getDirection();
+                if (glm::length(d) > 0.0001f) {
+                    sunDir = glm::normalize(d);
+                }
+                sunColor = glm::max(activeDirLight->color, glm::vec3(0.0f));
+            }
+            const float sunElevation = glm::clamp(sunDir.y, -0.25f, 1.0f);
+            const float dayFactor = glm::smoothstep(-0.08f, 0.28f, sunElevation);
+            const float sunsetFactor = glm::smoothstep(-0.10f, 0.04f, sunElevation) * (1.0f - glm::smoothstep(0.06f, 0.35f, sunElevation));
+
+            const glm::vec3 nightZenith(0.02f, 0.03f, 0.07f);
+            const glm::vec3 dayZenith(0.16f, 0.38f, 0.85f);
+            const glm::vec3 sunsetZenith(0.14f, 0.18f, 0.42f);
+            const glm::vec3 zenith = glm::mix(glm::mix(nightZenith, dayZenith, dayFactor), sunsetZenith, sunsetFactor) * sunColor;
+
+            const glm::vec3 nightHorizon(0.03f, 0.04f, 0.08f);
+            const glm::vec3 dayHorizon(0.55f, 0.72f, 0.92f);
+            const glm::vec3 sunsetHorizon(0.95f, 0.42f, 0.16f);
+            const glm::vec3 horizon = glm::mix(glm::mix(nightHorizon, dayHorizon, dayFactor), sunsetHorizon, sunsetFactor) * sunColor;
+
+            const glm::vec3 ground = horizon * glm::vec3(0.26f, 0.23f, 0.20f);
+
+            shader->set("atmosphericZenithColor", zenith);
+            shader->set("atmosphericHorizonColor", horizon);
+            shader->set("atmosphericGroundColor", ground);
+        }
 
         // Set the remaining global lighting, exposure, and fog uniforms.
         shader->set("maxReflectionLOD", 4.0f);

@@ -226,6 +226,20 @@ VoidResult Renderer::initShaders() {
         return result;
     }
 
+    if (auto result = loadShader("shaders/skybox.vert", "shaders/atmospheric_sky.frag", "internal.atmosphericSky", atmosphericSkyShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/postprocess.vert", "shaders/volumetric_fog.frag", "internal.volumetricFog", volumetricFogShader); !result) {
+        return result;
+    }
+
+    if (auto result = loadShader("shaders/postprocess.vert", "shaders/volumetric_fog_composite.frag", "internal.volumetricComposite",
+                                 volumetricCompositeShader);
+        !result) {
+        return result;
+    }
+
     if (auto result = loadShader("shaders/refraction.vert", "shaders/refraction.frag", "internal.refraction", refractionShader); !result) {
         return result;
     }
@@ -646,6 +660,34 @@ VoidResult Renderer::initPostProcessTargets() {
 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, heightFogTexture, 0);
 
+    glGenFramebuffers(1, &volumetricFogFBO);
+    glGenTextures(1, &volumetricFogTexture);
+    glBindFramebuffer(GL_FRAMEBUFFER, volumetricFogFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, volumetricFogFBO, "VolumetricFogFBO");
+
+    glBindTexture(GL_TEXTURE_2D, volumetricFogTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, volumetricFogTexture, "VolumetricFogTexture");
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, volumetricFogTexture, 0);
+
+    glGenFramebuffers(1, &volumetricCompositeFBO);
+    glGenTextures(1, &volumetricCompositeTexture);
+    glBindFramebuffer(GL_FRAMEBUFFER, volumetricCompositeFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, volumetricCompositeFBO, "VolumetricCompositeFBO");
+
+    glBindTexture(GL_TEXTURE_2D, volumetricCompositeTexture);
+    renderer_detail::setObjectLabel(GL_TEXTURE, volumetricCompositeTexture, "VolumetricCompositeTexture");
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, volumetricCompositeTexture, 0);
+
     glGenFramebuffers(1, &refractionFBO);
     glGenTextures(1, &refractionColorTexture);
     glGenTextures(1, &refractionDepthTexture);
@@ -796,6 +838,8 @@ void Renderer::shutdown() {
     deleteFramebuffer(ssrBlurFBO);
     deleteFramebuffer(sceneColorFBO);
     deleteFramebuffer(heightFogFBO);
+    deleteFramebuffer(volumetricFogFBO);
+    deleteFramebuffer(volumetricCompositeFBO);
     deleteFramebuffer(refractionFBO);
 
     for (GLuint& framebuffer : postProcessFBOs) {
@@ -820,6 +864,8 @@ void Renderer::shutdown() {
     deleteTexture(refractionDepthTexture);
     refractionTargetsReady = false;
     deleteTexture(heightFogTexture);
+    deleteTexture(volumetricFogTexture);
+    deleteTexture(volumetricCompositeTexture);
 
     for (GLuint& texture : postProcessTextures) {
         deleteTexture(texture);
@@ -830,8 +876,10 @@ void Renderer::shutdown() {
     ssrWidth = ssrHeight = 0;
     ssrFullResolutionTargets = false;
     postProcessWidth = postProcessHeight = 0;
+    volumetricWidth = volumetricHeight = 0;
     postProcessTargetsReady = false;
     heightFogTargetsReady = false;
+    volumetricFogTargetsReady = false;
     ssgiTargetsReady = false;
     ssrTargetsReady = false;
     sceneColorHistoryValid = false;
@@ -880,12 +928,15 @@ void Renderer::shutdown() {
     ssrBlurShader.reset();
     ssrDebugShader.reset();
     heightFogShader.reset();
+    volumetricFogShader.reset();
+    volumetricCompositeShader.reset();
     refractionShader.reset();
     toneMapShader.reset();
     // Custom passes were already shut down at the start of shutdown().
 
     skyboxMesh.reset();
     skyboxShader.reset();
+    atmosphericSkyShader.reset();
 
     deleteVertexArray(particleVAO);
     deleteBuffer(particleQuadVBO);
