@@ -131,7 +131,6 @@ int main() {
     int selectedObject = 1;
     bool showImGuiDemo = false;
     bool bloomEnabled = false;
-    bool vsyncEnabled = false;
     float sunElevationDeg = 52.0f;
     float sunAzimuthDeg = -135.0f;
 
@@ -226,15 +225,26 @@ int main() {
             const float unscaledDt = engine.getUnscaledDeltaTime();
             const float fps = unscaledDt > 1e-5f ? (1.0f / unscaledDt) : 0.0f;
             ImGui::Text("FPS: %.1f (%.2f ms)", fps, unscaledDt * 1000.0f);
-            ImGui::SameLine();
-            if (ImGui::Checkbox("VSync", &vsyncEnabled)) {
-                if (vsyncEnabled) {
-                    engine.getWindow().enableVsync();
-                } else {
-                    engine.getWindow().disableVsync();
+            ImGui::Text("ESC: cursor lock | RMB drag: look | WASD+QE: move");
+
+            {
+                auto& rs = knot::runtime_settings;
+                int mode = static_cast<int>(rs.frame_rate_mode);
+                if (ImGui::RadioButton("Off", &mode, static_cast<int>(knot::FrameRateMode::Unlimited))) {
+                    rs.frame_rate_mode = knot::FrameRateMode::Unlimited;
+                }
+                ImGui::SameLine();
+                if (ImGui::RadioButton("VSync", &mode, static_cast<int>(knot::FrameRateMode::VSync))) {
+                    rs.frame_rate_mode = knot::FrameRateMode::VSync;
+                }
+                ImGui::SameLine();
+                if (ImGui::RadioButton("FPS Limit", &mode, static_cast<int>(knot::FrameRateMode::FpsLimit))) {
+                    rs.frame_rate_mode = knot::FrameRateMode::FpsLimit;
+                }
+                if (rs.frame_rate_mode == knot::FrameRateMode::FpsLimit) {
+                    ImGui::SliderInt("Target FPS", &rs.fps_limit, 15, 240);
                 }
             }
-            ImGui::Text("ESC: cursor lock | RMB drag: look | WASD+QE: move");
             ImGui::Separator();
 
             if (ImGui::CollapsingHeader("Time & Fixed Timestep", ImGuiTreeNodeFlags_DefaultOpen)) {

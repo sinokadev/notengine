@@ -84,10 +84,14 @@ bool Window::isClose() const {
 }
 
 void Window::enableVsync() {
+    runtime_settings.frame_rate_mode = FrameRateMode::VSync;
     glfwSwapInterval(1);
 }
 
 void Window::disableVsync() {
+    if (runtime_settings.frame_rate_mode == FrameRateMode::VSync) {
+        runtime_settings.frame_rate_mode = FrameRateMode::Unlimited;
+    }
     glfwSwapInterval(0);
 }
 

@@ -100,6 +100,16 @@ struct EngineConfig {
     bool gl_debug_context = false;
 };
 
+/** @brief Mutually exclusive frame pacing mode. */
+enum class FrameRateMode {
+    /** @brief Uncapped frame rate (VSync off, software FPS limit off). */
+    Unlimited = 0,
+    /** @brief Synchronized to display refresh rate (VSync on, software FPS limit off). */
+    VSync = 1,
+    /** @brief Software FPS cap using RuntimeSettings::fps_limit (VSync off). */
+    FpsLimit = 2,
+};
+
 /**
  * @brief Dynamic runtime settings applied on the next frame or input event.
  *
@@ -111,6 +121,13 @@ struct EngineConfig {
  *       instance isolation within a single process is not supported.
  */
 struct RuntimeSettings {
+    /** @brief Active frame pacing mode: Unlimited (off), VSync, or FpsLimit.
+     *  @details Only one mode can be active at a time; applied automatically each frame by Engine::run(). */
+    FrameRateMode frame_rate_mode = FrameRateMode::VSync;
+
+    /** @brief Target frames per second when frame_rate_mode == FrameRateMode::FpsLimit; clamped to >= 1. */
+    int fps_limit = 60;
+
     /** @brief Enables camera-fitted cascaded directional shadows.
      *  @details When false, the directional shadow pass uses only cascade 0; applied next frame. @warning Experimental feature. */
     bool csm = false;

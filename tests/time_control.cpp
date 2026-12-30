@@ -137,12 +137,26 @@ void testTimeScaleAndPause() {
     expect(near(engine.getTimeScale(), 0.0f), "NaN timeScale should clamp to 0");
 }
 
+void testFrameRateModeDefaults() {
+    knot::RuntimeSettings rs;
+    expect(rs.frame_rate_mode == knot::FrameRateMode::VSync, "default frame_rate_mode should be VSync");
+    expect(rs.fps_limit == 60, "default fps_limit should be 60");
+
+    rs.frame_rate_mode = knot::FrameRateMode::FpsLimit;
+    rs.fps_limit = 120;
+    expect(rs.frame_rate_mode == knot::FrameRateMode::FpsLimit && rs.fps_limit == 120, "FpsLimit mode and fps_limit should be mutable");
+
+    rs.frame_rate_mode = knot::FrameRateMode::Unlimited;
+    expect(rs.frame_rate_mode == knot::FrameRateMode::Unlimited, "Unlimited mode should be selectable");
+}
+
 } // namespace
 
 int main() {
     testFixedTimestepAccumulation();
     testSpiralOfDeathClamp();
     testTimeScaleAndPause();
+    testFrameRateModeDefaults();
 
     if (failures > 0) {
         std::cerr << "[FAIL] time_control_test: " << failures << " assertion(s) failed\n";

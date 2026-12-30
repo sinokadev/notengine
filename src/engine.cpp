@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <optional>
+#include <thread>
 
 #include <knot/audio.h>
 #include <knot/engine.h>
@@ -145,8 +148,21 @@ VoidResult Engine::run() {
         return std::unexpected(make_error(ErrorCode::InvalidArgument, "Engine cannot run without a Scene registered"));
     }
 
+    std::optional<FrameRateMode> appliedFrameRateMode;
+    auto syncFrameRateMode = [&]() {
+        const FrameRateMode mode = runtime_settings.frame_rate_mode;
+        if (appliedFrameRateMode.has_value() && *appliedFrameRateMode == mode) {
+            return;
+        }
+        appliedFrameRateMode = mode;
+        glfwSwapInterval(mode == FrameRateMode::VSync ? 1 : 0);
+    };
+
     lastFrame = glfwGetTime();
     while (!window.isClose() && !shouldQuit) {
+        const auto frameStart = std::chrono::steady_clock::now();
+        syncFrameRateMode();
+
         const double currentFrame = glfwGetTime();
         const float rawDt = fixedDeltaTime > 0.0f ? fixedDeltaTime : static_cast<float>(currentFrame - lastFrame);
         lastFrame = currentFrame;
@@ -163,6 +179,26 @@ VoidResult Engine::run() {
             callback();
         }
         window.loop();
+
+        // Enforce mutually exclusive frame pacing mode (VSync / FpsLimit / Unlimited).
+        syncFrameRateMode();
+        if (runtime_settings.frame_rate_mode == FrameRateMode::FpsLimit) {
+            const int targetFps = std::max(1, runtime_settings.fps_limit);
+            const auto targetDuration =
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / static_cast<double>(targetFps)));
+            const auto deadline = frameStart + targetDuration;
+
+            const auto now = std::chrono::steady_clock::now();
+            if (deadline > now) {
+                const auto sleepMargin = std::chrono::microseconds(1500);
+                if (deadline - now > sleepMargin) {
+                    std::this_thread::sleep_until(deadline - sleepMargin);
+                }
+                while (std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::yield();
+                }
+            }
+        }
     }
 
     shutdown();
