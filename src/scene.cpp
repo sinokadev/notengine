@@ -1,4 +1,5 @@
 #include <fstream>
+#include <iostream>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <GLFW/glfw3.h>
 
 #include <knot/mesh.h>
+#include <knot/post.h>
 #include <knot/renderer.h>
 #include <knot/utility.h>
 #include <knot/utility/mesh_helper.h>
@@ -57,6 +59,254 @@ glm::vec3 readVec3(const nlohmann::json& parent, const char* key) {
 glm::quat readQuat(const nlohmann::json& parent, const char* key) {
     const auto v = readFloats(parent, key, 4);
     return glm::quat(v[0], v[1], v[2], v[3]);
+}
+
+glm::vec4 readVec4(const nlohmann::json& parent, const char* key) {
+    const auto v = readFloats(parent, key, 4);
+    return glm::vec4(v[0], v[1], v[2], v[3]);
+}
+
+std::string toLowerCopy(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+}
+
+ToneMapMode parseToneMapMode(const nlohmann::json& value) {
+    if (value.is_number_integer()) {
+        const int mode = value.get<int>();
+        if (mode >= static_cast<int>(ToneMapMode::ACES) && mode <= static_cast<int>(ToneMapMode::SoftLegacy)) {
+            return static_cast<ToneMapMode>(mode);
+        }
+        throw std::runtime_error("tonemap_mode integer out of range");
+    }
+    if (!value.is_string()) {
+        throw std::runtime_error("tonemap_mode must be a string or integer");
+    }
+    const std::string mode = toLowerCopy(value.get<std::string>());
+    if (mode == "aces")
+        return ToneMapMode::ACES;
+    if (mode == "agx")
+        return ToneMapMode::AgX;
+    if (mode == "neutral")
+        return ToneMapMode::Neutral;
+    if (mode == "reinhard")
+        return ToneMapMode::Reinhard;
+    if (mode == "hablefilmic" || mode == "hable_filmic")
+        return ToneMapMode::HableFilmic;
+    if (mode == "lottes")
+        return ToneMapMode::Lottes;
+    if (mode == "uchimura")
+        return ToneMapMode::Uchimura;
+    if (mode == "linear")
+        return ToneMapMode::Linear;
+    if (mode == "softlegacy" || mode == "soft_legacy")
+        return ToneMapMode::SoftLegacy;
+    throw std::runtime_error("Unknown tonemap_mode: " + value.get<std::string>());
+}
+
+ParticleBlendMode parseParticleBlendMode(const nlohmann::json& value) {
+    if (!value.is_string()) {
+        throw std::runtime_error("particle blendMode must be a string ('alpha' or 'additive')");
+    }
+    const std::string mode = toLowerCopy(value.get<std::string>());
+    if (mode == "alpha")
+        return ParticleBlendMode::Alpha;
+    if (mode == "additive")
+        return ParticleBlendMode::Additive;
+    throw std::runtime_error("Unknown particle blendMode: " + value.get<std::string>());
+}
+
+void applyParticleSettings(const nlohmann::json& data, ParticleSystemSettings& settings) {
+    if (data.contains("maxParticles"))
+        settings.maxParticles = data.at("maxParticles").get<unsigned int>();
+    if (data.contains("emissionRate"))
+        settings.emissionRate = data.at("emissionRate").get<float>();
+    if (data.contains("spawnHalfExtents"))
+        settings.spawnHalfExtents = readVec3(data, "spawnHalfExtents");
+    if (data.contains("lifetimeRange"))
+        settings.lifetimeRange = readVec2(data, "lifetimeRange");
+    if (data.contains("speedRange"))
+        settings.speedRange = readVec2(data, "speedRange");
+    if (data.contains("direction"))
+        settings.direction = readVec3(data, "direction");
+    if (data.contains("directionJitter"))
+        settings.directionJitter = data.at("directionJitter").get<float>();
+    if (data.contains("gravity"))
+        settings.gravity = readVec3(data, "gravity");
+    if (data.contains("wind"))
+        settings.wind = readVec3(data, "wind");
+    if (data.contains("drag"))
+        settings.drag = data.at("drag").get<float>();
+    if (data.contains("sizeRange"))
+        settings.sizeRange = readVec2(data, "sizeRange");
+    if (data.contains("color"))
+        settings.color = readVec4(data, "color");
+}
+
+void applyRuntimeSettings(const nlohmann::json& data) {
+    auto& rs = runtime_settings;
+    if (data.contains("csm"))
+        rs.csm = data.at("csm").get<bool>();
+    if (data.contains("skymap"))
+        rs.skymap = data.at("skymap").get<bool>();
+    if (data.contains("shadow"))
+        rs.shadow = data.at("shadow").get<bool>();
+    if (data.contains("ssao"))
+        rs.ssao = data.at("ssao").get<bool>();
+    if (data.contains("ssgi"))
+        rs.ssgi = data.at("ssgi").get<bool>();
+    if (data.contains("ssgi_intensity"))
+        rs.ssgi_intensity = data.at("ssgi_intensity").get<float>();
+    if (data.contains("ssgi_radius"))
+        rs.ssgi_radius = data.at("ssgi_radius").get<float>();
+    if (data.contains("ssr"))
+        rs.ssr = data.at("ssr").get<bool>();
+    if (data.contains("ssr_intensity"))
+        rs.ssr_intensity = data.at("ssr_intensity").get<float>();
+    if (data.contains("ssr_max_distance"))
+        rs.ssr_max_distance = data.at("ssr_max_distance").get<float>();
+    if (data.contains("ssr_full_resolution"))
+        rs.ssr_full_resolution = data.at("ssr_full_resolution").get<bool>();
+    if (data.contains("height_fog"))
+        rs.height_fog = data.at("height_fog").get<bool>();
+    if (data.contains("fog_density"))
+        rs.fog_density = data.at("fog_density").get<float>();
+    if (data.contains("fog_height"))
+        rs.fog_height = data.at("fog_height").get<float>();
+    if (data.contains("fog_height_falloff"))
+        rs.fog_height_falloff = data.at("fog_height_falloff").get<float>();
+    if (data.contains("fog_max_distance"))
+        rs.fog_max_distance = data.at("fog_max_distance").get<float>();
+    if (data.contains("fog_color"))
+        rs.fog_color = readVec3(data, "fog_color");
+    if (data.contains("fog_sun_color"))
+        rs.fog_sun_color = readVec3(data, "fog_sun_color");
+    if (data.contains("reflection_probe"))
+        rs.reflection_probe = data.at("reflection_probe").get<bool>();
+    if (data.contains("reflection_probe_intensity"))
+        rs.reflection_probe_intensity = data.at("reflection_probe_intensity").get<float>();
+    if (data.contains("sky_ibl_intensity"))
+        rs.sky_ibl_intensity = data.at("sky_ibl_intensity").get<float>();
+    if (data.contains("ambient"))
+        rs.ambient = data.at("ambient").get<float>();
+    if (data.contains("exposure"))
+        rs.exposure = data.at("exposure").get<float>();
+    if (data.contains("auto_exposure"))
+        rs.auto_exposure = data.at("auto_exposure").get<bool>();
+    if (data.contains("auto_exposure_min"))
+        rs.auto_exposure_min = data.at("auto_exposure_min").get<float>();
+    if (data.contains("auto_exposure_max"))
+        rs.auto_exposure_max = data.at("auto_exposure_max").get<float>();
+    if (data.contains("auto_exposure_speed"))
+        rs.auto_exposure_speed = data.at("auto_exposure_speed").get<float>();
+    if (data.contains("exposure_compensation"))
+        rs.exposure_compensation = data.at("exposure_compensation").get<float>();
+    if (data.contains("tonemap_mode"))
+        rs.tonemap_mode = parseToneMapMode(data.at("tonemap_mode"));
+    if (data.contains("dir_shadow_bias"))
+        rs.dir_shadow_bias = data.at("dir_shadow_bias").get<float>();
+    if (data.contains("dir_shadow_slope_bias"))
+        rs.dir_shadow_slope_bias = data.at("dir_shadow_slope_bias").get<float>();
+    if (data.contains("dir_shadow_frustum_width"))
+        rs.dir_shadow_frustum_width = data.at("dir_shadow_frustum_width").get<float>();
+    if (data.contains("dir_shadow_cascade_split_lambda"))
+        rs.dir_shadow_cascade_split_lambda = data.at("dir_shadow_cascade_split_lambda").get<float>();
+    if (data.contains("point_shadow_bias"))
+        rs.point_shadow_bias = data.at("point_shadow_bias").get<float>();
+    if (data.contains("point_shadow_slope_bias"))
+        rs.point_shadow_slope_bias = data.at("point_shadow_slope_bias").get<float>();
+    if (data.contains("shadow_pcf_steps"))
+        rs.shadow_pcf_steps = data.at("shadow_pcf_steps").get<int>();
+    if (data.contains("pcss"))
+        rs.pcss = data.at("pcss").get<bool>();
+    if (data.contains("pcss_light_size"))
+        rs.pcss_light_size = data.at("pcss_light_size").get<float>();
+    if (data.contains("pcss_blocker_samples"))
+        rs.pcss_blocker_samples = data.at("pcss_blocker_samples").get<int>();
+    if (data.contains("pcss_pcf_samples"))
+        rs.pcss_pcf_samples = data.at("pcss_pcf_samples").get<int>();
+    if (data.contains("refraction"))
+        rs.refraction = data.at("refraction").get<bool>();
+    if (data.contains("refraction_strength"))
+        rs.refraction_strength = data.at("refraction_strength").get<float>();
+    if (data.contains("refraction_ior"))
+        rs.refraction_ior = data.at("refraction_ior").get<float>();
+}
+
+void warnPostResult(const char* name, const VoidResult& res) {
+    if (!res && res.error().code != ErrorCode::NotFound) {
+        std::cerr << "[Warning] Seno postProcess." << name << ": " << res.error().message << '\n';
+    }
+}
+
+void applyPostProcessSettings(const nlohmann::json& data) {
+    if (data.contains("bloom") && data["bloom"].is_object()) {
+        const auto& b = data["bloom"];
+        if (b.value("enabled", true)) {
+            post::BloomOptions opts;
+            opts.threshold = b.value("threshold", opts.threshold);
+            opts.knee = b.value("knee", opts.knee);
+            opts.intensity = b.value("intensity", opts.intensity);
+            opts.filterRadius = b.value("filterRadius", opts.filterRadius);
+            opts.mipCount = b.value("mipCount", opts.mipCount);
+            warnPostResult("bloom", post::enableBloom(opts));
+        } else {
+            warnPostResult("bloom", post::disableBloom());
+        }
+    }
+    if (data.contains("fxaa") && data["fxaa"].is_object()) {
+        const auto& f = data["fxaa"];
+        if (f.value("enabled", true)) {
+            post::FxaaOptions opts;
+            opts.lumaThreshold = f.value("lumaThreshold", opts.lumaThreshold);
+            opts.relativeThreshold = f.value("relativeThreshold", opts.relativeThreshold);
+            opts.edgeThreshold = f.value("edgeThreshold", opts.edgeThreshold);
+            warnPostResult("fxaa", post::enableFxaa(opts));
+        } else {
+            warnPostResult("fxaa", post::disableFxaa());
+        }
+    }
+    if (data.contains("smaa") && data["smaa"].is_object()) {
+        const auto& s = data["smaa"];
+        if (s.value("enabled", true)) {
+            post::SmaaOptions opts;
+            opts.edgeThreshold = s.value("edgeThreshold", opts.edgeThreshold);
+            opts.maxSearchSteps = s.value("maxSearchSteps", opts.maxSearchSteps);
+            opts.localContrastAdaptation = s.value("localContrastAdaptation", opts.localContrastAdaptation);
+            warnPostResult("smaa", post::enableSmaa(opts));
+        } else {
+            warnPostResult("smaa", post::disableSmaa());
+        }
+    }
+    if (data.contains("godRays") && data["godRays"].is_object()) {
+        const auto& g = data["godRays"];
+        if (g.value("enabled", true)) {
+            post::GodRaysOptions opts;
+            opts.density = g.value("density", opts.density);
+            opts.decay = g.value("decay", opts.decay);
+            opts.weight = g.value("weight", opts.weight);
+            opts.exposure = g.value("exposure", opts.exposure);
+            opts.threshold = g.value("threshold", opts.threshold);
+            warnPostResult("godRays", post::enableGodRays(opts));
+        } else {
+            warnPostResult("godRays", post::disableGodRays());
+        }
+    }
+    if (data.contains("vignette") && data["vignette"].is_object()) {
+        const auto& v = data["vignette"];
+        if (v.value("enabled", true)) {
+            post::VignetteOptions opts;
+            opts.intensity = v.value("intensity", opts.intensity);
+            opts.radius = v.value("radius", opts.radius);
+            opts.softness = v.value("softness", opts.softness);
+            if (v.contains("color")) {
+                opts.color = readVec3(v, "color");
+            }
+            warnPostResult("vignette", post::enableVignette(opts));
+        } else {
+            warnPostResult("vignette", post::disableVignette());
+        }
+    }
 }
 
 std::shared_ptr<Texture> createCubeMapFromHDRTexture(const std::shared_ptr<Texture>& hdrTexture, int size = 512) {
@@ -312,8 +562,13 @@ VoidResult Scene::loadSeno(const std::string& path) {
         file >> scene;
 
         // Reject incompatible documents before discarding the current scene or loading assets.
-        if (!scene.is_object() || !scene.contains("version") || !scene["version"].is_number_integer() || scene["version"] != 10) {
-            return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno requires integer version 10"));
+        if (!scene.is_object() || !scene.contains("version") || !scene["version"].is_number_integer()) {
+            return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno requires integer version (1..11)"));
+        }
+        const int senoVersion = scene["version"].get<int>();
+        if (senoVersion < 1 || senoVersion > 11) {
+            return std::unexpected(
+                make_error(ErrorCode::ParseFailed, "Unsupported Seno version: " + std::to_string(senoVersion) + " (supported: 1..11)"));
         }
         if (scene.contains("objects")) {
             if (!scene["objects"].is_array())
@@ -321,6 +576,10 @@ VoidResult Scene::loadSeno(const std::string& path) {
             for (const auto& object : scene["objects"]) {
                 if (!object.is_object() || (object.contains("name") && !object["name"].is_string()))
                     return std::unexpected(make_error(ErrorCode::ParseFailed, "Seno object entry must be an object with optional string 'name'"));
+                if (senoVersion >= 11 && object.contains("parent") && !object["parent"].is_null() && !object["parent"].is_string() &&
+                    !object["parent"].is_number_integer()) {
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Object 'parent' must be a string name, integer ID, or null"));
+                }
                 if (!object.contains("pivot"))
                     continue;
                 const auto& pivot = object["pivot"];
@@ -344,6 +603,10 @@ VoidResult Scene::loadSeno(const std::string& path) {
 
         bool hasHDRSky = false;
         std::string skyPath;
+        bool hasProbeHDR = false;
+        std::string probeSkyPath;
+        bool hasProbeSolidColor = false;
+        glm::vec3 probeSolidColor(0.0f);
 
         if (scene.contains("sky")) {
             const auto& sky = scene["sky"];
@@ -355,6 +618,19 @@ VoidResult Scene::loadSeno(const std::string& path) {
                 skyPath = resolveAssetPath(sky.value("path", ""));
                 if (skyPath.empty()) {
                     return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid or disallowed sky asset path"));
+                }
+            }
+
+            if (senoVersion >= 11) {
+                if (sky.contains("probePath") && sky["probePath"].is_string()) {
+                    probeSkyPath = resolveAssetPath(sky["probePath"].get<std::string>());
+                    if (probeSkyPath.empty()) {
+                        return std::unexpected(make_error(ErrorCode::InvalidArgument, "Invalid or disallowed sky probePath asset path"));
+                    }
+                    hasProbeHDR = true;
+                } else if (sky.contains("probeColor")) {
+                    probeSolidColor = readVec3(sky, "probeColor");
+                    hasProbeSolidColor = true;
                 }
             }
         }
@@ -511,12 +787,41 @@ VoidResult Scene::loadSeno(const std::string& path) {
                     }
 
                     const float metallic = materialData.value("metallic", 0.0f);
-
                     const float roughness = materialData.value("roughness", 0.5f);
-
                     const float ao = materialData.value("ao", 1.0f);
 
-                    materials.push_back(std::make_shared<PbrMaterial>(shader, albedo, metallic, roughness, ao));
+                    if (senoVersion >= 11) {
+                        const float opacity = materialData.value("opacity", 1.0f);
+                        const float aoStrength = materialData.value("aoStrength", 1.0f);
+                        const bool doubleSided = materialData.value("doubleSided", false);
+
+                        auto loadOptionalTexture = [&](const char* key) -> std::shared_ptr<Texture> {
+                            if (!materialData.contains(key) || !materialData[key].is_string()) {
+                                return nullptr;
+                            }
+                            const std::string texPath = resolveAssetPath(materialData[key].get<std::string>());
+                            if (texPath.empty()) {
+                                throw std::runtime_error(std::string("Invalid or disallowed material texture path for '") + key + "'");
+                            }
+                            auto tex = Texture::fromFile(texPath);
+                            if (!tex || !tex->isValid()) {
+                                throw std::runtime_error(std::string("Failed to load material texture '") + key + "': " + texPath);
+                            }
+                            return tex;
+                        };
+
+                        auto albedoMap = loadOptionalTexture("albedoMap");
+                        auto metallicMap = loadOptionalTexture("metallicMap");
+                        auto roughnessMap = loadOptionalTexture("roughnessMap");
+                        auto aoMap = loadOptionalTexture("aoMap");
+                        auto normalMap = loadOptionalTexture("normalMap");
+
+                        materials.push_back(std::make_shared<PbrMaterial>(shader, albedo, metallic, roughness, ao, std::move(albedoMap),
+                                                                          std::move(metallicMap), std::move(roughnessMap), std::move(aoMap),
+                                                                          std::move(normalMap), opacity, aoStrength, doubleSided));
+                    } else {
+                        materials.push_back(std::make_shared<PbrMaterial>(shader, albedo, metallic, roughness, ao));
+                    }
                 } else {
                     return std::unexpected(make_error(ErrorCode::ParseFailed, "Unknown shader: " + shaderName));
                 }
@@ -620,6 +925,13 @@ VoidResult Scene::loadSeno(const std::string& path) {
         // ------------------------------------------------------------
 
         std::vector<std::pair<std::shared_ptr<Object>, int>> pendingObjects;
+        struct PendingParentRef {
+            std::shared_ptr<Object> child;
+            bool hasName = false;
+            std::string parentName;
+            int parentId = -1;
+        };
+        std::vector<PendingParentRef> pendingParents;
 
         if (scene.contains("objects")) {
             for (const auto& objectData : scene["objects"]) {
@@ -675,6 +987,18 @@ VoidResult Scene::loadSeno(const std::string& path) {
                     id = objectData["id"].get<int>();
                 }
 
+                if (senoVersion >= 11 && objectData.contains("parent") && !objectData["parent"].is_null()) {
+                    PendingParentRef ref;
+                    ref.child = object;
+                    if (objectData["parent"].is_string()) {
+                        ref.hasName = true;
+                        ref.parentName = objectData["parent"].get<std::string>();
+                    } else if (objectData["parent"].is_number_integer()) {
+                        ref.parentId = objectData["parent"].get<int>();
+                    }
+                    pendingParents.push_back(std::move(ref));
+                }
+
                 pendingObjects.emplace_back(object, id);
             }
         }
@@ -707,12 +1031,19 @@ VoidResult Scene::loadSeno(const std::string& path) {
 
                     auto light = std::make_shared<PbrPointLight>(position, color, intensity);
                     light->castsShadow = lightData.value("castsShadow", true);
+                    if (senoVersion >= 11 && lightData.contains("radius")) {
+                        light->radius = lightData.value("radius", 0.0f);
+                    }
 
                     pendingLights.push_back(light);
                 }
 
                 else if (type == "DirLight") {
                     auto light = std::make_shared<DirLight>();
+
+                    if (senoVersion >= 11 && lightData.contains("position")) {
+                        light->position = readVec3(lightData, "position");
+                    }
 
                     if (lightData.contains("color")) {
                         light->color = readVec3(lightData, "color");
@@ -734,6 +1065,11 @@ VoidResult Scene::loadSeno(const std::string& path) {
 
                     if (lightData.contains("rotation")) {
                         light->rotation = readQuat(lightData, "rotation");
+                    } else if (senoVersion >= 11 && lightData.contains("direction")) {
+                        const glm::vec3 dir = readVec3(lightData, "direction");
+                        if (glm::length(dir) > 0.0f) {
+                            light->rotation = lookRotation(dir);
+                        }
                     }
 
                     pendingLights.push_back(light);
@@ -769,6 +1105,8 @@ VoidResult Scene::loadSeno(const std::string& path) {
 
                 if (cameraData.contains("rotation")) {
                     orthoCam->rotation = readQuat(cameraData, "rotation");
+                } else if (senoVersion >= 11 && cameraData.contains("lookAt")) {
+                    orthoCam->lookAtTarget(readVec3(cameraData, "lookAt"));
                 }
 
                 pendingCamera = orthoCam;
@@ -779,6 +1117,8 @@ VoidResult Scene::loadSeno(const std::string& path) {
 
                 if (cameraData.contains("rotation")) {
                     perspCam->rotation = readQuat(cameraData, "rotation");
+                } else if (senoVersion >= 11 && cameraData.contains("lookAt")) {
+                    perspCam->lookAtTarget(readVec3(cameraData, "lookAt"));
                 }
 
                 pendingCamera = perspCam;
@@ -789,6 +1129,8 @@ VoidResult Scene::loadSeno(const std::string& path) {
 
                 if (cameraData.contains("rotation")) {
                     movingCam->rotation = readQuat(cameraData, "rotation");
+                } else if (senoVersion >= 11 && cameraData.contains("lookAt")) {
+                    movingCam->lookAtTarget(readVec3(cameraData, "lookAt"));
                 }
 
                 pendingCamera = movingCam;
@@ -796,6 +1138,82 @@ VoidResult Scene::loadSeno(const std::string& path) {
                 // This used to fall through with a null camera and crash on the next frame.
                 return std::unexpected(make_error(ErrorCode::ParseFailed, "Unknown camera type: " + type));
             }
+        }
+
+        // ------------------------------------------------------------
+        // Reflection Probe & Particles (v11+)
+        // ------------------------------------------------------------
+
+        bool hasReflectionProbe = false;
+        glm::vec3 probePos(0.0f);
+        glm::vec3 probeBoundsMin(-1.0f);
+        glm::vec3 probeBoundsMax(1.0f);
+        int probeResolution = 128;
+
+        if (senoVersion >= 11 && scene.contains("reflectionProbe")) {
+            const auto& rp = scene["reflectionProbe"];
+            if (!rp.is_object()) {
+                return std::unexpected(make_error(ErrorCode::ParseFailed, "'reflectionProbe' must be an object"));
+            }
+            probePos = readVec3(rp, "position");
+            probeBoundsMin = readVec3(rp, "boundsMin");
+            probeBoundsMax = readVec3(rp, "boundsMax");
+            probeResolution = rp.value("resolution", 128);
+            hasReflectionProbe = true;
+        }
+
+        std::vector<std::shared_ptr<ParticleSystem>> pendingParticles;
+        std::vector<std::shared_ptr<GpuParticleSystem>> pendingGpuParticles;
+
+        if (senoVersion >= 11 && scene.contains("particles")) {
+            const auto& particleArray = scene["particles"];
+            if (!particleArray.is_array()) {
+                return std::unexpected(make_error(ErrorCode::ParseFailed, "'particles' must be an array"));
+            }
+            for (const auto& pData : particleArray) {
+                if (!pData.is_object()) {
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Particle entry must be an object"));
+                }
+                const std::string pType = toLowerCopy(pData.value("type", "cpu"));
+                if (pType == "gpu") {
+                    GpuParticleSystemSettings settings;
+                    applyParticleSettings(pData, settings);
+                    if (pData.contains("blendMode")) {
+                        settings.blendMode = parseParticleBlendMode(pData.at("blendMode"));
+                    }
+                    auto sys = std::make_shared<GpuParticleSystem>(settings);
+                    if (pData.contains("origin")) {
+                        sys->setOrigin(readVec3(pData, "origin"));
+                    }
+                    if (pData.contains("seed")) {
+                        sys->seed(pData.at("seed").get<std::uint32_t>());
+                    }
+                    pendingGpuParticles.push_back(std::move(sys));
+                } else if (pType == "cpu") {
+                    ParticleSystemSettings settings;
+                    applyParticleSettings(pData, settings);
+                    auto sys = std::make_shared<ParticleSystem>(settings);
+                    if (pData.contains("origin")) {
+                        sys->setOrigin(readVec3(pData, "origin"));
+                    }
+                    if (pData.contains("seed")) {
+                        sys->seed(pData.at("seed").get<std::uint32_t>());
+                    }
+                    pendingParticles.push_back(std::move(sys));
+                } else {
+                    return std::unexpected(make_error(ErrorCode::ParseFailed, "Unknown particle system type: " + pType));
+                }
+            }
+        }
+
+        // Validate v11 settings / postProcess blocks before committing.
+        const bool hasSettings = senoVersion >= 11 && scene.contains("settings");
+        if (hasSettings && !scene["settings"].is_object()) {
+            return std::unexpected(make_error(ErrorCode::ParseFailed, "'settings' must be an object"));
+        }
+        const bool hasPostProcess = senoVersion >= 11 && scene.contains("postProcess");
+        if (hasPostProcess && !scene["postProcess"].is_object()) {
+            return std::unexpected(make_error(ErrorCode::ParseFailed, "'postProcess' must be an object"));
         }
 
         // Reject invalid or duplicate explicit object IDs before clearing the current scene,
@@ -845,6 +1263,20 @@ VoidResult Scene::loadSeno(const std::string& path) {
             }
         }
 
+        std::shared_ptr<Texture> newProbeCubeMap;
+        if (hasProbeHDR) {
+            const auto probeHdr = Texture::fromHDRFile(probeSkyPath);
+            newProbeCubeMap = createCubeMapFromHDRTexture(probeHdr, 512);
+            if (!newProbeCubeMap || !newProbeCubeMap->isValid()) {
+                return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, "Failed to create probe cubemap from HDR: " + probeSkyPath));
+            }
+        } else if (hasProbeSolidColor) {
+            newProbeCubeMap = Texture::solidCubeMap(probeSolidColor);
+            if (!newProbeCubeMap || !newProbeCubeMap->isValid()) {
+                return std::unexpected(make_error(ErrorCode::OpenGLError, "Failed to create solid color probe cubemap"));
+            }
+        }
+
         clear();
 
         if (hasHDRSky) {
@@ -852,12 +1284,49 @@ VoidResult Scene::loadSeno(const std::string& path) {
             irradianceMap = std::move(newIrradianceMap);
             prefilterMap = std::move(newPrefilterMap);
         }
+        if (newProbeCubeMap) {
+            probeCubeMap = std::move(newProbeCubeMap);
+        }
+        if (hasReflectionProbe) {
+            auto probeRes = setReflectionProbe(probePos, probeBoundsMin, probeBoundsMax, probeResolution);
+            if (!probeRes) {
+                return std::unexpected(probeRes.error());
+            }
+        }
 
+        // Pass 1: register all objects and index them by ID and name for order-independent parent resolution.
+        std::unordered_map<int, std::shared_ptr<Object>> objectsById;
+        std::unordered_map<std::string, std::shared_ptr<Object>> objectsByName;
         for (auto& [object, id] : pendingObjects) {
-            auto reg = objectManager.registerObject(std::move(object), id);
+            objectsById[id] = object;
+            if (!object->getName().empty()) {
+                objectsByName[object->getName()] = object;
+            }
+            auto reg = objectManager.registerObject(object, id);
             if (!reg) {
                 return std::unexpected(reg.error());
             }
+        }
+
+        // Pass 2: resolve parent references regardless of declaration order.
+        for (const auto& ref : pendingParents) {
+            std::shared_ptr<Object> parentObj;
+            if (ref.hasName) {
+                if (auto it = objectsByName.find(ref.parentName); it != objectsByName.end()) {
+                    parentObj = it->second;
+                } else {
+                    std::cerr << "[Warning] Seno object '" << ref.child->getName() << "' references unknown parent name '" << ref.parentName << "'\n";
+                    continue;
+                }
+            } else {
+                if (auto it = objectsById.find(ref.parentId); it != objectsById.end()) {
+                    parentObj = it->second;
+                } else {
+                    std::cerr << "[Warning] Seno object '" << ref.child->getName() << "' references unknown parent ID " << ref.parentId << '\n';
+                    continue;
+                }
+            }
+            ref.child->setParent(parentObj);
         }
 
         for (auto& light : pendingLights) {
@@ -867,8 +1336,22 @@ VoidResult Scene::loadSeno(const std::string& path) {
             }
         }
 
+        for (auto& sys : pendingParticles) {
+            addParticleSystem(std::move(sys));
+        }
+        for (auto& sys : pendingGpuParticles) {
+            addGpuParticleSystem(std::move(sys));
+        }
+
         if (pendingCamera) {
             setCamera(std::move(pendingCamera));
+        }
+
+        if (hasSettings) {
+            applyRuntimeSettings(scene["settings"]);
+        }
+        if (hasPostProcess) {
+            applyPostProcessSettings(scene["postProcess"]);
         }
 
         return {};

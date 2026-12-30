@@ -620,18 +620,57 @@ glm::mat4 Transform::getWorldMatrix() const {
     return cachedWorldMatrix;
 }
 
+glm::mat4 Object::getLocalMatrix() const {
+    return Transform::getWorldMatrix();
+}
+
+bool Object::setParent(std::shared_ptr<Object> newParent) {
+    if (newParent) {
+        if (newParent.get() == this) {
+            std::cerr << "[Warning] Object::setParent rejected self-parenting for '" << name << "'\n";
+            return false;
+        }
+        std::shared_ptr<Object> cursor = newParent;
+        while (cursor) {
+            if (cursor.get() == this) {
+                std::cerr << "[Warning] Object::setParent rejected cyclic parent assignment for '" << name << "'\n";
+                return false;
+            }
+            cursor = cursor->getParent();
+        }
+    }
+
+    if (parent.lock() == newParent) {
+        return true;
+    }
+
+    parent = std::move(newParent);
+    groupTransformDirty = true;
+    return true;
+}
+
+std::shared_ptr<Object> Object::getParent() const {
+    return parent.lock();
+}
+
 std::uint64_t Object::getWorldVersion() const {
     getWorldMatrix();
     return objectWorldVersion;
 }
 
 glm::mat4 Object::getWorldMatrix() const {
-    const glm::mat4 localMatrix = Transform::getWorldMatrix();
+    const glm::mat4 localMatrix = getLocalMatrix();
     const std::uint64_t localVersion = Transform::getTransformVersion();
+    const std::shared_ptr<Object> parentObj = parent.lock();
+    const std::shared_ptr<Object> prevParentObj = cachedParent.lock();
+    const std::uint64_t parentVersion = parentObj ? parentObj->getWorldVersion() : 0;
 
-    if (groupTransformDirty || cachedLocalVersion != localVersion) {
-        cachedObjectWorldMatrix = groupTransform * localMatrix;
+    if (groupTransformDirty || cachedLocalVersion != localVersion || prevParentObj != parentObj || cachedParentVersion != parentVersion) {
+        const glm::mat4 selfMatrix = groupTransform * localMatrix;
+        cachedObjectWorldMatrix = parentObj ? (parentObj->getWorldMatrix() * selfMatrix) : selfMatrix;
         cachedLocalVersion = localVersion;
+        cachedParent = parentObj;
+        cachedParentVersion = parentVersion;
         groupTransformDirty = false;
         ++objectWorldVersion;
     }

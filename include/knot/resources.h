@@ -673,12 +673,20 @@ private:
 /** @brief A transformable scene entity that references a render model. */
 class Object : public Transform {
 public:
-    /** @brief Returns accumulated group transforms * this object's local TRS.
+    /** @brief Returns this object's local TRS (with pivot) matrix, ignoring parent and group transforms. */
+    glm::mat4 getLocalMatrix() const;
+    /** @brief Returns parent world matrix (if valid) * accumulated group transforms * this object's local TRS.
      *  After transformGroup(), position, rotation, scale and pivot describe the
      *  local transform within the accumulated group transform. */
     glm::mat4 getWorldMatrix() const override;
-    /** @brief Returns a version bumped when either the local or group transform changes. */
+    /** @brief Returns a version bumped when the local, group, or any ancestor transform changes. */
     std::uint64_t getWorldVersion() const override;
+    /** @brief Sets the unidirectional parent transform (nullptr detaches to root).
+     *  Rejects self-parenting and cyclic hierarchies with a warning.
+     *  @return true if applied (or already set), false if rejected. */
+    bool setParent(std::shared_ptr<Object> newParent);
+    /** @brief Returns the current parent object, or nullptr if unparented or expired. */
+    std::shared_ptr<Object> getParent() const;
     /** @brief Object-manager ID, or 0 before registration. */
     unsigned int id = 0;
 
@@ -819,6 +827,9 @@ public:
 
 private:
     friend class ObjectManager;
+    std::weak_ptr<Object> parent;
+    mutable std::weak_ptr<Object> cachedParent;
+    mutable std::uint64_t cachedParentVersion = 0;
     glm::mat4 groupTransform{1.0f};
     mutable bool groupTransformDirty = true;
     mutable glm::mat4 cachedObjectWorldMatrix{1.0f};

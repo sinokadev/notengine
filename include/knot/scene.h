@@ -178,9 +178,12 @@ public:
         return reflectionProbe ? &*reflectionProbe : nullptr;
     }
 
-    /** @brief Loads a scene from a Seno JSON file.
+    /** @brief Loads a scene from a Seno JSON file (supports versions up to 11).
      *  Missing or incompatible versions are rejected before clearing the scene.
      *  Relative external assets are resolved against the .seno file's directory.
+     *  v11 adds unidirectional object 'parent' references (name or ID, resolved
+     *  in a second pass), extended PBR material/texture/light/camera/sky fields,
+     *  'reflectionProbe', 'settings', 'postProcess', and 'particles'.
      *  @return Success or a load/parse error. */
     VoidResult loadSeno(const std::string& path);
 

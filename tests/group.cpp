@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 SinokaDev
 
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -225,6 +226,51 @@ int main() {
             // Check ground object properties
             require(ground[0]->groups[0] == "ground", "Assertion failed: ground[0]->groups[0] == \"ground\"");
             require(ground[0]->scale.x == 200.0f, "Assertion failed: ground[0]->scale.x == 200.0f");
+
+            // Seno v11 out-of-order parent linking (child declared before parent, by name and by ID)
+            const std::string v11ParentPath = "/tmp/knot-v11-parent-test.seno";
+            {
+                std::ofstream out(v11ParentPath);
+                out << R"({
+                    "version": 11,
+                    "meshes": [{
+                        "type": "embedded",
+                        "vertices": [
+                            {"position": [0,0,0]}, {"position": [1,0,0]}, {"position": [0,1,0]}
+                        ],
+                        "indices": [0, 1, 2]
+                    }],
+                    "materials": [{ "shader": "pbrShader", "albedo": [1,1,1], "opacity": 0.5, "doubleSided": true, "aoStrength": 0.7 }],
+                    "models": [{ "mesh": 0, "material": 0 }],
+                    "objects": [
+                        { "id": 1, "name": "childByName", "parent": "rootObj", "position": [1, 0, 0], "model": 0 },
+                        { "id": 2, "name": "childById", "parent": 10, "position": [0, 2, 0], "model": 0 },
+                        { "id": 3, "name": "orphan", "parent": "nonExistent", "position": [0, 0, 0], "model": 0 },
+                        { "id": 10, "name": "rootObj", "position": [5, 0, 0], "model": 0 }
+                    ]
+                })";
+            }
+            knot::Scene v11Scene;
+            auto v11Load = v11Scene.loadSeno(v11ParentPath);
+            std::remove(v11ParentPath.c_str());
+            if (!v11Load) {
+                throw std::runtime_error("Seno v11 parent load failed: " + v11Load.error().message);
+            }
+            auto& v11Om = v11Scene.getObjectManager();
+            auto* rootObj = v11Om.getObject(10);
+            auto* childByName = v11Om.getObject(1);
+            auto* childById = v11Om.getObject(2);
+            auto* orphan = v11Om.getObject(3);
+            require(rootObj && childByName && childById && orphan, "Seno v11 objects should all register");
+            require(childByName->getParent().get() == rootObj, "childByName should link to rootObj declared later");
+            require(childById->getParent().get() == rootObj, "childById should link to ID 10 declared later");
+            require(orphan->getParent() == nullptr, "orphan with missing parent should remain root");
+            require(std::abs(childByName->getWorldMatrix()[3][0] - 6.0f) < 1e-4f, "childByName world X should be 5 + 1 = 6");
+            require(std::abs(childById->getWorldMatrix()[3][0] - 5.0f) < 1e-4f && std::abs(childById->getWorldMatrix()[3][1] - 2.0f) < 1e-4f,
+                    "childById world pos should be (5, 2, 0)");
+            auto pbrMat = std::dynamic_pointer_cast<knot::PbrMaterial>(rootObj->getMaterial());
+            require(pbrMat && pbrMat->doubleSided && std::abs(pbrMat->getOpacity() - 0.5f) < 1e-4f && std::abs(pbrMat->aoStrength - 0.7f) < 1e-4f,
+                    "Seno v11 extended PBR material properties mismatch");
         } catch (const std::exception& error) {
             std::cerr << "[FAIL] " << error.what() << '\n';
             exitCode = 1;
