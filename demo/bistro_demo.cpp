@@ -207,9 +207,9 @@ int main(int argc, char** argv) {
     knot::runtime_settings.ssr = true;
     knot::runtime_settings.volumetric_fog = true;
     knot::runtime_settings.profiling = true;
-    // Native resolution: at a UHD framebuffer this renders at 3840x2160.
-    if (const auto scaleResult = knot::Renderer::get().setRenderScale(1.0f); !scaleResult) {
-        std::cerr << "[Warning] Failed to apply native render scale: " << scaleResult.error().message << '\n';
+    // 2x SSAA: render each dimension at twice the framebuffer resolution.
+    if (const auto scaleResult = knot::Renderer::get().setRenderScale(2.0f); !scaleResult) {
+        std::cerr << "[Warning] Failed to apply 2x SSAA render scale: " << scaleResult.error().message << '\n';
     }
 
     if (const auto probeRes = scene.setReflectionProbe({2.0f, 4.0f, -15.0f}, {-30.0f, -2.0f, -55.0f}, {35.0f, 22.0f, 25.0f}, 512); !probeRes) {
@@ -237,11 +237,16 @@ int main(int argc, char** argv) {
     bool lensFlareEnabled = true;
     knot::post::DepthOfFieldOptions dofOptions;
     dofOptions.autoFocus = dofAutoFocus;
+    dofOptions.focusRange = 12.0f;
+    dofOptions.maxBlur = 2.0f;
     (void)knot::post::enableDepthOfField(dofOptions);
     (void)knot::post::enableMotionBlur();
     (void)knot::post::enableLensFlare();
     float sunElevationDeg = 46.0f;
     float sunAzimuthDeg = -139.0f;
+    float renderScale = knot::Renderer::get().getRenderScale();
+    bool renderScalePending = false;
+    bool settingsPanelVisible = true;
     int frameCount = 0;
     int fps = 0;
 
@@ -271,6 +276,9 @@ int main(int argc, char** argv) {
                     paused = !paused;
                     firstMouse = true;
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+                    ev.handled = true;
+                } else if (ev.key == knot::ScanCode::F1) {
+                    settingsPanelVisible = !settingsPanelVisible;
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::O) {
                     knot::runtime_settings.ssao = !knot::runtime_settings.ssao;
@@ -405,10 +413,29 @@ int main(int argc, char** argv) {
         knot::utility::drawText(12, 12,
                                 "[Experimental FBX] Bistro | Objects: " + std::to_string(objectCount) +
                                     " | PointLights: " + std::to_string(pointLightCount) + " | FPS: " + std::to_string(fps));
-        knot::utility::drawText(12, 30, "ESC: Toggle Cursor (click buttons) | WASD/EQ+Shift | 1:Atmo 2:VolFog 3:Grade | F2:Shot");
+        knot::utility::drawText(12, 30,
+                                settingsPanelVisible ? "F1: Hide settings | ESC: Cursor | WASD/EQ+Shift | F2: Shot"
+                                                     : "F1: Show settings | ESC: Cursor | WASD/EQ+Shift | F2: Shot");
+
+        if (renderScalePending && glfwGetMouseButton(windowHandle, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
+            if (const auto scaleResult = knot::Renderer::get().setRenderScale(renderScale); !scaleResult) {
+                renderScale = knot::Renderer::get().getRenderScale();
+                std::cerr << "[Warning] Failed to update render scale: " << scaleResult.error().message << '\n';
+            }
+            renderScalePending = false;
+        }
+        if (!settingsPanelVisible) {
+            return;
+        }
 
         // --- Left column: Sliders & Tonemap ---
         int y = 54;
+        knot::utility::drawText(12, y, "Render Scale: " + std::to_string(renderScale) + "x (2x = 4x pixels)");
+        if (knot::utility::drawSlider(windowHandle, 12, y + 18, 192, renderScale, 0.5f, 2.0f)) {
+            renderScalePending = true;
+        }
+        y += 42;
+
         knot::utility::drawText(12, y, "Sky IBL: " + std::to_string(knot::runtime_settings.sky_ibl_intensity));
         knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.sky_ibl_intensity, 0.0f, 5.0f);
         y += 42;
@@ -465,9 +492,8 @@ int main(int argc, char** argv) {
         if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("DOF", dofEnabled))) {
             dofEnabled = !dofEnabled;
             if (dofEnabled) {
-                knot::post::DepthOfFieldOptions opts;
-                opts.autoFocus = dofAutoFocus;
-                (void)knot::post::enableDepthOfField(opts);
+                dofOptions.autoFocus = dofAutoFocus;
+                (void)knot::post::enableDepthOfField(dofOptions);
             } else {
                 (void)knot::post::disableDepthOfField();
             }
@@ -476,12 +502,21 @@ int main(int argc, char** argv) {
         if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("DOF Auto", dofAutoFocus))) {
             dofAutoFocus = !dofAutoFocus;
             if (dofEnabled) {
-                knot::post::DepthOfFieldOptions opts;
-                opts.autoFocus = dofAutoFocus;
-                (void)knot::post::enableDepthOfField(opts);
+                dofOptions.autoFocus = dofAutoFocus;
+                (void)knot::post::enableDepthOfField(dofOptions);
             }
         }
-        by += rowStep;
+        by += rowStep + 2;
+        knot::utility::drawText(col1, by, "DOF Max Blur: " + std::to_string(dofOptions.maxBlur) + " px");
+        bool dofOptionsChanged = knot::utility::drawSlider(windowHandle, col1, by + 18, 192, dofOptions.maxBlur, 0.0f, 6.0f);
+        by += 42;
+        knot::utility::drawText(col1, by, "DOF Focus Range: " + std::to_string(dofOptions.focusRange) + " m");
+        dofOptionsChanged |= knot::utility::drawSlider(windowHandle, col1, by + 18, 192, dofOptions.focusRange, 2.0f, 24.0f);
+        if (dofOptionsChanged && dofEnabled) {
+            dofOptions.autoFocus = dofAutoFocus;
+            (void)knot::post::enableDepthOfField(dofOptions);
+        }
+        by += 42;
         if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("MotionBlur", motionBlurEnabled))) {
             motionBlurEnabled = !motionBlurEnabled;
             if (motionBlurEnabled) {
