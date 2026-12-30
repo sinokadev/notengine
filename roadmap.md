@@ -260,7 +260,3 @@
 - [x] `loadEXRTexture()`에서 `width <= 0 || height <= 0` 검증 및 `dw.min.y * width` 64-bit 오프셋 연산 적용
 - [x] `Shader::uniformLocation()`에서 무효 셰이더(`!valid || shaderProgram == 0`) 조기 반환 처리
 - [x] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지
-
-### 계획되지 않음
-- [ ] AABB/콜라이더 (게임 개발자가 직접 구현, script/AABB.cpp 참고)
-- [ ] 물리엔진 연동 (게임 개발자가 직접 구현, script/physics_scene_demo.cpp 참고)
