@@ -94,11 +94,10 @@ float receiverPlaneDepthOffset(vec2 dz_duv, vec2 sampleOffset, float bias) {
 }
 
 // Blocker search: returns average blocker depth, or -1.0 if no blocker was found
-int getDirCascade() {
+int getDirCascade(float viewDistance) {
     if (!csmEnabled)
         return 0;
     int cascade = 0;
-    float viewDistance = -((csmViewMatrix * vec4(FragPos, 1.0)).z);
     int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
     for (int i = 0; i < cascadeCount - 1; ++i) {
         if (viewDistance > dirShadowCascadeSplits[i])
@@ -107,37 +106,32 @@ int getDirCascade() {
     return cascade;
 }
 
-float findBlocker(int cascade, vec2 uv, float currentDepth, vec2 dz_duv, float bias, float searchRadius, int sampleCount, float randomAngle,
-                   ivec2 mapSize) {
+const float kPCSSGoldenCos = -0.73736888; // cos(2.39996323)
+const float kPCSSGoldenSin = 0.67549029;  // sin(2.39996323)
+
+float sampleShadowDepthRaw(float layer, vec2 uv) {
+    return csmEnabled ? texture(csmShadowMapRaw, vec3(uv, layer)).r : texture(legacyShadowMapRaw, uv).r;
+}
+
+float findBlocker(float layer, vec2 uv, float currentDepth, vec2 dz_duv, float bias, float searchRadius, int sampleCount, vec2 baseDir) {
     int blockerCount = 0;
     float blockerSum = 0.0;
 
-    const float goldenAngle = 2.39996323;
-    float cosRot = cos(randomAngle);
-    float sinRot = sin(randomAngle);
-    float cosStep = cos(goldenAngle);
-    float sinStep = sin(goldenAngle);
-    float cosA = 1.0;
-    float sinA = 0.0;
+    float invSamples = 1.0 / float(sampleCount);
+    float rSq = 0.5 * invSamples;
+    vec2 dir = baseDir;
 
+    // Raw shadow views use GL_NEAREST + GL_CLAMP_TO_BORDER (1.0), so out-of-bounds
+    // taps naturally return 1.0 and never satisfy (blockerDepth < expectedDepth - bias)
+    // without per-tap branches, float-to-int conversions, or coordinate clamps.
     for (int i = 0; i < sampleCount; ++i) {
-        float r = sqrt((float(i) + 0.5) / float(sampleCount));
-        vec2 dir = vec2(cosA * cosRot - sinA * sinRot, sinA * cosRot + cosA * sinRot);
+        float r = sqrt(rSq);
+        rSq += invSamples;
         vec2 offset = dir * (r * searchRadius);
 
-        // Advance golden-angle rotation by a fixed step (no per-sample trig).
-        float nextCosA = cosA * cosStep - sinA * sinStep;
-        float nextSinA = sinA * cosStep + cosA * sinStep;
-        cosA = nextCosA;
-        sinA = nextSinA;
+        dir = vec2(dir.x * kPCSSGoldenCos - dir.y * kPCSSGoldenSin, dir.x * kPCSSGoldenSin + dir.y * kPCSSGoldenCos);
 
-        vec2 sampleUV = uv + offset;
-        if (any(lessThan(sampleUV, vec2(0.0))) || any(greaterThan(sampleUV, vec2(1.0))))
-            continue;
-
-        ivec2 texelCoord = clamp(ivec2(sampleUV * vec2(mapSize)), ivec2(0), mapSize - 1);
-        float blockerDepth =
-            csmEnabled ? texelFetch(csmShadowMapRaw, ivec3(texelCoord, cascade), 0).r : texelFetch(legacyShadowMapRaw, texelCoord, 0).r;
+        float blockerDepth = sampleShadowDepthRaw(layer, uv + offset);
         float expectedDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias);
 
         if (blockerDepth < expectedDepth - bias) {
@@ -156,13 +150,9 @@ float findBlocker(int cascade, vec2 uv, float currentDepth, vec2 dz_duv, float b
 
 // PCSS performs its own disk integration. Compare one depth texel per tap so
 // the shadow-map's GL_LINEAR comparison filter does not blur every tap first.
-float sampleShadowDepthNearest(int cascade, vec2 uv, float receiverDepth, ivec2 mapSize) {
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
-        return 1.0;
-
-    ivec2 texelCoord = clamp(ivec2(uv * vec2(mapSize)), ivec2(0), mapSize - 1);
-    float storedDepth = csmEnabled ? texelFetch(csmShadowMapRaw, ivec3(texelCoord, cascade), 0).r : texelFetch(legacyShadowMapRaw, texelCoord, 0).r;
-    return receiverDepth <= storedDepth ? 1.0 : 0.0;
+// Raw views use GL_NEAREST + GL_CLAMP_TO_BORDER (1.0), returning lit outside [0, 1].
+float sampleShadowDepthNearest(float layer, vec2 uv, float receiverDepth) {
+    return receiverDepth <= sampleShadowDepthRaw(layer, uv) ? 1.0 : 0.0;
 }
 
 vec3 projectDirShadowCoords(int cascade) {
@@ -202,7 +192,9 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     }
 
     // --- PCSS (Percentage-Closer Soft Shadows) ---
+    float layer = float(cascade);
     float randomAngle = interleavedGradientNoise(gl_FragCoord.xy) * 6.28318530718;
+    vec2 baseDir = vec2(cos(randomAngle), sin(randomAngle));
 
     // Step 1: Blocker Search across the light source footprint.
     int blockerSamples = clamp(pcssBlockerSamples, 4, 64);
@@ -215,11 +207,10 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
 
     float searchRadiusWorld = lightWorldSize * max(receiverDistance - cascadeNear, 0.0) / max(receiverDistance, 0.001);
     float searchRadius = searchRadiusWorld / cascadeWidth;
-    // Keep search compact to reduce cache misses (0.5 covered large map regions); 0.1 preserves local penumbra.
-    float maxSearchRadius = 0.1;
+    // Keep search and penumbra compact to preserve L1/L2 shadow-map cache locality.
+    const float maxSearchRadius = 0.1;
     searchRadius = clamp(searchRadius, min(texelSize.x * 0.5, maxSearchRadius), maxSearchRadius);
-    float avgBlockerDepth =
-        findBlocker(cascade, projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, randomAngle, mapSize);
+    float avgBlockerDepth = findBlocker(layer, projCoords.xy, currentDepth, dz_duv, bias, searchRadius, blockerSamples, baseDir);
 
     // No occluder found -> fully lit
     if (avgBlockerDepth < 0.0)
@@ -228,11 +219,10 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     // Step 2: Penumbra Estimation (Fernando PCSS formula)
     float blockerDistance = cascadeNear + avgBlockerDepth * depthRange;
     float penumbraWorld = lightWorldSize * max(receiverDistance - blockerDistance, 0.0) / max(blockerDistance, 0.001);
-    float penumbraRadius = penumbraWorld / cascadeWidth;
-    penumbraRadius = clamp(penumbraRadius, 0.0, 0.5);
+    float penumbraRadius = clamp(penumbraWorld / cascadeWidth, 0.0, maxSearchRadius);
 
     if (penumbraRadius <= texelSize.x * 0.5) {
-        float centerDepth = sampleShadowDepthNearest(cascade, projCoords.xy, currentDepth - bias, mapSize);
+        float centerDepth = sampleShadowDepthNearest(layer, projCoords.xy, currentDepth - bias);
         return 1.0 - centerDepth;
     }
 
@@ -240,34 +230,28 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     float shadow = 0.0;
     int pcfSamples = clamp(pcssPCFSamples, 4, 64);
 
-    const float goldenAngle = 2.39996323;
-    float cosRot = cos(randomAngle);
-    float sinRot = sin(randomAngle);
-    float cosStep = cos(goldenAngle);
-    float sinStep = sin(goldenAngle);
-    float cosA = 1.0;
-    float sinA = 0.0;
+    float invSamples = 1.0 / float(pcfSamples);
+    float rSq = 0.5 * invSamples;
+    vec2 dir = baseDir;
 
     for (int i = 0; i < pcfSamples; ++i) {
-        float r = sqrt((float(i) + 0.5) / float(pcfSamples));
-        vec2 dir = vec2(cosA * cosRot - sinA * sinRot, sinA * cosRot + cosA * sinRot);
+        float r = sqrt(rSq);
+        rSq += invSamples;
         vec2 offset = dir * (r * penumbraRadius);
 
-        float nextCosA = cosA * cosStep - sinA * sinStep;
-        float nextSinA = sinA * cosStep + cosA * sinStep;
-        cosA = nextCosA;
-        sinA = nextSinA;
+        dir = vec2(dir.x * kPCSSGoldenCos - dir.y * kPCSSGoldenSin, dir.x * kPCSSGoldenSin + dir.y * kPCSSGoldenCos);
 
         float receiverDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias) - bias;
-        float lightFactor = sampleShadowDepthNearest(cascade, projCoords.xy + offset, receiverDepth, mapSize);
+        float lightFactor = sampleShadowDepthNearest(layer, projCoords.xy + offset, receiverDepth);
         shadow += (1.0 - lightFactor);
     }
 
-    return shadow / float(pcfSamples);
+    return shadow * invSamples;
 }
 
 float calcDirShadow(vec3 normal, vec3 lightDir) {
-    int cascade = csmEnabled ? getDirCascade() : 0;
+    float viewDistance = csmEnabled ? -((csmViewMatrix * vec4(FragPos, 1.0)).z) : 0.0;
+    int cascade = getDirCascade(viewDistance);
     vec3 projCoords = projectDirShadowCoords(cascade);
     vec2 dz_duv = getReceiverPlaneDepthBias(projCoords);
 
@@ -275,7 +259,6 @@ float calcDirShadow(vec3 normal, vec3 lightDir) {
 
     int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
     if (csmEnabled && cascade + 1 < cascadeCount) {
-        float viewDistance = -((csmViewMatrix * vec4(FragPos, 1.0)).z);
         float nearSplit = (cascade == 0) ? 0.0 : dirShadowCascadeSplits[cascade - 1];
         float farSplit = dirShadowCascadeSplits[cascade];
         float blendBand = max((farSplit - nearSplit) * 0.1, 0.001);

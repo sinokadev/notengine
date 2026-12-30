@@ -282,11 +282,11 @@ struct RuntimeSettings {
 
     /** @brief Number of samples used during PCSS blocker search; clamped to [4, 64].
      *  @details Applied next frame via shader uniform; fragment cost scales linearly with sample count. */
-    int pcss_blocker_samples = 32;
+    int pcss_blocker_samples = 16;
 
     /** @brief Number of samples used during PCSS PCF filtering; clamped to [4, 64].
      *  @details Applied next frame via shader uniform; fragment cost scales linearly with sample count. */
-    int pcss_pcf_samples = 64;
+    int pcss_pcf_samples = 32;
 
     /** @brief Enables the screen-space refraction pass for translucent PBR materials (e.g., glass).
      *  @details Applied next frame; when disabled, translucent materials fall back to standard alpha blending. */
