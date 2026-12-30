@@ -43,9 +43,21 @@ void writeU32(std::ostream& stream, uint32_t value) {
         stream.put(static_cast<char>((value >> (i * 8)) & 255));
 }
 
+struct ScopedSourceRoot {
+    std::string previous = knot::getSourceRoot();
+    explicit ScopedSourceRoot(const std::string& next) {
+        knot::setSourceRoot(next);
+    }
+    ~ScopedSourceRoot() {
+        knot::setSourceRoot(previous);
+    }
+};
+
 void runTests() {
     Fixtures fixtures;
-    const fs::path assets = fs::path(knot::getSourceRoot()) / "assets";
+    const std::string originalSourceRoot = knot::getSourceRoot();
+    const fs::path assets = fs::path(originalSourceRoot) / "assets";
+    ScopedSourceRoot fixtureRoot(fixtures.directory.string());
     const fs::path cubeDir = assets / "Cube/glTF";
     Json cube;
     std::ifstream(cubeDir / "Cube.gltf") >> cube;
@@ -137,7 +149,13 @@ void runTests() {
                     {"objects", Json::array({{{"model", 0}}, {{"model", 0}, {"position", {3, 0, 0}}}})}};
     };
     for (const auto& path : {std::string("cube.GLTF"), std::string("cube.glb"), std::string("{assetRoot}/assets/Cube/glTF/Cube.gltf")}) {
-        require(static_cast<bool>(scene.loadSeno(fixtures.write("valid.seno", document(path)).string())), "glTF/GLB Seno load failed");
+        const bool usesAssetRoot = path.rfind("{assetRoot}", 0) == 0;
+        if (usesAssetRoot)
+            knot::setSourceRoot(originalSourceRoot);
+        const auto loadResult = scene.loadSeno(fixtures.write("valid.seno", document(path)).string());
+        if (usesAssetRoot)
+            knot::setSourceRoot(fixtures.directory.string());
+        require(static_cast<bool>(loadResult), "glTF/GLB Seno load failed");
         const auto& objects = scene.getObjectManager().getObjects();
         require(objects.size() == 2, "object instances missing");
         require(objects.front()->model == objects.back()->model, "model sharing lost");
@@ -174,7 +192,9 @@ void runTests() {
     legacy["models"].push_back({{"submeshes", Json::array({{{"mesh", 0}, {"material", 0}}})}});
     legacy["objects"].push_back({{"model", 1}});
     legacy["objects"].push_back({{"model", 2}});
+    knot::setSourceRoot(originalSourceRoot);
     require(static_cast<bool>(scene.loadSeno(fixtures.write("legacy.seno", legacy).string())), "existing Seno model formats regressed");
+    knot::setSourceRoot(fixtures.directory.string());
     require(scene.getObjectManager().getObjects().size() == 4, "legacy objects missing");
     require(glGetError() == GL_NO_ERROR, "OpenGL error during model loading");
 }

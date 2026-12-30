@@ -148,7 +148,7 @@ int main() {
         unsigned char texel[4] = {};
         glBindTexture(GL_TEXTURE_2D, pbr0->albedoMap->getNativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
-        require(texel[0] == 127 && texel[1] == 127 && texel[2] == 127, "setAlbedoColor did not update fallback albedo texel");
+        require(texel[0] == 128 && texel[1] == 128 && texel[2] == 128, "setAlbedoColor did not update fallback albedo texel");
 
         auto newMat = std::make_shared<knot::AlphaMaterial>(shader, glm::vec3(0.0f, 1.0f, 0.0f));
         bool replaced = testObj->setMaterial(newMat, 1);

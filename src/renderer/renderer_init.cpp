@@ -143,7 +143,9 @@ VoidResult Renderer::initGeometry() {
     renderer_detail::setObjectLabel(GL_BUFFER, lightSSBO, "PointLightSSBO");
 
     glGenBuffers(1, &instanceVBO);
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
     renderer_detail::setObjectLabel(GL_BUFFER, instanceVBO, "InstanceVBO");
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     skyboxMesh = createCube();
 
@@ -238,7 +240,6 @@ VoidResult Renderer::initShaders() {
 VoidResult Renderer::initShadowTargets() {
     // Shadow Map
     glGenFramebuffers(1, &depthMapFBO);
-    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, depthMapFBO, "DirShadowFBO");
 
     // Directional shadow cascades are stored in a depth texture array.
     glGenTextures(1, &depthMap);
@@ -300,6 +301,7 @@ VoidResult Renderer::initShadowTargets() {
 
     // Attach the depth array and validate the shadow framebuffer.
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    renderer_detail::setObjectLabel(GL_FRAMEBUFFER, depthMapFBO, "DirShadowFBO");
 
     glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, 0);
 
@@ -317,8 +319,12 @@ VoidResult Renderer::initShadowTargets() {
 
     glGenFramebuffers(1, &pointDepthFBO);
     glGenTextures(1, &pointDepthMap);
+    glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBO);
     renderer_detail::setObjectLabel(GL_FRAMEBUFFER, pointDepthFBO, "PointShadowFBO");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, pointDepthMap);
     renderer_detail::setObjectLabel(GL_TEXTURE, pointDepthMap, "PointShadowCubeArray");
+    glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, 0);
     glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxArrayTextureLayers);
 
     return {};
