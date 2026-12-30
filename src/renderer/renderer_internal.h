@@ -240,9 +240,39 @@ inline float sanitizeAtLeast(float value, float minimum, float fallback) {
     return std::isfinite(value) ? std::max(minimum, value) : fallback;
 }
 
+inline bool isMaterialDoubleSided(const std::shared_ptr<Material>& material) {
+    const auto* pbrMaterial = dynamic_cast<const PbrMaterial*>(material.get());
+    return pbrMaterial && pbrMaterial->doubleSided;
+}
+
+inline void setCullFaceTracked(bool doubleSided, bool& currentCullEnabled) {
+    const bool wantEnabled = !doubleSided;
+    if (wantEnabled == currentCullEnabled) {
+        return;
+    }
+    if (wantEnabled) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    currentCullEnabled = wantEnabled;
+}
+
+inline void restoreCullFaceTracked(bool& currentCullEnabled, bool targetEnabled) {
+    if (currentCullEnabled == targetEnabled) {
+        return;
+    }
+    if (targetEnabled) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    currentCullEnabled = targetEnabled;
+}
+
 inline bool setMaterialCullState(const std::shared_ptr<Material>& material) {
     const bool wasEnabled = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
-    const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(material);
+    const auto* pbrMaterial = dynamic_cast<const PbrMaterial*>(material.get());
 
     if (pbrMaterial && pbrMaterial->doubleSided) {
         glDisable(GL_CULL_FACE);

@@ -629,6 +629,116 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
     glDepthMask(GL_TRUE);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    bool cullEnabled = true;
+
+    struct ShaderFastLocs {
+        int model = -1;
+        int normalMatrix = -1;
+        int isInstanced = -1;
+        int alphaPass = -1;
+        int albedoMapIsLinear = -1;
+        int aoStrength = -1;
+        int materialOpacity = -1;
+        int albedoMap = -1;
+        int metallicMap = -1;
+        int roughnessMap = -1;
+        int aoMap = -1;
+        int normalMap = -1;
+        int isInstancedState = -1;
+        bool initialized = false;
+    };
+    std::unordered_map<unsigned int, ShaderFastLocs> shaderLocCache;
+    unsigned int boundProgram = 0;
+
+    auto getShaderLocs = [&](const std::shared_ptr<Shader>& shader) -> ShaderFastLocs& {
+        auto& locs = shaderLocCache[shader->getShaderProgram()];
+        if (!locs.initialized) {
+            locs.model = shader->getUniformLocation("model");
+            locs.normalMatrix = shader->getUniformLocation("normalMatrix");
+            locs.isInstanced = shader->getUniformLocation("isInstanced");
+            locs.alphaPass = shader->getUniformLocation("alphaPass");
+            locs.albedoMapIsLinear = shader->getUniformLocation("albedoMapIsLinear");
+            locs.aoStrength = shader->getUniformLocation("aoStrength");
+            locs.materialOpacity = shader->getUniformLocation("materialOpacity");
+            locs.albedoMap = shader->getUniformLocation("material.albedoMap");
+            locs.metallicMap = shader->getUniformLocation("material.metallicMap");
+            locs.roughnessMap = shader->getUniformLocation("material.roughnessMap");
+            locs.aoMap = shader->getUniformLocation("material.aoMap");
+            locs.normalMap = shader->getUniformLocation("material.normalMap");
+            locs.initialized = true;
+        }
+        return locs;
+    };
+
+    auto bindMaterialFast = [&](const std::shared_ptr<Material>& material, const std::shared_ptr<Shader>& shader, bool isDeformedVariant,
+                                const ShaderFastLocs& locs) {
+        const auto* pbr = dynamic_cast<const PbrMaterial*>(material.get());
+        if (pbr && !material->hasCustomBindings()) {
+            const unsigned int program = shader->getShaderProgram();
+            if (boundProgram != program) {
+                shader->use();
+                boundProgram = program;
+            }
+            if (pbr->albedoMap && pbr->albedoMap->isValid()) {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, pbr->albedoMap->getNativeHandle());
+                if (locs.albedoMap >= 0) {
+                    glUniform1i(locs.albedoMap, 0);
+                }
+            }
+            if (locs.albedoMapIsLinear >= 0) {
+                glUniform1i(locs.albedoMapIsLinear, pbr->isAlbedoMapLinear() ? 1 : 0);
+            }
+            if (pbr->metallicMap && pbr->metallicMap->isValid()) {
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, pbr->metallicMap->getNativeHandle());
+                if (locs.metallicMap >= 0) {
+                    glUniform1i(locs.metallicMap, 1);
+                }
+            }
+            if (pbr->roughnessMap && pbr->roughnessMap->isValid()) {
+                glActiveTexture(GL_TEXTURE2);
+                glBindTexture(GL_TEXTURE_2D, pbr->roughnessMap->getNativeHandle());
+                if (locs.roughnessMap >= 0) {
+                    glUniform1i(locs.roughnessMap, 2);
+                }
+            }
+            if (pbr->aoMap && pbr->aoMap->isValid()) {
+                glActiveTexture(GL_TEXTURE3);
+                glBindTexture(GL_TEXTURE_2D, pbr->aoMap->getNativeHandle());
+                if (locs.aoMap >= 0) {
+                    glUniform1i(locs.aoMap, 3);
+                }
+            }
+            if (locs.aoStrength >= 0) {
+                glUniform1f(locs.aoStrength, pbr->aoStrength);
+            }
+            if (pbr->normalMap && pbr->normalMap->isValid()) {
+                glActiveTexture(GL_TEXTURE4);
+                glBindTexture(GL_TEXTURE_2D, pbr->normalMap->getNativeHandle());
+                if (locs.normalMap >= 0) {
+                    glUniform1i(locs.normalMap, 4);
+                }
+            }
+            if (locs.materialOpacity >= 0) {
+                glUniform1f(locs.materialOpacity, pbr->getOpacity());
+            }
+            return pbr->doubleSided;
+        }
+
+        const unsigned int program = shader->getShaderProgram();
+        boundProgram = program;
+        if (isDeformedVariant) {
+            shader->use();
+            material->bindWithShader(shader);
+        } else {
+            shader->use();
+            material->bind();
+        }
+        return pbr && pbr->doubleSided;
+    };
 
     // Draw opaque fragments first and collect translucent submesh instances.
     for (const auto& [modelKey, instances] : instanceGroups) {
@@ -650,35 +760,121 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
             const auto& deformer = subMesh.material->getVertexDeformer();
             auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
+            const unsigned int program = shader->getShaderProgram();
 
-            if (preparedShaders.insert(shader->getShaderProgram()).second) {
+            if (preparedShaders.insert(program).second) {
                 setupSceneUniforms(shader);
+                uploadCameraAndFrameUniforms(shader, camera, aspectRatio, false, captureRadiance);
+                boundProgram = program;
 
-                const bool supportsAlphaPass = shader->hasUniform("alphaPass");
-                alphaShaders[shader->getShaderProgram()] = supportsAlphaPass;
-                shader->set("alphaPass", 1);
+                auto& locs = getShaderLocs(shader);
+                const bool supportsAlphaPass = (locs.alphaPass >= 0);
+                alphaShaders[program] = supportsAlphaPass;
+                if (locs.alphaPass >= 0) {
+                    glUniform1i(locs.alphaPass, 1);
+                }
             }
 
             // Custom shaders without the pass uniform are drawn only once.
-            if (subMesh.mesh && subMesh.mesh->isReady() && alphaShaders[shader->getShaderProgram()]) {
-                for (const auto& inst : instances) {
-                    const auto center = view * inst.worldMatrix * glm::vec4(subMesh.mesh->boundsCenter, 1.0f);
-                    translucentDraws.push_back({&subMesh, inst.worldMatrix, -center.z});
+            // Guaranteed-opaque fallback PBR materials (solid 1x1 albedo, opacity >= 1) never emit translucent fragments.
+            if (subMesh.mesh && subMesh.mesh->isReady() && alphaShaders[program]) {
+                const auto* pbr = dynamic_cast<const PbrMaterial*>(subMesh.material.get());
+                const bool guaranteedOpaque = pbr && pbr->getOpacity() >= 1.0f && pbr->isAlbedoMapLinear();
+                if (!guaranteedOpaque) {
+                    for (const auto& inst : instances) {
+                        const auto center = view * inst.worldMatrix * glm::vec4(subMesh.mesh->boundsCenter, 1.0f);
+                        translucentDraws.push_back({&subMesh, inst.worldMatrix, -center.z});
+                    }
                 }
             }
         }
 
         // Use instancing for larger groups; draw smaller groups individually.
         if (instances.size() >= getEngineConfig().renderer_instance_threshold) {
-            renderInstanced(model, instances, camera, aspectRatio, captureRadiance);
-        } else {
+            instanceDataScratch.clear();
+            instanceDataScratch.reserve(instances.size());
             for (const auto& inst : instances) {
-                renderObject(inst, camera, aspectRatio, captureRadiance);
+                instanceDataScratch.push_back({inst.worldMatrix});
+            }
+
+            glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+            glBufferData(GL_ARRAY_BUFFER, instanceDataScratch.size() * sizeof(InstanceData), instanceDataScratch.data(), GL_STREAM_DRAW);
+
+            for (const auto& subMesh : model->subMeshes) {
+                if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady()) {
+                    continue;
+                }
+                auto baseShader = subMesh.material->getShader();
+                if (!baseShader || !baseShader->isValid()) {
+                    continue;
+                }
+                const auto& deformer = subMesh.material->getVertexDeformer();
+                auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
+                const bool isDeformedVariant = (shader != baseShader);
+                auto& locs = getShaderLocs(shader);
+
+                const bool doubleSided = bindMaterialFast(subMesh.material, shader, isDeformedVariant, locs);
+                if (isDeformedVariant && deformer && deformer->bind) {
+                    deformer->bind(*shader);
+                }
+                renderer_detail::setCullFaceTracked(doubleSided, cullEnabled);
+
+                if (locs.isInstancedState != 1) {
+                    if (locs.isInstanced >= 0) {
+                        glUniform1i(locs.isInstanced, 1);
+                    }
+                    locs.isInstancedState = 1;
+                }
+
+                subMesh.mesh->setupInstanceAttributes(instanceVBO);
+                glBindVertexArray(subMesh.mesh->vao);
+                glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr,
+                                        static_cast<GLsizei>(instanceDataScratch.size()));
+            }
+        } else {
+            for (const auto& subMesh : model->subMeshes) {
+                if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady()) {
+                    continue;
+                }
+                auto baseShader = subMesh.material->getShader();
+                if (!baseShader || !baseShader->isValid()) {
+                    continue;
+                }
+                const auto& deformer = subMesh.material->getVertexDeformer();
+                auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
+                const bool isDeformedVariant = (shader != baseShader);
+                auto& locs = getShaderLocs(shader);
+
+                const bool doubleSided = bindMaterialFast(subMesh.material, shader, isDeformedVariant, locs);
+                if (isDeformedVariant && deformer && deformer->bind) {
+                    deformer->bind(*shader);
+                }
+                renderer_detail::setCullFaceTracked(doubleSided, cullEnabled);
+
+                if (locs.isInstancedState != 0) {
+                    if (locs.isInstanced >= 0) {
+                        glUniform1i(locs.isInstanced, 0);
+                    }
+                    locs.isInstancedState = 0;
+                }
+
+                glBindVertexArray(subMesh.mesh->vao);
+                for (const auto& inst : instances) {
+                    if (locs.model >= 0) {
+                        glUniformMatrix4fv(locs.model, 1, GL_FALSE, &inst.worldMatrix[0][0]);
+                    }
+                    if (locs.normalMatrix >= 0) {
+                        const glm::mat3 normalMat(glm::transpose(glm::inverse(inst.worldMatrix)));
+                        glUniformMatrix3fv(locs.normalMatrix, 1, GL_FALSE, &normalMat[0][0]);
+                    }
+                    glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+                }
             }
         }
     }
 
     if (ssgiRadiancePass) {
+        renderer_detail::restoreCullFaceTracked(cullEnabled, true);
         glBindVertexArray(0);
         glDepthMask(GL_TRUE);
         return;
@@ -736,15 +932,17 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
     const float refractionStrength = sanitizeNonNegative(runtime_settings.refraction_strength, 0.04f);
     const float refractionIOR = sanitizeAtLeast(runtime_settings.refraction_ior, 1.0f, 1.52f);
 
+    std::unordered_set<unsigned int> alphaPassShadersTouched;
     for (const auto& draw : translucentDraws) {
         const auto& subMesh = *draw.subMesh;
         const auto* pbr = dynamic_cast<const PbrMaterial*>(subMesh.material.get());
         const bool drawWithRefraction = useRefraction && pbr && pbr->getOpacity() < 1.0f;
 
-        const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+        renderer_detail::setCullFaceTracked(pbr && pbr->doubleSided, cullEnabled);
         if (drawWithRefraction) {
             glDisable(GL_BLEND);
             refractionShader->use();
+            boundProgram = refractionShader->getShaderProgram();
 
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, pbr->albedoMap ? pbr->albedoMap->getNativeHandle() : 0u);
@@ -793,22 +991,48 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
-            auto shader = subMesh.material->getShader();
-            subMesh.material->bind();
+            auto baseShader = subMesh.material->getShader();
+            const auto& deformer = subMesh.material->getVertexDeformer();
+            auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
+            const bool isDeformedVariant = (shader != baseShader);
+            const unsigned int program = shader->getShaderProgram();
+            auto& locs = getShaderLocs(shader);
 
-            shader->set("alphaPass", 2);
-            uploadCameraAndFrameUniforms(shader, camera, aspectRatio, false, captureRadiance, &draw.worldMatrix);
+            bindMaterialFast(subMesh.material, shader, isDeformedVariant, locs);
+            if (isDeformedVariant && deformer && deformer->bind) {
+                deformer->bind(*shader);
+            }
+            if (alphaPassShadersTouched.insert(program).second && locs.alphaPass >= 0) {
+                glUniform1i(locs.alphaPass, 2);
+            }
+            if (locs.isInstancedState != 0) {
+                if (locs.isInstanced >= 0) {
+                    glUniform1i(locs.isInstanced, 0);
+                }
+                locs.isInstancedState = 0;
+            }
+            if (locs.model >= 0) {
+                glUniformMatrix4fv(locs.model, 1, GL_FALSE, &draw.worldMatrix[0][0]);
+            }
+            if (locs.normalMatrix >= 0) {
+                const glm::mat3 normalMat(glm::transpose(glm::inverse(draw.worldMatrix)));
+                glUniformMatrix3fv(locs.normalMatrix, 1, GL_FALSE, &normalMat[0][0]);
+            }
 
             glBindVertexArray(subMesh.mesh->vao);
             glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
-
-            // Preserve the default behavior of subsequent direct renderSingle calls.
-            shader->set("alphaPass", 0);
         }
-
-        restoreCullState(cullWasEnabled);
     }
 
+    // Preserve the default behavior of subsequent direct renderSingle calls.
+    for (unsigned int program : alphaPassShadersTouched) {
+        if (auto it = shaderLocCache.find(program); it != shaderLocCache.end() && it->second.alphaPass >= 0) {
+            glUseProgram(program);
+            glUniform1i(it->second.alphaPass, 0);
+        }
+    }
+
+    renderer_detail::restoreCullFaceTracked(cullEnabled, true);
     glBindVertexArray(0);
     glDepthMask(GL_TRUE);
 }

@@ -204,11 +204,27 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    const unsigned int basePrePassProgram = prePassShader->getShaderProgram();
+    const int modelLoc = prePassShader->getUniformLocation("model");
+    const int isInstancedLoc = prePassShader->getUniformLocation("isInstanced");
+    const int hasAlbedoMapLoc = prePassShader->getUniformLocation("hasAlbedoMap");
+    const int materialOpacityLoc = prePassShader->getUniformLocation("materialOpacity");
+    const int materialRoughnessLoc = prePassShader->getUniformLocation("materialRoughness");
+    const int hasRoughnessMapLoc = prePassShader->getUniformLocation("hasRoughnessMap");
 
     prePassShader->use();
     prePassShader->set("view", view);
     prePassShader->set("projection", projection);
     prePassShader->set("alphaPass", 1);
+    prePassShader->set("material.albedoMap", 0);
+    prePassShader->set("material.roughnessMap", 1);
+
+    unsigned int boundProgram = basePrePassProgram;
+    int isInstancedState = -1;
+    bool cullEnabled = true;
 
     // Draw each visible model with the same instancing threshold as the main pass.
     shadowInstanceData.clear();
@@ -234,8 +250,6 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
             glBufferData(GL_ARRAY_BUFFER, shadowInstanceData.size() * sizeof(InstanceData), shadowInstanceData.data(), GL_STREAM_DRAW);
         }
 
-        prePassShader->set("isInstanced", useInstancing);
-
         for (const auto& subMesh : model->subMeshes) {
             if (!subMesh.mesh || !subMesh.mesh->isReady() || !subMesh.material) {
                 continue;
@@ -244,36 +258,75 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
             const auto& deformer = subMesh.material->getVertexDeformer();
             auto activePrePass =
                 deformer ? renderer_detail::getOrCreateDeformedShader(prePassShader, deformer, "prepass", true, true, false) : prePassShader;
-            activePrePass->use();
-            activePrePass->set("view", view);
-            activePrePass->set("projection", projection);
-            activePrePass->set("alphaPass", 1);
-            activePrePass->set("isInstanced", useInstancing);
-            activePrePass->set("material.albedoMap", 0);
+            const bool isDeformed = (activePrePass != prePassShader);
+            const unsigned int activeProgram = activePrePass->getShaderProgram();
 
-            const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
-            const auto textureMaterial = std::dynamic_pointer_cast<TextureMaterial>(subMesh.material);
+            const auto* pbrMaterial = dynamic_cast<const PbrMaterial*>(subMesh.material.get());
+            const auto* textureMaterial = pbrMaterial ? nullptr : dynamic_cast<const TextureMaterial*>(subMesh.material.get());
             const auto pbrAlbedo = pbrMaterial ? pbrMaterial->albedoMap : nullptr;
             const auto simpleAlbedo = textureMaterial ? textureMaterial->getTexture() : nullptr;
             const bool hasAlbedoMap = (pbrAlbedo && pbrAlbedo->isValid()) || (simpleAlbedo && simpleAlbedo->isValid());
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, pbrAlbedo && pbrAlbedo->isValid()
-                                             ? pbrAlbedo->getNativeHandle()
-                                             : (simpleAlbedo && simpleAlbedo->isValid() ? simpleAlbedo->getNativeHandle() : 0u));
-            activePrePass->set("hasAlbedoMap", hasAlbedoMap);
-            activePrePass->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
-
-            glActiveTexture(GL_TEXTURE1);
+            const GLuint albedoHandle = pbrAlbedo && pbrAlbedo->isValid()
+                                            ? pbrAlbedo->getNativeHandle()
+                                            : (simpleAlbedo && simpleAlbedo->isValid() ? simpleAlbedo->getNativeHandle() : 0u);
+            const float materialOpacity = pbrMaterial ? pbrMaterial->getOpacity() : 1.0f;
             const auto roughnessMap = pbrMaterial ? pbrMaterial->roughnessMap : nullptr;
-            glBindTexture(GL_TEXTURE_2D, roughnessMap && roughnessMap->isValid() ? roughnessMap->getNativeHandle() : 0u);
-            activePrePass->set("material.roughnessMap", 1);
-            activePrePass->set("materialRoughness", pbrMaterial ? pbrMaterial->baseRoughness : 1.0f);
-            activePrePass->set("hasRoughnessMap", pbrMaterial && pbrMaterial->hasRoughnessMap());
-            if (activePrePass != prePassShader && deformer && deformer->bind) {
-                deformer->bind(*activePrePass);
+            const GLuint roughnessHandle = roughnessMap && roughnessMap->isValid() ? roughnessMap->getNativeHandle() : 0u;
+            const float materialRoughness = pbrMaterial ? pbrMaterial->baseRoughness : 1.0f;
+            const bool hasRoughnessMap = pbrMaterial && pbrMaterial->hasRoughnessMap();
+
+            if (isDeformed) {
+                if (boundProgram != activeProgram) {
+                    activePrePass->use();
+                    boundProgram = activeProgram;
+                    isInstancedState = -1;
+                }
+                activePrePass->set("view", view);
+                activePrePass->set("projection", projection);
+                activePrePass->set("alphaPass", 1);
+                activePrePass->set("isInstanced", useInstancing);
+                activePrePass->set("material.albedoMap", 0);
+                activePrePass->set("hasAlbedoMap", hasAlbedoMap);
+                activePrePass->set("materialOpacity", materialOpacity);
+                activePrePass->set("material.roughnessMap", 1);
+                activePrePass->set("materialRoughness", materialRoughness);
+                activePrePass->set("hasRoughnessMap", hasRoughnessMap);
+                if (deformer && deformer->bind) {
+                    deformer->bind(*activePrePass);
+                }
+            } else {
+                if (boundProgram != basePrePassProgram) {
+                    prePassShader->use();
+                    boundProgram = basePrePassProgram;
+                    isInstancedState = -1;
+                }
+                const int wantInstanced = useInstancing ? 1 : 0;
+                if (isInstancedState != wantInstanced) {
+                    if (isInstancedLoc >= 0) {
+                        glUniform1i(isInstancedLoc, wantInstanced);
+                    }
+                    isInstancedState = wantInstanced;
+                }
+                if (hasAlbedoMapLoc >= 0) {
+                    glUniform1i(hasAlbedoMapLoc, hasAlbedoMap ? 1 : 0);
+                }
+                if (materialOpacityLoc >= 0) {
+                    glUniform1f(materialOpacityLoc, materialOpacity);
+                }
+                if (materialRoughnessLoc >= 0) {
+                    glUniform1f(materialRoughnessLoc, materialRoughness);
+                }
+                if (hasRoughnessMapLoc >= 0) {
+                    glUniform1i(hasRoughnessMapLoc, hasRoughnessMap ? 1 : 0);
+                }
             }
 
-            const bool cullWasEnabled = setMaterialCullState(subMesh.material);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, albedoHandle);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, roughnessHandle);
+
+            renderer_detail::setCullFaceTracked(pbrMaterial && pbrMaterial->doubleSided, cullEnabled);
 
             if (useInstancing) {
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
@@ -281,17 +334,20 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
                 glBindVertexArray(subMesh.mesh->vao);
                 glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instances.size()));
             } else {
+                glBindVertexArray(subMesh.mesh->vao);
                 for (const auto& instance : instances) {
-                    activePrePass->set("model", instance.worldMatrix);
-
-                    glBindVertexArray(subMesh.mesh->vao);
+                    if (isDeformed) {
+                        activePrePass->set("model", instance.worldMatrix);
+                    } else if (modelLoc >= 0) {
+                        glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &instance.worldMatrix[0][0]);
+                    }
                     glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
                 }
             }
-
-            restoreCullState(cullWasEnabled);
         }
     }
+
+    renderer_detail::restoreCullFaceTracked(cullEnabled, true);
 
     glBindVertexArray(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

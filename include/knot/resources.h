@@ -130,6 +130,10 @@ public:
     ///@}
     /** @brief Reports whether the linked program exposes an active uniform named @p name. */
     bool hasUniform(const std::string& name) const;
+    /** @brief Returns the cached OpenGL uniform location for @p name, or -1 if inactive/missing. */
+    int getUniformLocation(const std::string& name) const {
+        return uniformLocation(name);
+    }
     /** @brief Returns the resource-manager ID assigned to this shader. */
     unsigned int getId() const;
     /** @brief Returns the underlying OpenGL program ID. */
@@ -249,6 +253,11 @@ public:
     /** @brief Returns the number of stored custom uniforms. */
     std::size_t getUniformCount() const {
         return customUniforms.size();
+    }
+
+    /** @brief Reports whether any custom uniforms, custom textures, or uniform callbacks are attached. */
+    bool hasCustomBindings() const {
+        return !customUniforms.empty() || !customTextures.empty() || static_cast<bool>(uniformCallback);
     }
 
     /** @brief Stores a custom texture binding (sampler uniform, Texture object, and optional preferred unit).

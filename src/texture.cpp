@@ -1002,20 +1002,27 @@ TextureId TextureManager::allocateId() {
 }
 
 void TextureManager::beginMaterialBindings() {
-    activeMaterialSlots.clear();
     usedSlotMask = 0;
 }
 
 int TextureManager::allocateMaterialSlot(TextureId textureId, int preferredUnit) {
-    if (auto it = activeMaterialSlots.find(textureId); it != activeMaterialSlots.end()) {
-        return it->second;
+    // Check already-assigned slots (typically only 0..4 are occupied).
+    unsigned int mask = usedSlotMask;
+    for (int slot = 0; mask != 0u && slot < 32; ++slot) {
+        const unsigned int bit = 1u << static_cast<unsigned int>(slot);
+        if ((mask & bit) != 0u) {
+            if (activeMaterialSlotIds[static_cast<std::size_t>(slot)] == textureId) {
+                return slot;
+            }
+            mask &= ~bit;
+        }
     }
 
     if (preferredUnit >= 0 && preferredUnit < kFirstEngineReservedUnit) {
         const unsigned int bit = 1u << static_cast<unsigned int>(preferredUnit);
         if ((usedSlotMask & bit) == 0u) {
             usedSlotMask |= bit;
-            activeMaterialSlots.emplace(textureId, preferredUnit);
+            activeMaterialSlotIds[static_cast<std::size_t>(preferredUnit)] = textureId;
             return preferredUnit;
         }
     }
@@ -1024,7 +1031,7 @@ int TextureManager::allocateMaterialSlot(TextureId textureId, int preferredUnit)
         const unsigned int bit = 1u << static_cast<unsigned int>(slot);
         if ((usedSlotMask & bit) == 0u) {
             usedSlotMask |= bit;
-            activeMaterialSlots.emplace(textureId, slot);
+            activeMaterialSlotIds[static_cast<std::size_t>(slot)] = textureId;
             return slot;
         }
     }
@@ -1034,7 +1041,7 @@ int TextureManager::allocateMaterialSlot(TextureId textureId, int preferredUnit)
         const unsigned int bit = 1u << static_cast<unsigned int>(slot);
         if ((usedSlotMask & bit) == 0u) {
             usedSlotMask |= bit;
-            activeMaterialSlots.emplace(textureId, slot);
+            activeMaterialSlotIds[static_cast<std::size_t>(slot)] = textureId;
             return slot;
         }
     }
@@ -1099,7 +1106,7 @@ void TextureManager::shutdown() {
     cache.clear();
     mix2DProgram = 0;
     mixCubeProgram = 0;
-    activeMaterialSlots.clear();
+    activeMaterialSlotIds.fill(0);
     usedSlotMask = 0;
 }
 

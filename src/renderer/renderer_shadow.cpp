@@ -14,9 +14,10 @@
 #include "renderer_internal.h"
 
 namespace knot {
-using renderer_detail::restoreCullState;
+using renderer_detail::isMaterialDoubleSided;
+using renderer_detail::restoreCullFaceTracked;
 using renderer_detail::sanitizeAtLeast;
-using renderer_detail::setMaterialCullState;
+using renderer_detail::setCullFaceTracked;
 
 namespace {
 
@@ -78,7 +79,49 @@ std::uint64_t mixCasterKey(std::uint64_t value) {
 
 } // namespace
 
-void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
+void Renderer::computeShadowCasterSignature(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                                            std::uint64_t& outSignatureA, std::uint64_t& outSignatureB, bool& outHasDynamicDeformer) const {
+    std::uint64_t casterSignatureA = 0;
+    std::uint64_t casterSignatureB = 0;
+    std::uint64_t casterCount = 0;
+    bool hasDynamicDeformer = false;
+
+    for (const auto& [model, instances] : instanceGroups) {
+        if (!model || instances.empty()) {
+            continue;
+        }
+        if (!hasDynamicDeformer) {
+            for (const auto& subMesh : model->subMeshes) {
+                if (subMesh.material) {
+                    const auto& deformer = subMesh.material->getVertexDeformer();
+                    if (deformer && deformer->dynamic) {
+                        hasDynamicDeformer = true;
+                        break;
+                    }
+                }
+            }
+        }
+        const std::uint64_t modelPtr = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(model));
+        for (const VisibleInstance& instance : instances) {
+            std::uint64_t key = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(instance.object));
+            key ^= modelPtr + 0x9e3779b97f4a7c15ULL + (key << 6) + (key >> 2);
+            key ^= (instance.object ? instance.object->getWorldVersion() : 0) * 0xd6e8feb86659fd93ULL;
+            key = mixCasterKey(key);
+            casterSignatureA ^= key;
+            casterSignatureB += key;
+            ++casterCount;
+        }
+    }
+    casterSignatureA ^= casterCount * 0xa0761d6478bd642fULL;
+    casterSignatureB ^= casterCount;
+
+    outSignatureA = casterSignatureA;
+    outSignatureB = casterSignatureB;
+    outHasDynamicDeformer = hasDynamicDeformer;
+}
+
+void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                               std::uint64_t casterSignatureA, std::uint64_t casterSignatureB, bool hasDynamicDeformer) {
     if (!dirShadowShader || !dirShadowShader->isValid() || dirShadowRes == 0 || dirShadowCascadeCount == 0)
         return;
 
@@ -97,6 +140,11 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     } else {
         lightDir = glm::normalize(lightDir);
     }
+
+    const int modelLoc = dirShadowShader->getUniformLocation("model");
+    const int isInstancedLoc = dirShadowShader->getUniformLocation("isInstanced");
+    const int lightSpaceMatrixLoc = dirShadowShader->getUniformLocation("lightSpaceMatrix");
+    const unsigned int baseProgram = dirShadowShader->getShaderProgram();
 
     if (!runtime_settings.csm) {
         glm::vec3 lightUpHint(0.0f, 1.0f, 0.0f);
@@ -129,22 +177,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
                     continue;
 
                 const glm::vec3 center = glm::vec3(instance.worldMatrix * glm::vec4(model->boundsCenter, 1.0f));
-                const glm::mat3 linear(instance.worldMatrix);
-                const glm::mat3 gram = glm::transpose(linear) * linear;
-
-                float maxRowSum = 0.0f;
-
-                for (int row = 0; row < 3; ++row) {
-                    float rowSum = 0.0f;
-
-                    for (int col = 0; col < 3; ++col) {
-                        rowSum += std::abs(gram[col][row]);
-                    }
-
-                    maxRowSum = std::max(maxRowSum, rowSum);
-                }
-
-                const float radius = model->boundsRadius * std::sqrt(maxRowSum);
+                const float radius = conservativeWorldRadius(instance.worldMatrix, model->boundsRadius);
                 const float centerZ = glm::dot(center, lightDir);
 
                 minZ = std::min(minZ, centerZ - radius);
@@ -174,6 +207,14 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
         dirLightSpaceMatrices[0] = lightProjection * lightView;
 
+        DirShadowCascadeCacheEntry& cache = dirShadowCache[0];
+        const bool isClean = !hasDynamicDeformer && cache.valid && cache.scene == &scene && !cache.csmEnabled && cache.resolution == dirShadowRes &&
+                             cache.cascadeCount == 1 && cache.lightSpaceMatrix == dirLightSpaceMatrices[0] &&
+                             cache.casterSignatureA == casterSignatureA && cache.casterSignatureB == casterSignatureB;
+        if (isClean) {
+            return;
+        }
+
         glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
         glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, 0);
@@ -181,13 +222,24 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         glEnable(GL_DEPTH_CLAMP);
 
         dirShadowShader->use();
-        dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[0]);
+        if (lightSpaceMatrixLoc >= 0) {
+            glUniformMatrix4fv(lightSpaceMatrixLoc, 1, GL_FALSE, &dirLightSpaceMatrices[0][0][0]);
+        }
         g_activeShadowUniforms = {dirLightSpaceMatrices[0], glm::vec3(0.0f), 1.0f, false};
 
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.1f, 1.0f);
 
-        renderShadowObjects(instanceGroups, dirShadowShader);
+        bool cullEnabled = true;
+        unsigned int boundProgram = baseProgram;
+        int isInstancedState = -1;
+        for (const auto& [model, instances] : instanceGroups) {
+            if (!model || instances.empty()) {
+                continue;
+            }
+            renderShadowModelInstances(model, instances, dirShadowShader, cullEnabled, boundProgram, isInstancedState, modelLoc, isInstancedLoc);
+        }
+        restoreCullFaceTracked(cullEnabled, true);
 
         glDisable(GL_POLYGON_OFFSET_FILL);
         glDisable(GL_DEPTH_CLAMP);
@@ -195,6 +247,15 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         glBindVertexArray(0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+        cache.scene = &scene;
+        cache.lightSpaceMatrix = dirLightSpaceMatrices[0];
+        cache.resolution = dirShadowRes;
+        cache.cascadeCount = 1;
+        cache.csmEnabled = false;
+        cache.casterSignatureA = casterSignatureA;
+        cache.casterSignatureB = casterSignatureB;
+        cache.valid = true;
         return;
     }
 
@@ -250,34 +311,11 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
     // so depth precision is not spent on that empty gap. GL_DEPTH_CLAMP keeps the nearer casters.
     const float casterReach = std::max(farPlane, 1.0f);
 
-    glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
-    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-    glEnable(GL_DEPTH_CLAMP);
-
-    dirShadowShader->use();
-
-    glEnable(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(1.1f, 1.0f);
-
-    cascadeShadowGroups.reserve(std::max(cascadeShadowGroups.size(), instanceGroups.size()));
-
-    std::size_t casterCount = 0;
-    for (const auto& [model, instances] : instanceGroups) {
-        if (model && model->boundsRadius > 0.0f) {
-            casterCount += instances.size();
-        }
-    }
-    cascadeShadowBounds.clear();
-    cascadeShadowBounds.reserve(casterCount);
-    for (const auto& [model, instances] : instanceGroups) {
-        if (!model || model->boundsRadius <= 0.0f) {
-            continue;
-        }
-        for (const VisibleInstance& instance : instances) {
-            cascadeShadowBounds.push_back({model, instance, glm::vec3(instance.worldMatrix * glm::vec4(model->boundsCenter, 1.0f)),
-                                           conservativeWorldRadius(instance.worldMatrix, model->boundsRadius)});
-        }
-    }
+    bool passBound = false;
+    bool cullEnabled = true;
+    unsigned int boundProgram = 0;
+    int isInstancedState = -1;
+    bool boundsPrepared = false;
 
     float previousSplit = nearPlane;
 
@@ -358,23 +396,92 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         dirShadowCascadeFar[cascade] = zFar;
         dirShadowCascadeWidth[cascade] = extent;
 
-        // Avoid submitting objects that cannot touch this cascade's shadow map.
-        // The cascade matrix includes the lightward caster range, so off-camera
-        // geometry that can cast onto visible receivers remains inside the test.
-        const auto cascadePlanes = extractClipPlanes(dirLightSpaceMatrices[cascade]);
-        clearInstanceGroups(cascadeShadowGroups);
-        for (const ShadowBoundsInstance& candidate : cascadeShadowBounds) {
-            if (sphereIntersectsClipVolume(cascadePlanes, candidate.center, candidate.radius)) {
-                cascadeShadowGroups[candidate.model].push_back(candidate.instance);
+        DirShadowCascadeCacheEntry& cache = dirShadowCache[cascade];
+        const bool isClean = !hasDynamicDeformer && cache.valid && cache.scene == &scene && cache.csmEnabled && cache.resolution == dirShadowRes &&
+                             cache.cascadeCount == cascadeCount && cache.lightSpaceMatrix == dirLightSpaceMatrices[cascade] &&
+                             cache.casterSignatureA == casterSignatureA && cache.casterSignatureB == casterSignatureB;
+        if (isClean) {
+            previousSplit = farSplit;
+            continue;
+        }
+
+        if (!boundsPrepared) {
+            std::size_t casterCount = 0;
+            for (const auto& [model, instances] : instanceGroups) {
+                if (model && model->boundsRadius > 0.0f) {
+                    casterCount += instances.size();
+                }
             }
+            cascadeShadowBounds.clear();
+            cascadeShadowBounds.reserve(casterCount);
+            for (const auto& [model, instances] : instanceGroups) {
+                if (!model || model->boundsRadius <= 0.0f) {
+                    continue;
+                }
+                for (const VisibleInstance& instance : instances) {
+                    cascadeShadowBounds.push_back({model, instance, glm::vec3(instance.worldMatrix * glm::vec4(model->boundsCenter, 1.0f)),
+                                                   conservativeWorldRadius(instance.worldMatrix, model->boundsRadius)});
+                }
+            }
+            boundsPrepared = true;
+        }
+
+        if (!passBound) {
+            glViewport(0, 0, static_cast<GLsizei>(dirShadowRes), static_cast<GLsizei>(dirShadowRes));
+            glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+            glEnable(GL_DEPTH_CLAMP);
+            dirShadowShader->use();
+            boundProgram = baseProgram;
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(1.1f, 1.0f);
+            passBound = true;
+        } else if (boundProgram != baseProgram) {
+            dirShadowShader->use();
+            boundProgram = baseProgram;
+            isInstancedState = -1;
         }
 
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMap, 0, static_cast<GLint>(cascade));
         glClear(GL_DEPTH_BUFFER_BIT);
 
-        dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[cascade]);
+        if (lightSpaceMatrixLoc >= 0) {
+            glUniformMatrix4fv(lightSpaceMatrixLoc, 1, GL_FALSE, &dirLightSpaceMatrices[cascade][0][0]);
+        }
         g_activeShadowUniforms = {dirLightSpaceMatrices[cascade], glm::vec3(0.0f), 1.0f, false};
-        renderShadowObjects(cascadeShadowGroups, dirShadowShader);
+
+        // Cull per cascade using precomputed world spheres, flushing contiguous model runs
+        // directly without per-instance unordered_map hashing.
+        const auto cascadePlanes = extractClipPlanes(dirLightSpaceMatrices[cascade]);
+        const Model* runModel = nullptr;
+        scratchCascadeInstances.clear();
+
+        for (const ShadowBoundsInstance& candidate : cascadeShadowBounds) {
+            if (!sphereIntersectsClipVolume(cascadePlanes, candidate.center, candidate.radius)) {
+                continue;
+            }
+            if (candidate.model != runModel) {
+                if (runModel && !scratchCascadeInstances.empty()) {
+                    renderShadowModelInstances(runModel, scratchCascadeInstances, dirShadowShader, cullEnabled, boundProgram, isInstancedState,
+                                               modelLoc, isInstancedLoc);
+                    scratchCascadeInstances.clear();
+                }
+                runModel = candidate.model;
+            }
+            scratchCascadeInstances.push_back(candidate.instance);
+        }
+        if (runModel && !scratchCascadeInstances.empty()) {
+            renderShadowModelInstances(runModel, scratchCascadeInstances, dirShadowShader, cullEnabled, boundProgram, isInstancedState, modelLoc,
+                                       isInstancedLoc);
+        }
+
+        cache.scene = &scene;
+        cache.lightSpaceMatrix = dirLightSpaceMatrices[cascade];
+        cache.resolution = dirShadowRes;
+        cache.cascadeCount = cascadeCount;
+        cache.csmEnabled = true;
+        cache.casterSignatureA = casterSignatureA;
+        cache.casterSignatureB = casterSignatureB;
+        cache.valid = true;
 
         previousSplit = farSplit;
     }
@@ -386,46 +493,102 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         dirShadowCascadeWidth[cascade] = dirShadowCascadeWidth[cascadeCount - 1];
     }
 
-    glDisable(GL_POLYGON_OFFSET_FILL);
-    glDisable(GL_DEPTH_CLAMP);
+    if (passBound) {
+        restoreCullFaceTracked(cullEnabled, true);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_DEPTH_CLAMP);
 
-    glBindVertexArray(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
+        glBindVertexArray(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, framebufferWidth, framebufferHeight);
+    }
 }
 
-void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
-                                   const std::shared_ptr<Shader>& shader) {
-    for (const auto& [model, instances] : instanceGroups) {
-        if (instances.empty() || !model || model->subMeshes.empty())
-            continue;
+void Renderer::renderShadowModelInstances(const Model* model, const std::vector<VisibleInstance>& instances, const std::shared_ptr<Shader>& shader,
+                                          bool& cullEnabled, unsigned int& boundProgram, int& isInstancedState, int modelLoc, int isInstancedLoc) {
+    if (instances.empty() || !model || model->subMeshes.empty()) {
+        return;
+    }
 
-        const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
+    const unsigned int baseProgram = shader->getShaderProgram();
+    const bool useInstancing = instances.size() >= getEngineConfig().renderer_instance_threshold;
 
-        if (useInstancing) {
-            // Reuse scratch buffer to upload model transforms for the instanced shadow draw.
-            shadowInstanceData.clear();
-            shadowInstanceData.reserve(instances.size());
+    if (useInstancing) {
+        // Reuse scratch buffer to upload model transforms for the instanced shadow draw.
+        shadowInstanceData.clear();
+        shadowInstanceData.reserve(instances.size());
 
-            for (const auto& inst : instances) {
-                shadowInstanceData.push_back({inst.worldMatrix});
+        for (const auto& inst : instances) {
+            shadowInstanceData.push_back({inst.worldMatrix});
+        }
+
+        glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+        glBufferData(GL_ARRAY_BUFFER, shadowInstanceData.size() * sizeof(InstanceData), shadowInstanceData.data(), GL_STREAM_DRAW);
+
+        // Draw all submeshes with the shared instance transform buffer.
+        for (const auto& subMesh : model->subMeshes) {
+            if (!subMesh.mesh || !subMesh.mesh->isReady()) {
+                continue;
             }
 
-            glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
-            glBufferData(GL_ARRAY_BUFFER, shadowInstanceData.size() * sizeof(InstanceData), shadowInstanceData.data(), GL_STREAM_DRAW);
+            const auto deformer = subMesh.material ? subMesh.material->getVertexDeformer() : nullptr;
+            auto activeShader = deformer ? renderer_detail::getOrCreateDeformedShader(shader, deformer, "shadow", false, false, false) : shader;
+            const unsigned int activeProgram = activeShader->getShaderProgram();
+            if (activeShader != shader) {
+                if (boundProgram != activeProgram) {
+                    activeShader->use();
+                    boundProgram = activeProgram;
+                    isInstancedState = -1;
+                }
+                activeShader->set("isInstanced", true);
+                activeShader->set("lightSpaceMatrix", g_activeShadowUniforms.lightSpaceMatrix);
+                if (g_activeShadowUniforms.hasPointParams) {
+                    activeShader->set("lightPos", g_activeShadowUniforms.lightPos);
+                    activeShader->set("farPlane", g_activeShadowUniforms.farPlane);
+                }
+                if (deformer->bind) {
+                    deformer->bind(*activeShader);
+                }
+            } else {
+                if (boundProgram != baseProgram) {
+                    shader->use();
+                    boundProgram = baseProgram;
+                    isInstancedState = -1;
+                }
+                if (isInstancedState != 1) {
+                    if (isInstancedLoc >= 0) {
+                        glUniform1i(isInstancedLoc, 1);
+                    }
+                    isInstancedState = 1;
+                }
+            }
 
-            shader->set("isInstanced", true);
+            setCullFaceTracked(isMaterialDoubleSided(subMesh.material), cullEnabled);
+            subMesh.mesh->setupInstanceAttributes(instanceVBO);
 
-            // Draw all submeshes with the shared instance transform buffer.
+            glBindVertexArray(subMesh.mesh->vao);
+            glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr,
+                                    static_cast<GLsizei>(shadowInstanceData.size()));
+        }
+    } else {
+        // Draw each instance with its own model matrix.
+        for (const auto& instance : instances) {
             for (const auto& subMesh : model->subMeshes) {
-                if (!subMesh.mesh || !subMesh.mesh->isReady())
+                if (!subMesh.mesh || !subMesh.mesh->isReady()) {
                     continue;
+                }
 
                 const auto deformer = subMesh.material ? subMesh.material->getVertexDeformer() : nullptr;
                 auto activeShader = deformer ? renderer_detail::getOrCreateDeformedShader(shader, deformer, "shadow", false, false, false) : shader;
+                const unsigned int activeProgram = activeShader->getShaderProgram();
                 if (activeShader != shader) {
-                    activeShader->use();
-                    activeShader->set("isInstanced", true);
+                    if (boundProgram != activeProgram) {
+                        activeShader->use();
+                        boundProgram = activeProgram;
+                        isInstancedState = -1;
+                    }
+                    activeShader->set("isInstanced", false);
+                    activeShader->set("model", instance.worldMatrix);
                     activeShader->set("lightSpaceMatrix", g_activeShadowUniforms.lightSpaceMatrix);
                     if (g_activeShadowUniforms.hasPointParams) {
                         activeShader->set("lightPos", g_activeShadowUniforms.lightPos);
@@ -435,53 +598,47 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
                         deformer->bind(*activeShader);
                     }
                 } else {
-                    shader->use();
-                    shader->set("isInstanced", true);
-                }
-
-                const bool cullWasEnabled = setMaterialCullState(subMesh.material);
-                subMesh.mesh->setupInstanceAttributes(instanceVBO);
-
-                glBindVertexArray(subMesh.mesh->vao);
-                glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr,
-                                        static_cast<GLsizei>(shadowInstanceData.size()));
-                restoreCullState(cullWasEnabled);
-            }
-        } else {
-            shader->set("isInstanced", false);
-
-            // Draw each instance with its own model matrix.
-            for (const auto& instance : instances) {
-                for (const auto& subMesh : model->subMeshes) {
-                    if (!subMesh.mesh || !subMesh.mesh->isReady())
-                        continue;
-
-                    const auto deformer = subMesh.material ? subMesh.material->getVertexDeformer() : nullptr;
-                    auto activeShader =
-                        deformer ? renderer_detail::getOrCreateDeformedShader(shader, deformer, "shadow", false, false, false) : shader;
-                    activeShader->use();
-                    activeShader->set("isInstanced", false);
-                    activeShader->set("model", instance.worldMatrix);
-                    if (activeShader != shader) {
-                        activeShader->set("lightSpaceMatrix", g_activeShadowUniforms.lightSpaceMatrix);
-                        if (g_activeShadowUniforms.hasPointParams) {
-                            activeShader->set("lightPos", g_activeShadowUniforms.lightPos);
-                            activeShader->set("farPlane", g_activeShadowUniforms.farPlane);
-                        }
-                        if (deformer->bind) {
-                            deformer->bind(*activeShader);
-                        }
+                    if (boundProgram != baseProgram) {
+                        shader->use();
+                        boundProgram = baseProgram;
+                        isInstancedState = -1;
                     }
-
-                    const bool cullWasEnabled = setMaterialCullState(subMesh.material);
-                    glBindVertexArray(subMesh.mesh->vao);
-                    glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
-                    restoreCullState(cullWasEnabled);
+                    if (isInstancedState != 0) {
+                        if (isInstancedLoc >= 0) {
+                            glUniform1i(isInstancedLoc, 0);
+                        }
+                        isInstancedState = 0;
+                    }
+                    if (modelLoc >= 0) {
+                        glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &instance.worldMatrix[0][0]);
+                    }
                 }
+
+                setCullFaceTracked(isMaterialDoubleSided(subMesh.material), cullEnabled);
+                glBindVertexArray(subMesh.mesh->vao);
+                glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
             }
         }
     }
+}
 
+void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                                   const std::shared_ptr<Shader>& shader) {
+    if (!shader || !shader->isValid()) {
+        return;
+    }
+
+    const int modelLoc = shader->getUniformLocation("model");
+    const int isInstancedLoc = shader->getUniformLocation("isInstanced");
+    bool cullEnabled = true;
+    unsigned int boundProgram = shader->getShaderProgram();
+    int isInstancedState = -1;
+
+    for (const auto& [model, instances] : instanceGroups) {
+        renderShadowModelInstances(model, instances, shader, cullEnabled, boundProgram, isInstancedState, modelLoc, isInstancedLoc);
+    }
+
+    restoreCullFaceTracked(cullEnabled, true);
     glBindVertexArray(0);
 }
 
@@ -490,6 +647,9 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
         shadowedPointLights.clear();
         pointShadowCount = 0;
         for (auto& entry : pointShadowCache) {
+            entry.valid = false;
+        }
+        for (auto& entry : dirShadowCache) {
             entry.valid = false;
         }
 
@@ -513,11 +673,17 @@ void Renderer::renderShadow(Scene& scene, const std::unordered_map<const Model*,
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 
-    renderDirShadow(scene, instanceGroups);
-    renderPointShadow(scene, instanceGroups);
+    std::uint64_t casterSignatureA = 0;
+    std::uint64_t casterSignatureB = 0;
+    bool hasDynamicDeformer = false;
+    computeShadowCasterSignature(instanceGroups, casterSignatureA, casterSignatureB, hasDynamicDeformer);
+
+    renderDirShadow(scene, instanceGroups, casterSignatureA, casterSignatureB, hasDynamicDeformer);
+    renderPointShadow(scene, instanceGroups, casterSignatureA, casterSignatureB, hasDynamicDeformer);
 }
 
-void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
+void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                                 std::uint64_t casterSignatureA, std::uint64_t casterSignatureB, bool hasDynamicDeformer) {
     renderer_detail::ScopedDebugGroup debugGroup("Point Shadow");
     shadowedPointLights.clear();
 
@@ -584,38 +750,6 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
     const float minPointShadowFarPlane = std::max(pointShadowNear * 2.0f, 0.2f);
     bool passBound = false;
 
-    // A compact order-independent scene signature lets static Bistro scenes hit
-    // the existing point-shadow cache before doing per-light sphere tests/sorts.
-    std::uint64_t casterSignatureA = 0;
-    std::uint64_t casterSignatureB = 0;
-    std::uint64_t casterCount = 0;
-    bool hasDynamicDeformer = false;
-    for (const auto& [model, instances] : instanceGroups) {
-        if (!model) {
-            continue;
-        }
-        for (const auto& subMesh : model->subMeshes) {
-            if (subMesh.material) {
-                const auto& deformer = subMesh.material->getVertexDeformer();
-                if (deformer && deformer->dynamic) {
-                    hasDynamicDeformer = true;
-                    break;
-                }
-            }
-        }
-        for (const VisibleInstance& instance : instances) {
-            std::uint64_t key = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(instance.object));
-            key ^= static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(model)) + 0x9e3779b97f4a7c15ULL + (key << 6) + (key >> 2);
-            key ^= (instance.object ? instance.object->getWorldVersion() : 0) * 0xd6e8feb86659fd93ULL;
-            key = mixCasterKey(key);
-            casterSignatureA ^= key;
-            casterSignatureB += key;
-            ++casterCount;
-        }
-    }
-    casterSignatureA ^= casterCount * 0xa0761d6478bd642fULL;
-    casterSignatureB ^= casterCount;
-
     // Render all six cube faces for each shadow-casting light whose inputs changed.
     for (int light = 0; light < count; ++light) {
         const auto* pointLight = shadowedPointLights[light];
@@ -672,6 +806,8 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
                              cache.farPlane == farPlane && cache.resolution == pointShadowRes && cache.casters == scratchPointShadowCasters;
 
         if (isClean) {
+            cache.casterSignatureA = casterSignatureA;
+            cache.casterSignatureB = casterSignatureB;
             continue;
         }
 

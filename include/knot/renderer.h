@@ -393,8 +393,14 @@ private:
                                       bool captureRadiance, const glm::mat4* modelMatrix = nullptr) const;
     void renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
                              const std::shared_ptr<Shader>& shader);
-    void renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
-    void renderPointShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups);
+    void renderShadowModelInstances(const Model* model, const std::vector<VisibleInstance>& instances, const std::shared_ptr<Shader>& shader,
+                                    bool& cullEnabled, unsigned int& boundProgram, int& isInstancedState, int modelLoc, int isInstancedLoc);
+    void computeShadowCasterSignature(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                                      std::uint64_t& outSignatureA, std::uint64_t& outSignatureB, bool& outHasDynamicDeformer) const;
+    void renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                         std::uint64_t casterSignatureA, std::uint64_t casterSignatureB, bool hasDynamicDeformer);
+    void renderPointShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,
+                           std::uint64_t casterSignatureA, std::uint64_t casterSignatureB, bool hasDynamicDeformer);
     void renderPrePass(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, float aspectRatio);
     void renderSSAO(Scene& scene, float aspectRatio);
     void renderSSGI(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, float aspectRatio);
@@ -546,6 +552,18 @@ private:
         std::vector<PointShadowCasterKey> casters;
         bool valid = false;
     };
+    struct DirShadowCascadeCacheEntry {
+        const Scene* scene = nullptr;
+        glm::mat4 lightSpaceMatrix{1.0f};
+        unsigned int resolution = 0;
+        unsigned int cascadeCount = 0;
+        bool csmEnabled = false;
+        std::uint64_t casterSignatureA = 0;
+        std::uint64_t casterSignatureB = 0;
+        bool valid = false;
+    };
+    std::array<DirShadowCascadeCacheEntry, 4> dirShadowCache{};
+    std::vector<VisibleInstance> scratchCascadeInstances;
     std::vector<PointShadowCacheEntry> pointShadowCache;
     std::vector<PointShadowCasterKey> scratchPointShadowCasters;
     std::vector<InstanceData> instanceDataScratch;

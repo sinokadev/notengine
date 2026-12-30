@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -243,7 +244,7 @@ private:
 
     int allocateMaterialSlot(TextureId textureId, int preferredUnit);
 
-    std::unordered_map<TextureId, int> activeMaterialSlots;
+    std::array<TextureId, 32> activeMaterialSlotIds{};
     std::uint64_t nextId = 1;
     unsigned int usedSlotMask = 0;
     unsigned int mix2DProgram = 0;
