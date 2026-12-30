@@ -72,7 +72,16 @@ public:
      *  @return Success or an initialization error. */
     VoidResult init();
 
-    /** @brief Stops playback, releases loaded clips, and closes the device. */
+    /** @brief Stops playback, releases loaded clips, and closes the device.
+     *
+     *  Always call shutdown() explicitly before main() returns when using Audio
+     *  without knot::Engine::shutdown(). Relying on static destruction at exit
+     *  can trigger a crash inside OpenAL Soft / PulseAudio during dynamic
+     *  library teardown on Linux.
+     *
+     *  Calling shutdown() when Audio is not initialized or already shut down is
+     *  a no-op.
+     */
     void shutdown();
 
     /** @brief Stops playback and releases every loaded clip without closing the device. */

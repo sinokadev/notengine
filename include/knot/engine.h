@@ -99,7 +99,7 @@ public:
     /**
      * @brief Shuts down the engine.
      *
-     * Releases scene resources, renderer resources, timer tasks,
+     * Releases scene resources, renderer resources, audio resources, timer tasks,
      * callbacks, and finally the window and OpenGL context.
      *
      * Calling shutdown() on an already shut down engine has no effect.

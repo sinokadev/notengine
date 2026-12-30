@@ -9,3 +9,4 @@ Engine behavior
    instancing
    custom-shaders
    post-processing
+   shutdown-lifecycle

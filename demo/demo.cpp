@@ -222,5 +222,7 @@ int main() {
 
     engine.setScene(scene);
 
-    return engine.run().exitCode();
+    const auto result = engine.run();
+    audio.shutdown();
+    return result.exitCode();
 }

@@ -1,3 +1,4 @@
+#include <knot/audio.h>
 #include <knot/engine.h>
 #include <knot/manager.h>
 #include <knot/post.h>
@@ -188,6 +189,8 @@ void Engine::shutdown() {
         utility::shutdownDebugUi();
         utility::shutdownLoadingSplash();
     }
+
+    Audio::get().shutdown();
 
     eventCallback = nullptr;
     renderLoopCallback = nullptr;
