@@ -242,17 +242,27 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
 
             // Material binding selects its own shader, so restore the pre-pass shader.
             subMesh.material->bind();
-            prePassShader->use();
-            prePassShader->set("material.albedoMap", 0);
+            const auto& deformer = subMesh.material->getVertexDeformer();
+            auto activePrePass =
+                deformer ? renderer_detail::getOrCreateDeformedShader(prePassShader, deformer, "prepass", true, true, false) : prePassShader;
+            activePrePass->use();
+            activePrePass->set("view", view);
+            activePrePass->set("projection", projection);
+            activePrePass->set("alphaPass", 1);
+            activePrePass->set("isInstanced", useInstancing);
+            activePrePass->set("material.albedoMap", 0);
 
             const auto pbrMaterial = std::dynamic_pointer_cast<PbrMaterial>(subMesh.material);
-            prePassShader->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
+            activePrePass->set("materialOpacity", pbrMaterial ? pbrMaterial->getOpacity() : 1.0f);
 
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, (pbrMaterial && pbrMaterial->roughnessMap) ? pbrMaterial->roughnessMap->getNativeHandle() : 0u);
-            prePassShader->set("material.roughnessMap", 1);
-            prePassShader->set("materialRoughness", pbrMaterial ? pbrMaterial->baseRoughness : 1.0f);
-            prePassShader->set("hasRoughnessMap", pbrMaterial && pbrMaterial->hasRoughnessMap());
+            activePrePass->set("material.roughnessMap", 1);
+            activePrePass->set("materialRoughness", pbrMaterial ? pbrMaterial->baseRoughness : 1.0f);
+            activePrePass->set("hasRoughnessMap", pbrMaterial && pbrMaterial->hasRoughnessMap());
+            if (activePrePass != prePassShader && deformer && deformer->bind) {
+                deformer->bind(*activePrePass);
+            }
 
             const bool cullWasEnabled = setMaterialCullState(subMesh.material);
 
@@ -263,7 +273,7 @@ void Renderer::renderPrePass(Scene& scene, const std::unordered_map<const Model*
                 glDrawElementsInstanced(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instances.size()));
             } else {
                 for (const auto& instance : instances) {
-                    prePassShader->set("model", instance.worldMatrix);
+                    activePrePass->set("model", instance.worldMatrix);
 
                     glBindVertexArray(subMesh.mesh->vao);
                     glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);

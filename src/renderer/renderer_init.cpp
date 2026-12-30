@@ -715,6 +715,7 @@ void Renderer::shutdown() {
     // never finished initializing. onShutdown() is safe to call repeatedly.
     shutdownPostProcessPasses();
     shutdownAutoExposure();
+    renderer_detail::clearDeformedShaderCache();
     TextureManager::get().shutdown();
     elapsedTime = 0.0;
     frameCount = 0;

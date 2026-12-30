@@ -158,14 +158,26 @@ void Renderer::renderInstanced(const std::shared_ptr<Model>& model, const std::v
         if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady())
             continue;
 
-        auto shader = subMesh.material->getShader();
+        auto baseShader = subMesh.material->getShader();
 
-        if (!shader || !shader->isValid())
+        if (!baseShader || !baseShader->isValid())
             continue;
 
+        const auto& deformer = subMesh.material->getVertexDeformer();
+        auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
+        const bool isDeformedVariant = (shader != baseShader);
+
         const bool cullWasEnabled = setMaterialCullState(subMesh.material);
-        shader->use();
-        subMesh.material->bind();
+        if (isDeformedVariant) {
+            shader->use();
+            subMesh.material->bindWithShader(shader);
+            if (deformer->bind) {
+                deformer->bind(*shader);
+            }
+        } else {
+            shader->use();
+            subMesh.material->bind();
+        }
 
         // Set the per-draw mode, camera, viewport, and timing uniforms.
         uploadCameraAndFrameUniforms(shader, camera, aspectRatio, true, captureRadiance);
@@ -191,14 +203,26 @@ void Renderer::renderSingle(const std::shared_ptr<Model>& model, const glm::mat4
         if (!subMesh.mesh || !subMesh.material || !subMesh.mesh->isReady())
             continue;
 
-        auto shader = subMesh.material->getShader();
-        if (!shader || !shader->isValid())
+        auto baseShader = subMesh.material->getShader();
+        if (!baseShader || !baseShader->isValid())
             continue;
+
+        const auto& deformer = subMesh.material->getVertexDeformer();
+        auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
+        const bool isDeformedVariant = (shader != baseShader);
 
         const bool cullWasEnabled = setMaterialCullState(subMesh.material);
 
-        shader->use();
-        subMesh.material->bind();
+        if (isDeformedVariant) {
+            shader->use();
+            subMesh.material->bindWithShader(shader);
+            if (deformer->bind) {
+                deformer->bind(*shader);
+            }
+        } else {
+            shader->use();
+            subMesh.material->bind();
+        }
 
         // Set the object transform, camera, viewport, and timing uniforms.
         uploadCameraAndFrameUniforms(shader, camera, aspectRatio, false, captureRadiance, &worldMatrix);
@@ -552,9 +576,12 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             if (!subMesh.material)
                 continue;
 
-            auto shader = subMesh.material->getShader();
-            if (!shader || !shader->isValid())
+            auto baseShader = subMesh.material->getShader();
+            if (!baseShader || !baseShader->isValid())
                 continue;
+
+            const auto& deformer = subMesh.material->getVertexDeformer();
+            auto shader = deformer ? renderer_detail::getOrCreateDeformedShader(baseShader, deformer, "forward") : baseShader;
 
             if (preparedShaders.insert(shader->getShaderProgram()).second) {
                 setupSceneUniforms(shader);

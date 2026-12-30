@@ -15,6 +15,19 @@
 namespace knot {
 using renderer_detail::sanitizeAtLeast;
 
+namespace {
+
+struct ActiveShadowUniforms {
+    glm::mat4 lightSpaceMatrix{1.0f};
+    glm::vec3 lightPos{0.0f};
+    float farPlane = 1.0f;
+    bool hasPointParams = false;
+};
+
+ActiveShadowUniforms g_activeShadowUniforms{};
+
+} // namespace
+
 void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups) {
     if (!dirShadowShader || !dirShadowShader->isValid() || dirShadowRes == 0 || dirShadowCascadeCount == 0)
         return;
@@ -119,6 +132,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
 
         dirShadowShader->use();
         dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[0]);
+        g_activeShadowUniforms = {dirLightSpaceMatrices[0], glm::vec3(0.0f), 1.0f, false};
 
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.1f, 1.0f);
@@ -272,6 +286,7 @@ void Renderer::renderDirShadow(Scene& scene, const std::unordered_map<const Mode
         glClear(GL_DEPTH_BUFFER_BIT);
 
         dirShadowShader->set("lightSpaceMatrix", dirLightSpaceMatrices[cascade]);
+        g_activeShadowUniforms = {dirLightSpaceMatrices[cascade], glm::vec3(0.0f), 1.0f, false};
         renderShadowObjects(instanceGroups, dirShadowShader);
 
         previousSplit = farSplit;
@@ -319,6 +334,24 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
                 if (!subMesh.mesh || !subMesh.mesh->isReady())
                     continue;
 
+                const auto deformer = subMesh.material ? subMesh.material->getVertexDeformer() : nullptr;
+                auto activeShader = deformer ? renderer_detail::getOrCreateDeformedShader(shader, deformer, "shadow", false, false, false) : shader;
+                if (activeShader != shader) {
+                    activeShader->use();
+                    activeShader->set("isInstanced", true);
+                    activeShader->set("lightSpaceMatrix", g_activeShadowUniforms.lightSpaceMatrix);
+                    if (g_activeShadowUniforms.hasPointParams) {
+                        activeShader->set("lightPos", g_activeShadowUniforms.lightPos);
+                        activeShader->set("farPlane", g_activeShadowUniforms.farPlane);
+                    }
+                    if (deformer->bind) {
+                        deformer->bind(*activeShader);
+                    }
+                } else {
+                    shader->use();
+                    shader->set("isInstanced", true);
+                }
+
                 subMesh.mesh->setupInstanceAttributes(instanceVBO);
 
                 glBindVertexArray(subMesh.mesh->vao);
@@ -330,11 +363,26 @@ void Renderer::renderShadowObjects(const std::unordered_map<const Model*, std::v
 
             // Draw each instance with its own model matrix.
             for (const auto& instance : instances) {
-                shader->set("model", instance.worldMatrix);
-
                 for (const auto& subMesh : model->subMeshes) {
                     if (!subMesh.mesh || !subMesh.mesh->isReady())
                         continue;
+
+                    const auto deformer = subMesh.material ? subMesh.material->getVertexDeformer() : nullptr;
+                    auto activeShader =
+                        deformer ? renderer_detail::getOrCreateDeformedShader(shader, deformer, "shadow", false, false, false) : shader;
+                    activeShader->use();
+                    activeShader->set("isInstanced", false);
+                    activeShader->set("model", instance.worldMatrix);
+                    if (activeShader != shader) {
+                        activeShader->set("lightSpaceMatrix", g_activeShadowUniforms.lightSpaceMatrix);
+                        if (g_activeShadowUniforms.hasPointParams) {
+                            activeShader->set("lightPos", g_activeShadowUniforms.lightPos);
+                            activeShader->set("farPlane", g_activeShadowUniforms.farPlane);
+                        }
+                        if (deformer->bind) {
+                            deformer->bind(*activeShader);
+                        }
+                    }
 
                     glBindVertexArray(subMesh.mesh->vao);
                     glDrawElements(GL_TRIANGLES, subMesh.mesh->indexCount, GL_UNSIGNED_INT, nullptr);
@@ -489,8 +537,22 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
                       return a.worldVersion < b.worldVersion;
                   });
 
+        bool hasDynamicDeformer = false;
+        for (const auto& [model, grouped] : culledPointShadowGroups) {
+            if (!model || grouped.empty())
+                continue;
+            for (const auto& subMesh : model->subMeshes) {
+                if (subMesh.material && subMesh.material->getVertexDeformer() && subMesh.material->getVertexDeformer()->dynamic) {
+                    hasDynamicDeformer = true;
+                    break;
+                }
+            }
+            if (hasDynamicDeformer)
+                break;
+        }
+
         PointShadowCacheEntry& cache = pointShadowCache[static_cast<std::size_t>(light)];
-        const bool isClean = cache.valid && cache.scene == &scene && cache.light == pointLight && cache.position == position &&
+        const bool isClean = !hasDynamicDeformer && cache.valid && cache.scene == &scene && cache.light == pointLight && cache.position == position &&
                              cache.farPlane == farPlane && cache.resolution == pointShadowRes && cache.casters == scratchPointShadowCasters;
 
         if (isClean) {
@@ -525,7 +587,9 @@ void Renderer::renderPointShadow(Scene& scene, const std::unordered_map<const Mo
                 glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMap, 0, light * 6 + face);
                 glClear(GL_DEPTH_BUFFER_BIT);
 
-                pointShadowShader->set("lightSpaceMatrix", projection * glm::lookAt(position, position + directions[face], up[face]));
+                const glm::mat4 faceMatrix = projection * glm::lookAt(position, position + directions[face], up[face]);
+                pointShadowShader->set("lightSpaceMatrix", faceMatrix);
+                g_activeShadowUniforms = {faceMatrix, position, farPlane, true};
 
                 renderShadowObjects(culledPointShadowGroups, pointShadowShader);
             }

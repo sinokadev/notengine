@@ -337,11 +337,20 @@ ShaderSource::ShaderSource(std::string v, std::string f) : vertexPath(v), fragme
         std::cerr << "[Error] Failed to load fragment shader source: " << f << std::endl;
     }
 }
+std::shared_ptr<ShaderSource> ShaderSource::fromStrings(std::string vSrc, std::string fSrc, std::string vLabel, std::string fLabel) {
+    auto out = std::shared_ptr<ShaderSource>(new ShaderSource());
+    out->vertexPath = std::move(vLabel);
+    out->fragmentPath = std::move(fLabel);
+    out->vertexSourceCode = std::move(vSrc);
+    out->fragmentSourceCode = std::move(fSrc);
+    return out;
+}
+
 bool ShaderSource::isValid() const {
     return !vertexSourceCode.empty() && !fragmentSourceCode.empty();
 }
 
-Shader::Shader(std::shared_ptr<ShaderSource> ss, unsigned int shaderId) : id(shaderId) {
+Shader::Shader(std::shared_ptr<ShaderSource> ss, unsigned int shaderId) : id(shaderId), source(ss) {
     if (!ss || !ss->isValid()) {
         return;
     }

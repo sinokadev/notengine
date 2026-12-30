@@ -68,10 +68,13 @@ public:
 
     /** @brief Loads each shader from the built-in registry, runtime registry, then file path. */
     ShaderSource(std::string v, std::string f);
+    /** @brief Creates a ShaderSource directly from in-memory GLSL strings. */
+    static std::shared_ptr<ShaderSource> fromStrings(std::string vSrc, std::string fSrc, std::string vLabel = "", std::string fLabel = "");
     /** @brief Reports whether both shader source strings were loaded. */
     bool isValid() const;
 
 private:
+    ShaderSource() = default;
 };
 
 /** @brief Compiled OpenGL shader program with cached uniform locations. */
@@ -131,6 +134,10 @@ public:
     unsigned int getId() const;
     /** @brief Returns the underlying OpenGL program ID. */
     unsigned int getShaderProgram() const;
+    /** @brief Returns the ShaderSource used to build this program, if retained. */
+    const std::shared_ptr<ShaderSource>& getSource() const {
+        return source;
+    }
 
 private:
     int uniformLocation(const std::string& name) const;
@@ -138,6 +145,7 @@ private:
     bool valid = false;
     unsigned int shaderProgram = 0;
     unsigned int id = 0;
+    std::shared_ptr<ShaderSource> source;
     std::string errorLog;
     mutable std::unordered_map<std::string, int> uniformLocations;
 };
@@ -161,6 +169,26 @@ class ParticleShader {
 public:
     /** @brief Returns paths for the built-in particle vertex and fragment shaders. */
     static ShaderSource GetSource();
+};
+
+/** @brief Extensible GPU vertex deformation hook injected into forward, shadow, and pre-pass shaders.
+ *
+ * Supply a GLSL snippet defining:
+ * @code
+ * void knotDeformVertex(inout vec3 position, inout vec3 normal, inout vec3 tangent, vec2 texCoords, uint vertexId)
+ * @endcode
+ * Because @c vertexId (@c gl_VertexID) is provided, bone skinning, morph targets, and procedural
+ * deformations can all be implemented via SSBOs/UBOs/textures without modifying @ref knot::Vertex.
+ */
+struct VertexDeformer {
+    /** @brief Unique cache key identifying this deformation snippet. */
+    std::string id;
+    /** @brief GLSL snippet defining @c knotDeformVertex(...) (may declare uniforms, UBOs, SSBOs, helpers). */
+    std::string glslSource;
+    /** @brief Optional callback invoked right before each deformed draw to bind uniforms/SSBOs/textures. */
+    std::function<void(Shader&)> bind;
+    /** @brief Hint indicating whether the deformation changes over time (invalidates static point shadow cache). */
+    bool dynamic = true;
 };
 
 /** @brief Base material that binds an associated shader program and optional custom uniforms/textures. */
@@ -244,6 +272,24 @@ public:
         uniformCallback = std::move(callback);
     }
 
+    /** @brief Attaches an optional GPU vertex deformer hook used across forward, shadow, and pre-pass rendering. */
+    void setVertexDeformer(std::shared_ptr<VertexDeformer> deformer) {
+        vertexDeformer = std::move(deformer);
+    }
+
+    /** @brief Returns the attached GPU vertex deformer, or nullptr if none is set. */
+    const std::shared_ptr<VertexDeformer>& getVertexDeformer() const {
+        return vertexDeformer;
+    }
+
+    /** @brief Temporarily binds this material using @p overrideShader (used for deformed shader variants). */
+    void bindWithShader(std::shared_ptr<Shader> overrideShader) {
+        std::shared_ptr<Shader> original = std::move(shader);
+        shader = std::move(overrideShader);
+        bind();
+        shader = std::move(original);
+    }
+
     /** @brief Applies stored custom uniforms, textures, and the optional callback to the bound shader. */
     void applyCustomUniforms() const {
         applyCustomUniforms(true);
@@ -285,6 +331,7 @@ private:
     std::unordered_map<std::string, UniformValue> customUniforms;
     std::unordered_map<std::string, TextureBinding> customTextures;
     UniformCallback uniformCallback;
+    std::shared_ptr<VertexDeformer> vertexDeformer;
 };
 
 /** @brief Diffuse texture material for the built-in alpha shader. */

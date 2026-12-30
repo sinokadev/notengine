@@ -1,10 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <glad/gl.h>
@@ -12,6 +15,113 @@
 
 namespace knot {
 namespace renderer_detail {
+
+inline bool isIdentChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+inline void replaceIdentifier(std::string& text, const std::string& from, const std::string& to) {
+    std::size_t pos = 0;
+    while ((pos = text.find(from, pos)) != std::string::npos) {
+        const bool leftOk = (pos == 0) || !isIdentChar(text[pos - 1]);
+        const std::size_t end = pos + from.size();
+        const bool rightOk = (end >= text.size()) || !isIdentChar(text[end]);
+        if (leftOk && rightOk) {
+            text.replace(pos, from.size(), to);
+            pos += to.size();
+        } else {
+            pos += from.size();
+        }
+    }
+}
+
+inline std::string injectVertexDeformerGLSL(const std::string& baseVert, const std::string& deformerGlsl, bool hasTexCoords, bool hasNormal,
+                                            bool hasTangent) {
+    const std::size_t mainPos = baseVert.find("void main()");
+    if (mainPos == std::string::npos) {
+        return {};
+    }
+    const std::size_t bracePos = baseVert.find('{', mainPos);
+    if (bracePos == std::string::npos) {
+        return {};
+    }
+
+    std::string header = baseVert.substr(0, mainPos);
+    std::string mainSig = baseVert.substr(mainPos, bracePos - mainPos + 1);
+    std::string body = baseVert.substr(bracePos + 1);
+
+    replaceIdentifier(body, "aPos", "knotDeformPos");
+    if (hasNormal) {
+        replaceIdentifier(body, "aNormal", "knotDeformNormal");
+    }
+    if (hasTangent) {
+        replaceIdentifier(body, "aTangent", "knotDeformTangent");
+    }
+
+    std::string preamble = "\n    vec3 knotDeformPos = aPos;\n";
+    preamble += hasNormal ? "    vec3 knotDeformNormal = aNormal;\n" : "    vec3 knotDeformNormal = vec3(0.0, 1.0, 0.0);\n";
+    preamble += hasTangent ? "    vec3 knotDeformTangent = aTangent;\n" : "    vec3 knotDeformTangent = vec3(1.0, 0.0, 0.0);\n";
+    preamble += hasTexCoords ? "    vec2 knotDeformUV = aTexCoords;\n" : "    vec2 knotDeformUV = vec2(0.0);\n";
+    preamble += "    knotDeformVertex(knotDeformPos, knotDeformNormal, knotDeformTangent, knotDeformUV, uint(gl_VertexID));\n";
+
+    std::string out;
+    out.reserve(baseVert.size() + deformerGlsl.size() + preamble.size() + 64);
+    out += header;
+    out += "\n// --- VertexDeformer begin ---\n";
+    out += deformerGlsl;
+    out += "\n// --- VertexDeformer end ---\n";
+    out += mainSig;
+    out += preamble;
+    out += body;
+    return out;
+}
+
+inline std::unordered_map<std::string, std::shared_ptr<Shader>>& getDeformedShaderCache() {
+    static std::unordered_map<std::string, std::shared_ptr<Shader>> cache;
+    return cache;
+}
+
+inline void clearDeformedShaderCache() {
+    getDeformedShaderCache().clear();
+}
+
+inline std::shared_ptr<Shader> getOrCreateDeformedShader(const std::shared_ptr<Shader>& baseShader, const std::shared_ptr<VertexDeformer>& deformer,
+                                                         const char* passName, bool hasTexCoords = true, bool hasNormal = true,
+                                                         bool hasTangent = true) {
+    if (!baseShader || !baseShader->isValid() || !deformer || deformer->glslSource.empty() || deformer->id.empty()) {
+        return baseShader;
+    }
+
+    const auto& baseSource = baseShader->getSource();
+    if (!baseSource || !baseSource->isValid()) {
+        return baseShader;
+    }
+
+    const std::string key = std::to_string(baseShader->getShaderProgram()) + ":" + passName + ":" + deformer->id;
+    auto& cache = getDeformedShaderCache();
+    if (auto it = cache.find(key); it != cache.end()) {
+        return it->second ? it->second : baseShader;
+    }
+
+    const std::string patchedVert = injectVertexDeformerGLSL(baseSource->vertexSourceCode, deformer->glslSource, hasTexCoords, hasNormal, hasTangent);
+    if (patchedVert.empty()) {
+        std::cerr << "[Error] VertexDeformer '" << deformer->id << "' (" << passName << "): could not locate void main() in vertex shader\n";
+        cache.emplace(key, nullptr);
+        return baseShader;
+    }
+
+    auto variantSource = ShaderSource::fromStrings(patchedVert, baseSource->fragmentSourceCode, baseSource->vertexPath + "#deform=" + deformer->id,
+                                                   baseSource->fragmentPath);
+    auto variant = std::make_shared<Shader>(variantSource, 0u);
+    if (!variant->isValid()) {
+        std::cerr << "[Error] VertexDeformer '" << deformer->id << "' (" << passName << ") compile/link failed: " << variant->getErrorLog() << '\n';
+        cache.emplace(key, nullptr);
+        return baseShader;
+    }
+
+    cache.emplace(key, variant);
+    return variant;
+}
 
 inline void setObjectLabel(GLenum identifier, GLuint name, const char* label) {
     if (glObjectLabel != nullptr && name != 0 && label != nullptr) {
