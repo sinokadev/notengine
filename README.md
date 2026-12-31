@@ -8,7 +8,7 @@ A code-first game engine built on OpenGL, empowering you to build everything fro
 
 **PRs and issues are welcome!**
 
-2026-10-12: Anyway, it works.
+2027-01-01: Maybe I should write the code myself.
 
 ![](./images/reflection_probe.png)  
 
