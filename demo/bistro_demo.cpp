@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -14,6 +15,7 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <knot/engine.h>
@@ -89,15 +91,24 @@ int main(int argc, char** argv) {
 
     const std::string dayHdr = knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr";
     const std::string duskHdr = knot::getSourceRoot() + "assets/Bistro_v5_2/san_giuseppe_bridge_4k.hdr";
-    bool useDaySky = std::filesystem::exists(dayHdr);
+    bool useDaySky = false;
     const std::string initialHdr = useDaySky ? dayHdr : duskHdr;
     const std::string fbxPath = (argc > 1) ? std::string(argv[1]) : (knot::getSourceRoot() + "assets/Bistro_v5_2/BistroExterior.fbx");
     const bool loadInterior = (argc <= 1);
     const std::string interiorFbxPath = knot::getSourceRoot() + "assets/Bistro_v5_2/BistroInterior.fbx";
 
-    const glm::vec3 sunDir = glm::normalize(glm::vec3(-0.45f, -0.72f, -0.52f));
+    float sunElevationDeg = 32.870582580566406f;
+    float sunAzimuthDeg = 33.25927734375f;
+    const auto computeSunDirection = [](float elevationDeg, float azimuthDeg) {
+        const float elevRad = glm::radians(elevationDeg);
+        const float azimRad = glm::radians(azimuthDeg);
+        // Light travels from sun toward origin, so light direction is -toSun.
+        const glm::vec3 toSun(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
+        return glm::normalize(-toSun);
+    };
+    const glm::vec3 sunDir = computeSunDirection(sunElevationDeg, sunAzimuthDeg);
     const glm::vec3 sunBaseTint(1.0f, 2.15f / 2.4f, 1.75f / 2.4f);
-    float sunIntensity = 1.0f;
+    float sunIntensity = 2.7560222148895264f;
 
     std::size_t objectCount = 0;
     std::size_t pointLightCount = 0;
@@ -214,14 +225,23 @@ int main(int argc, char** argv) {
 
     knot::runtime_settings.sky_ibl_intensity = useDaySky ? 0.45f : 1.4f;
     knot::runtime_settings.ambient = 1.0f;
+    knot::runtime_settings.auto_exposure = true;
     knot::runtime_settings.exposure = 1.15f;
+    knot::runtime_settings.exposure_compensation = 1.0f;
     knot::runtime_settings.reflection_probe = true;
     knot::runtime_settings.reflection_probe_intensity = 1.1f;
     knot::runtime_settings.tonemap_mode = knot::ToneMapMode::ACES;
+    knot::runtime_settings.shadow = true;
     knot::runtime_settings.csm = true;
+    knot::runtime_settings.pcss = true;
     knot::runtime_settings.ssao = true;
+    knot::runtime_settings.ssgi = true;
     knot::runtime_settings.ssr = true;
     knot::runtime_settings.volumetric_fog = true;
+    knot::runtime_settings.volumetric_fog_density = 0.001095580984838307f;
+    knot::runtime_settings.volumetric_fog_anisotropy = 0.5f;
+    knot::runtime_settings.volumetric_fog_max_distance = 80.0f;
+    knot::runtime_settings.volumetric_fog_steps = 32;
     knot::runtime_settings.profiling = true;
     // 2x SSAA: render each dimension at twice the framebuffer resolution.
     if (const auto scaleResult = knot::Renderer::get().setRenderScale(2.0f); !scaleResult) {
@@ -233,8 +253,8 @@ int main(int argc, char** argv) {
     }
 
     // Starting street viewpoint looking down the Bistro cafe facade.
-    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(14.61f, 4.29f, -41.81f), 55.0f, 0.1f, 500.0f);
-    camera->lookAtTarget(glm::vec3(4.0f, 3.2f, -10.0f));
+    auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(-20.163379669189453f, 7.33669900894165f, 0.8846718072891235f), 55.0f, 0.1f, 500.0f);
+    camera->rotation = glm::normalize(glm::quat(-0.9888084530830383f, 0.06765492260456085f, 0.13265909254550934f, 0.00907385628670454f));
     camera->speed = 0.01f;
     scene.setCamera(camera);
 
@@ -249,16 +269,13 @@ int main(int argc, char** argv) {
     bool dofEnabled = true;
     bool dofAutoFocus = true;
     bool motionBlurEnabled = true;
-    bool lensFlareEnabled = true;
+    bool lensFlareEnabled = false;
     knot::post::DepthOfFieldOptions dofOptions;
     dofOptions.autoFocus = dofAutoFocus;
     dofOptions.focusRange = 12.0f;
     dofOptions.maxBlur = 2.0f;
     (void)knot::post::enableDepthOfField(dofOptions);
     (void)knot::post::enableMotionBlur();
-    (void)knot::post::enableLensFlare();
-    float sunElevationDeg = 46.0f;
-    float sunAzimuthDeg = -139.0f;
     float renderScale = knot::Renderer::get().getRenderScale();
     bool renderScalePending = false;
     bool settingsPanelVisible = true;
@@ -365,11 +382,7 @@ int main(int argc, char** argv) {
     };
 
     auto updateSunLight = [&]() {
-        const float elevRad = glm::radians(sunElevationDeg);
-        const float azimRad = glm::radians(sunAzimuthDeg);
-        // Light travels from sun toward origin, so light direction is -toSun.
-        const glm::vec3 toSun(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
-        const glm::vec3 lightDir = glm::normalize(-toSun);
+        const glm::vec3 lightDir = computeSunDirection(sunElevationDeg, sunAzimuthDeg);
         const glm::vec3 scaledDiffuse = sunBaseTint * sunIntensity;
         for (const auto& lightPtr : scene.getLightManager().getLights()) {
             if (auto* dl = dynamic_cast<knot::DirLight*>(lightPtr.get())) {

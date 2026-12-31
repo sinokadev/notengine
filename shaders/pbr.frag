@@ -367,7 +367,7 @@ void main() {
     vec3 finalSpecular = mix(specularIBL, ssr.rgb * brdfSpecular, ssrMask);
     float diffuseOcclusion = ao * ssao;
     float specularOcclusion = mix(1.0, diffuseOcclusion, 0.5);
-    vec3 ambient = (kD_ibl * (diffuseIBL + diffuseSSGI * ssgiIntensity) * diffuseOcclusion + finalSpecular * specularOcclusion) * ambientIntensity;
+    vec3 ambient = (kD_ibl * (diffuseIBL * diffuseOcclusion + diffuseSSGI * ssgiIntensity) + finalSpecular * specularOcclusion) * ambientIntensity;
 
     vec3 finalColor = ambient + directLighting;
 

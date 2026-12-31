@@ -25,7 +25,11 @@ void main() {
         discard;
     }
 
-    NormalDepth = vec4(normalize(ViewNormal), ViewDepth);
+    vec3 viewNormal = normalize(ViewNormal);
+    if (!gl_FrontFacing) {
+        viewNormal = -viewNormal;
+    }
+    NormalDepth = vec4(viewNormal, ViewDepth);
     float roughness = hasRoughnessMap ? texture(material.roughnessMap, TexCoords).r : materialRoughness;
     Roughness = clamp(roughness, 0.0, 1.0);
 }

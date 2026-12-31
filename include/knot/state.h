@@ -223,11 +223,11 @@ struct RuntimeSettings {
 
     /** @brief Screen-space indirect diffuse lighting intensity multiplier.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f (>= 0.01f in debug view). */
-    float ssgi_intensity = 0.35f;
+    float ssgi_intensity = 0.75f;
 
     /** @brief Screen-space indirect diffuse lighting ray length in world units.
      *  @details Applied next frame via shader uniform in Renderer::renderSSGI(); clamped to >= 0.01f. */
-    float ssgi_radius = 2.0f;
+    float ssgi_radius = 4.0f;
 
     /** @brief Enables local reflection-probe contributions to image-based lighting.
      *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe maps). */

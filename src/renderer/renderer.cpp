@@ -265,7 +265,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
 
         ssgiDebugShader->use();
         ssgiDebugShader->set("ssgiInput", 0);
-        ssgiDebugShader->set("displayIntensity", sanitizeAtLeast(runtime_settings.ssgi_intensity, 0.01f, 0.35f));
+        ssgiDebugShader->set("displayIntensity", sanitizeAtLeast(runtime_settings.ssgi_intensity, 0.01f, 0.75f));
 
         renderQuad();
 

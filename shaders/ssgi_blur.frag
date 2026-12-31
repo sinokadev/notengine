@@ -43,7 +43,7 @@ void main() {
     float planeThreshold = max(0.03, centerDepth * 0.015);
     float invTwoSigmaSq = 1.0 / (2.0 * planeThreshold * planeThreshold);
 
-    vec3 weightedLight = vec3(0.0);
+    vec4 weightedSSGI = vec4(0.0);
     float totalWeight = 0.0;
 
     for (int y = -2; y <= 2; ++y) {
@@ -76,10 +76,10 @@ void main() {
             float spatialWeight = exp(-dot(offset, offset) * 0.25);
 
             float weight = planeWeight * depthWeight * normalWeight * spatialWeight;
-            weightedLight += texture(ssgiInput, sampleUV).rgb * weight;
+            weightedSSGI += texture(ssgiInput, sampleUV) * weight;
             totalWeight += weight;
         }
     }
 
-    BlurredIndirectLight = vec4(weightedLight / max(totalWeight, 0.0001), 1.0);
+    BlurredIndirectLight = weightedSSGI / max(totalWeight, 0.0001);
 }

@@ -451,7 +451,7 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
     ssgiShader->set("projection", projection);
     ssgiShader->set("inverseProjection", glm::inverse(projection));
     ssgiShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
-    ssgiShader->set("radius", sanitizeAtLeast(runtime_settings.ssgi_radius, 0.01f, 2.0f));
+    ssgiShader->set("radius", sanitizeAtLeast(runtime_settings.ssgi_radius, 0.01f, 4.0f));
 
     renderQuad();
 

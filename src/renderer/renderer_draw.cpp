@@ -533,7 +533,7 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
 
         shader->set("ssgiEnabled", runtime_settings.ssgi && !captureRadiance && !ssgiRadiancePass);
         shader->set("ssgiRadiancePass", ssgiRadiancePass);
-        shader->set("ssgiIntensity", sanitizeNonNegative(runtime_settings.ssgi_intensity, 0.35f));
+        shader->set("ssgiIntensity", sanitizeNonNegative(runtime_settings.ssgi_intensity, 0.75f));
 
         glActiveTexture(GL_TEXTURE18);
         glBindTexture(GL_TEXTURE_2D, ssrBlurTexture);
