@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -981,16 +982,34 @@ std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
         try {
             Imf::RgbaInputFile file(path.c_str());
             const Imath::Box2i dw = file.dataWindow();
-            const int width = dw.max.x - dw.min.x + 1;
-            const int height = dw.max.y - dw.min.y + 1;
-            if (width <= 0 || height <= 0) {
+            constexpr std::int64_t kMaxSafeExrDim = 16384;
+            const std::int64_t width64 = static_cast<std::int64_t>(dw.max.x) - static_cast<std::int64_t>(dw.min.x) + 1;
+            const std::int64_t height64 = static_cast<std::int64_t>(dw.max.y) - static_cast<std::int64_t>(dw.min.y) + 1;
+            GLint maxTextureSize = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+            const std::int64_t maxDim = (maxTextureSize > 0) ? std::min<std::int64_t>(maxTextureSize, kMaxSafeExrDim) : kMaxSafeExrDim;
+            if (width64 <= 0 || height64 <= 0 || width64 > maxDim || height64 > maxDim) {
                 std::cout << "[Error] EXR Texture has invalid dimensions at path: " << path << std::endl;
+                return nullptr;
+            }
+            const int width = static_cast<int>(width64);
+            const int height = static_cast<int>(height64);
+            const std::size_t pixelCount = static_cast<std::size_t>(width64) * static_cast<std::size_t>(height64);
+            if (pixelCount > static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(Imf::Rgba)) {
+                std::cout << "[Error] EXR Texture dimensions overflow at path: " << path << std::endl;
+                return nullptr;
+            }
+            const std::int64_t minX = static_cast<std::int64_t>(dw.min.x);
+            const std::int64_t minY = static_cast<std::int64_t>(dw.min.y);
+            const std::int64_t yTerm = minY * width64;
+            if ((minX < 0 && yTerm < std::numeric_limits<std::ptrdiff_t>::min() - minX + 1) ||
+                (minX > 0 && yTerm > std::numeric_limits<std::ptrdiff_t>::max() - minX)) {
+                std::cout << "[Error] EXR Texture dataWindow offset overflows at path: " << path << std::endl;
                 return nullptr;
             }
 
             Imf::Array2D<Imf::Rgba> pixels(height, width);
-            const std::ptrdiff_t baseOffset =
-                -static_cast<std::ptrdiff_t>(dw.min.x) - static_cast<std::ptrdiff_t>(dw.min.y) * static_cast<std::ptrdiff_t>(width);
+            const std::ptrdiff_t baseOffset = static_cast<std::ptrdiff_t>(-(minX + yTerm));
             file.setFrameBuffer(&pixels[0][0] + baseOffset, 1, static_cast<std::size_t>(width));
             file.readPixels(dw.min.y, dw.max.y);
 
