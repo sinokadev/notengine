@@ -15,6 +15,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "GeneratedShaders.h"
+#include "scene_asset_path.h"
 
 namespace knot {
 
@@ -37,7 +38,11 @@ constexpr const char* kDefaultEngineRoot = "";
 #endif
 
 std::string normalizeRoot(const std::string& root) {
-    const std::filesystem::path path = root.empty() ? std::filesystem::current_path() : std::filesystem::absolute(root);
+    std::error_code ec;
+    const std::filesystem::path path = root.empty() ? std::filesystem::current_path(ec) : std::filesystem::absolute(root, ec);
+    if (ec || path.empty()) {
+        return root;
+    }
     std::string normalized = path.lexically_normal().string();
     if (!normalized.empty() && normalized.back() != '/' && normalized.back() != '\\') {
         normalized += std::filesystem::path::preferred_separator;
@@ -59,35 +64,51 @@ std::string loadShaderSource(const std::string& path) {
 
 std::string resolveShaderIncludePath(const std::string& includeName, const std::string& currentPath) {
     namespace fs = std::filesystem;
-    if (includeName.empty()) {
+    if (includeName.empty() || includeName.find('\0') != std::string::npos) {
         return {};
     }
 
     const fs::path includePath(includeName);
-    if (includePath.is_absolute()) {
-        return includePath.lexically_normal().string();
+    if (includePath.is_absolute() || includePath.has_root_name()) {
+        return {};
     }
+
+    const fs::path engineShaders = fs::path(getEngineRoot()) / "shaders";
+    const fs::path sourceShaders = fs::path(getSourceRoot()) / "shaders";
 
     if (!currentPath.empty()) {
         const fs::path current(currentPath);
-        const fs::path fromCurrent = current.has_parent_path() ? (current.parent_path() / includePath) : includePath;
-        if (fs::exists(fromCurrent)) {
-            return fromCurrent.lexically_normal().string();
+        const fs::path currentDir = current.has_parent_path() ? current.parent_path() : fs::path(".");
+        if (const auto resolved = resolveContained(includeName, currentDir, currentDir)) {
+            return resolved->string();
+        }
+        if (const auto resolved = resolveContained(includeName, currentDir, engineShaders)) {
+            return resolved->string();
+        }
+        if (const auto resolved = resolveContained(includeName, currentDir, sourceShaders)) {
+            return resolved->string();
         }
     }
 
-    const fs::path fromEngine = fs::path(getEngineRoot()) / "shaders" / includePath;
-    if (fs::exists(fromEngine)) {
-        return fromEngine.lexically_normal().string();
+    if (const auto resolved = resolveContained(includeName, engineShaders, engineShaders)) {
+        return resolved->string();
     }
 
-    const fs::path fromSource = fs::path(getSourceRoot()) / "shaders" / includePath;
-    if (fs::exists(fromSource)) {
-        return fromSource.lexically_normal().string();
+    if (const auto resolved = resolveContained(includeName, sourceShaders, sourceShaders)) {
+        return resolved->string();
     }
 
-    // Fallback to engine shader dir path even if not present on disk (embedded/runtime registry may provide it).
-    return (fs::path(getEngineRoot()) / "shaders" / includePath).lexically_normal().string();
+    // Fallback to engine shader dir path only when normalized include stays relative (embedded/runtime registry may provide it).
+    const fs::path normInclude = includePath.lexically_normal();
+    if (normInclude.empty() || normInclude.is_absolute() || normInclude.has_root_name()) {
+        return {};
+    }
+    for (const auto& part : normInclude) {
+        if (part == "..") {
+            return {};
+        }
+    }
+    return (engineShaders / normInclude).lexically_normal().string();
 }
 
 std::string preprocessShaderSource(const std::string& source, const std::string& currentPath, std::unordered_set<std::string>& includeStack,
