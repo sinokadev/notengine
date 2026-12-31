@@ -260,3 +260,37 @@
 - [x] `loadEXRTexture()`에서 `width <= 0 || height <= 0` 검증 및 `dw.min.y * width` 64-bit 오프셋 연산 적용
 - [x] `Shader::uniformLocation()`에서 무효 셰이더(`!valid || shaderProgram == 0`) 조기 반환 처리
 - [x] `ObjectManager::registerObject()`에 동일 `std::shared_ptr<Object>` 중복 자동-ID 등록 방지
+
+### 2027-01 코드베이스 정밀 점검 후속 과제
+> 출처: [todo/2027/01/0015.md](todo/2027/01/0015.md)
+
+#### P0 — 크래시 · UB · 보안
+- [x] `[P0]` `src/texture.cpp:983-996`: EXR `dataWindow` 64-bit 폭/높이 오버플로 및 최대 크기 상한 검증 추가 ([0015](todo/2027/01/0015.md))
+- [x] `[P0]` `src/resources.cpp:40,66-86`: 셰이더 `#include` 경로 탈출(`resolveContained`) 차단 및 `fs::exists`/`current_path`/`absolute` no-throw 전환 ([0015](todo/2027/01/0015.md))
+- [ ] `[P0]` `src/bone_tween.cpp:22-43,463`: `readContainedBoneGLTFFile()`의 `resolveContained()` 통합 및 `loadSkinnedFBX()` `fs::exists(path, ec)` no-throw 전환 ([0015](todo/2027/01/0015.md))
+- [ ] `[P0]` `src/engine.cpp:427-445,477-482`: `Engine::loadSceneAsync()`의 `targetScene` raw `Scene*` 수명 안전성 강화 (`weak_ptr` 또는 소멸 취소 훅 검토) ([0015](todo/2027/01/0015.md))
+- [ ] `[P0]` `src/renderer/renderer_internal.h:112-116`: 변형 셰이더 캐시 키에서 `GLuint` 재사용 버그 방지(단조 증가 고유 ID 또는 `weak_ptr<ShaderSource>`) ([0015](todo/2027/01/0015.md))
+
+#### P1 — 구조 · 유지보수 · 리소스 수명 · 테스트
+- [ ] `[P1]` `src/audio.cpp:124-126,235-245`: EFX 리버브 적용 대상을 3D(`spatialized`) 사운드로 제한하거나 2D 적용 옵션 분리 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `src/audio.cpp:427-458`: `Audio::load()` 이중 버퍼(스테레오+모노) 메모리 절감 옵션 및 추후 스트리밍 검토 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `src/window.cpp:16-18,57-60,74-77`: `Window::init()` 해상도 검증, `loop()` 널 가드, 전역 `glfwTerminate()` 참조 카운트 검토 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `src/engine.cpp:114,154-160`: `Engine::init()`에서 사전 설정된 `runtime_settings.frame_rate_mode` 덮어쓰기 수정 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `src/loading.cpp:239-243,320-355`: `DefaultLoadingScreen`의 `GL_UNPACK_ALIGNMENT` 및 `glBlendFunc`/`glActiveTexture`/`glClearColor`/`glViewport` 상태 복원 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `src/scene.cpp:80-90`, `src/renderer/renderer_capture.cpp:530-535`: `Scene::ReflectionProbe` raw `GLuint`를 `std::shared_ptr<Texture>` 소유권으로 전환 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `cmake/Install.cmake:19-23`, `include/sokol/`: 미사용 `include/sokol/` 정리 및 설치 시 비공개 서드파티 헤더 제외 규칙 정비 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `src/resources.cpp:23-25,239-251`: `sourceRoot`/`engineRoot` 전역 문자열 스레드 안전성 보호(`shared_mutex` 또는 불변 계약) ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` `tests/`: `Audio` 런타임 기능, `Texture` EXR 경계값, 셰이더 `#include` 탈출 차단, `Window`, `bone_tween` 단위 테스트 추가 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` (기존 항목 연계) 라이브러리 내부 `std::cerr`/`std::cout` 출력 정리 → 위 `로깅 시스템` 도입 시 일괄 교체 ([0015](todo/2027/01/0015.md))
+- [ ] `[P1]` (기존 항목 연계) `src/scene_seno.cpp:35-118,610-614`: `loadSeno()` 내부 `throw` 제어 흐름 제거 → 위 `Scene::loadSeno 리팩토링` 시 `VoidResult` 헬퍼로 전환 ([0015](todo/2027/01/0015.md))
+
+#### P2 — 정리 · 정합성 · 저비용 개선
+- [ ] `[P2]` `roadmap.md:177`: EXR 지원 표기를 `TinyEXR`에서 실제 사용 중인 `OpenEXR` v3.3.2로 정정 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `src/mesh_helper.cpp:624-636`, `src/fbx_loader.cpp:518-523`: 중복된 경로 포함 검증 로직을 `resolveContained()`로 통합 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `src/audio.cpp:544-550`: `Audio::setSourcePosition()`의 미존재 그룹/이름 반환 정책(`{}` vs `NotFound`) 정리 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `src/resources.cpp:253`: `ShaderRegistry::registerSource()` 리턴 타입(`bool` → `VoidResult`) 검토 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `include/knot/state.h:467,474`: Deprecated 별칭(`EngineSettings`, `engine_settings`) 제거 시점 확정 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `src/texture.cpp:956`: `Texture::fromFile()` 실패 시 오류 계약 개선 검토 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `src/audio.cpp:335`: 로거 도입 후 `TODO` 주석 제거 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `CMakeLists.txt:150-163`, `cmake/Install.cmake:78-84`: 정적 라이브러리용 `OpenEXR::OpenEXR` `INTERFACE` 재노출 의도 주석화 ([0015](todo/2027/01/0015.md))
+- [ ] `[P2]` `src/renderer/renderer_internal.h:47-88`: `injectVertexDeformerGLSL()`의 주석/문자열 내 오치환 및 `void main(void)` 미지원 개선 ([0015](todo/2027/01/0015.md))
