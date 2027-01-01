@@ -292,6 +292,7 @@ endfunction()
 
 # Pure-CPU unit tests
 notengine_add_test(error_contract error_contract.cpp cpu)
+notengine_add_test(logger logger.cpp cpu)
 notengine_add_test(timers timers.cpp cpu)
 notengine_add_test(time_control time_control.cpp cpu)
 notengine_add_test(async_loading async_loading.cpp cpu)

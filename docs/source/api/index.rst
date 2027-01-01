@@ -16,5 +16,6 @@ API
    post
    event
    key
+   logger
    utility
    toolkit
