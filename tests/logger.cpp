@@ -35,14 +35,22 @@ int main() {
         require(logger.getLogs().empty(), "getLogs should be empty after clear()");
 
         // Verify string formatting helper
-        Log msgOnly{LogLevel::Info, {}, "hello world", std::nullopt};
-        require(formatLog(msgOnly) == "[INFO] hello world", "formatLog message-only mismatch");
+        Log msgOnly{LogLevel::Info, {}, "hello world", std::nullopt, {LogSourceType::Game, ""}};
+        require(formatLog(msgOnly) == "[INFO] [Game] hello world", "formatLog message-only mismatch");
 
-        Log errOnly{LogLevel::Error, {}, "", make_error(ErrorCode::NotFound, "missing file")};
-        require(formatLog(errOnly) == "[ERROR] NotFound: missing file", "formatLog error-only mismatch");
+        Log errOnly{LogLevel::Error, {}, "", make_error(ErrorCode::NotFound, "missing file"), {LogSourceType::Window, "GLFW"}};
+        require(formatLog(errOnly) == "[ERROR] [Window/GLFW] NotFound: missing file", "formatLog error-only with detail mismatch");
 
-        Log msgAndErr{LogLevel::Warn, {}, "load failed", make_error(ErrorCode::IoFailed, "permission denied")};
-        require(formatLog(msgAndErr) == "[WARN] load failed: IoFailed: permission denied", "formatLog message+error mismatch");
+        Log msgAndErr{LogLevel::Warn, {}, "load failed", make_error(ErrorCode::IoFailed, "permission denied"), {LogSourceType::Audio, "OpenAL"}};
+        require(formatLog(msgAndErr) == "[WARN] [Audio/OpenAL] load failed: IoFailed: permission denied", "formatLog message+error+detail mismatch");
+
+        // Verify source type string helper
+        require(logSourceTypeToString(LogSourceType::Game) == "Game", "LogSourceType::Game string mismatch");
+        require(logSourceTypeToString(LogSourceType::Engine) == "Engine", "LogSourceType::Engine string mismatch");
+        require(logSourceTypeToString(LogSourceType::Renderer) == "Renderer", "LogSourceType::Renderer string mismatch");
+        require(logSourceTypeToString(LogSourceType::Window) == "Window", "LogSourceType::Window string mismatch");
+        require(logSourceTypeToString(LogSourceType::Audio) == "Audio", "LogSourceType::Audio string mismatch");
+        require(logSourceTypeToString(LogSourceType::Other) == "Other", "LogSourceType::Other string mismatch");
 
         // Verify all severity helpers
         logger.trace("trace msg");
@@ -55,6 +63,7 @@ int main() {
         auto logs = logger.getLogs();
         require(logs.size() == 6, "expected 6 logs at Trace level");
         require(logs[0].level == LogLevel::Trace && logs[0].message == "trace msg", "trace log mismatch");
+        require(logs[0].source.type == LogSourceType::Game && logs[0].source.detail.empty(), "default source should be Game");
         require(logs[5].level == LogLevel::Fatal && logs[5].message == "fatal msg", "fatal log mismatch");
 
         // Verify Error and Result / VoidResult overloads
@@ -78,12 +87,35 @@ int main() {
 
         logs = logger.getLogs();
         require(logs.size() == 6, "successful results should not emit logs; expected 6 error logs");
-        require(formatLog(logs[0]) == "[ERROR] InvalidArgument: bad arg", "error overload mismatch");
-        require(formatLog(logs[1]) == "[ERROR] with context: ParseFailed: bad syntax", "message+error overload mismatch");
-        require(formatLog(logs[2]) == "[ERROR] NotInitialized: not ready", "Result<T> error overload mismatch");
-        require(formatLog(logs[3]) == "[ERROR] init check: NotInitialized: not ready", "message+Result<T> error overload mismatch");
-        require(formatLog(logs[4]) == "[ERROR] OpenGLError: gl fail", "VoidResult error overload mismatch");
-        require(formatLog(logs[5]) == "[ERROR] draw check: OpenGLError: gl fail", "message+VoidResult error overload mismatch");
+        require(formatLog(logs[0]) == "[ERROR] [Game] InvalidArgument: bad arg", "error overload mismatch");
+        require(formatLog(logs[1]) == "[ERROR] [Game] with context: ParseFailed: bad syntax", "message+error overload mismatch");
+        require(formatLog(logs[2]) == "[ERROR] [Game] NotInitialized: not ready", "Result<T> error overload mismatch");
+        require(formatLog(logs[3]) == "[ERROR] [Game] init check: NotInitialized: not ready", "message+Result<T> error overload mismatch");
+        require(formatLog(logs[4]) == "[ERROR] [Game] OpenGLError: gl fail", "VoidResult error overload mismatch");
+        require(formatLog(logs[5]) == "[ERROR] [Game] draw check: OpenGLError: gl fail", "message+VoidResult error overload mismatch");
+
+        // Verify knot::log namespace shortcuts and LogChannel
+        logger.clear();
+        log::info("shortcut msg");
+        log::engine.info("boot");
+        log::renderer.warn("low fps");
+        log::window("GLFW").error("window fail");
+        auto openal = log::audio("OpenAL");
+        openal.info("device ready");
+        openal.error("stream check", errVoid);
+        log::source(LogSourceType::Audio, "miniaudio").debug("fallback ready");
+        log::source("CustomMod").trace("tick");
+
+        logs = logger.getLogs();
+        require(logs.size() == 8, "expected 8 logs from knot::log shortcuts");
+        require(formatLog(logs[0]) == "[INFO] [Game] shortcut msg", "log::info mismatch");
+        require(formatLog(logs[1]) == "[INFO] [Engine] boot", "log::engine mismatch");
+        require(formatLog(logs[2]) == "[WARN] [Renderer] low fps", "log::renderer mismatch");
+        require(formatLog(logs[3]) == "[ERROR] [Window/GLFW] window fail", "log::window(\"GLFW\") mismatch");
+        require(formatLog(logs[4]) == "[INFO] [Audio/OpenAL] device ready", "openal.info mismatch");
+        require(formatLog(logs[5]) == "[ERROR] [Audio/OpenAL] stream check: OpenGLError: gl fail", "openal.error mismatch");
+        require(formatLog(logs[6]) == "[DEBUG] [Audio/miniaudio] fallback ready", "log::source(type, detail) mismatch");
+        require(formatLog(logs[7]) == "[TRACE] [Other/CustomMod] tick", "log::source(detail) mismatch");
 
         // Verify level filtering
         logger.clear();
@@ -113,7 +145,7 @@ int main() {
         require(std::filesystem::exists(outFile), "saved log file should exist");
 
         const std::string savedContent = readAll(outFile);
-        require(savedContent == "[WARN] keep warn\n[ERROR] keep error\n[FATAL] keep fatal\n", "saved log file content mismatch");
+        require(savedContent == "[WARN] [Game] keep warn\n[ERROR] [Game] keep error\n[FATAL] [Game] keep fatal\n", "saved log file content mismatch");
         std::filesystem::remove_all(tempDir);
 
         // Restore default level

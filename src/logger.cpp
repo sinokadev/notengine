@@ -26,6 +26,36 @@ std::string_view logLevelToString(LogLevel level) noexcept {
     return "UNKNOWN";
 }
 
+std::string_view logSourceTypeToString(LogSourceType type) noexcept {
+    switch (type) {
+    case LogSourceType::Game:
+        return "Game";
+    case LogSourceType::Engine:
+        return "Engine";
+    case LogSourceType::Renderer:
+        return "Renderer";
+    case LogSourceType::Window:
+        return "Window";
+    case LogSourceType::Audio:
+        return "Audio";
+    case LogSourceType::Scene:
+        return "Scene";
+    case LogSourceType::Input:
+        return "Input";
+    case LogSourceType::Shader:
+        return "Shader";
+    case LogSourceType::Asset:
+        return "Asset";
+    case LogSourceType::Physics:
+        return "Physics";
+    case LogSourceType::UI:
+        return "UI";
+    case LogSourceType::Other:
+        return "Other";
+    }
+    return "Other";
+}
+
 std::string_view errorCodeToString(ErrorCode code) noexcept {
     switch (code) {
     case ErrorCode::InvalidArgument:
@@ -56,10 +86,16 @@ std::string_view errorCodeToString(ErrorCode code) noexcept {
 
 std::string formatLog(const Log& log) {
     std::string result;
-    result.reserve(64 + log.message.size() + (log.error ? log.error->message.size() + 32 : 0));
+    result.reserve(80 + log.source.detail.size() + log.message.size() + (log.error ? log.error->message.size() + 32 : 0));
 
     result.push_back('[');
     result.append(logLevelToString(log.level));
+    result.append("] [");
+    result.append(logSourceTypeToString(log.source.type));
+    if (!log.source.detail.empty()) {
+        result.push_back('/');
+        result.append(log.source.detail);
+    }
     result.append("] ");
 
     if (!log.message.empty()) {
@@ -140,18 +176,30 @@ void Logger::clear() {
 }
 
 void Logger::log(LogLevel level, std::string_view message) {
-    record(level, message, std::nullopt);
+    record(level, LogSource{}, message, std::nullopt);
 }
 
 void Logger::log(LogLevel level, const Error& err) {
-    record(level, {}, err);
+    record(level, LogSource{}, {}, err);
 }
 
 void Logger::log(LogLevel level, std::string_view message, const Error& err) {
-    record(level, message, err);
+    record(level, LogSource{}, message, err);
 }
 
-void Logger::record(LogLevel level, std::string_view message, std::optional<Error> err) {
+void Logger::log(LogLevel level, const LogSource& source, std::string_view message) {
+    record(level, source, message, std::nullopt);
+}
+
+void Logger::log(LogLevel level, const LogSource& source, const Error& err) {
+    record(level, source, {}, err);
+}
+
+void Logger::log(LogLevel level, const LogSource& source, std::string_view message, const Error& err) {
+    record(level, source, message, err);
+}
+
+void Logger::record(LogLevel level, const LogSource& source, std::string_view message, std::optional<Error> err) {
     if (level == LogLevel::Off) {
         return;
     }
@@ -168,6 +216,7 @@ void Logger::record(LogLevel level, std::string_view message, std::optional<Erro
         entry.timestamp = std::chrono::system_clock::now();
         entry.message = std::string(message);
         entry.error = std::move(err);
+        entry.source = source;
 
         formatted = formatLog(entry);
         logs_.push_back(std::move(entry));
