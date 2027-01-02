@@ -2,7 +2,7 @@
 // Copyright 2026 SinokaDev
 
 #include <glm/gtc/matrix_transform.hpp>
-#include <iostream>
+#include <knot/logger.h>
 #include <filesystem>
 #include <knot/engine.h>
 #include <knot/scene.h>
@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
 
     const std::string scenePath = argc > 1 ? argv[1] : knot::getSourceRoot() + "assets/scene.seno";
     if (!scene.loadSeno(scenePath)) {
-        std::cerr << "[Error] Failed to load demo scene" << std::endl;
+        knot::log::error("Failed to load demo scene");
         return 1;
     }
 
@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
                     const std::string title = std::string("Knot Demo | SSAO ") + (knot::runtime_settings.ssao ? "ON (O)" : "OFF (O)") + " | SSGI " +
                                               (knot::runtime_settings.ssgi ? "ON (G)" : "OFF (G)");
                     glfwSetWindowTitle(engine.getWindow().getHandle(), title.c_str());
-                    std::cout << "SSAO: " << (knot::runtime_settings.ssao ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("SSAO: ") + (knot::runtime_settings.ssao ? "ON" : "OFF"));
 
                     event.handled = true;
                 }
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
                     const std::string title =
                         std::string("Knot Demo | SSAO ") + (knot::runtime_settings.ssao ? "ON (O)" : "OFF (O)") + " | SSGI " + ssgiState + " (G)";
                     glfwSetWindowTitle(engine.getWindow().getHandle(), title.c_str());
-                    std::cout << "SSGI: " << ssgiState << '\n';
+                    knot::log::info(std::string("SSGI: ") + ssgiState);
 
                     event.handled = true;
                 }
@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
         if (event.type == knot::EventType::User) {
             switch (event.userCode) {
             case PRINT_FPS:
-                std::cout << "FPS: " << frameCount << "\n";
+                knot::log::info("FPS: " + std::to_string(frameCount));
 
                 frameCount = 0;
                 event.handled = true;
@@ -183,10 +183,10 @@ int main(int argc, char** argv) {
                     auto currentWrite = std::filesystem::last_write_time(scenePath);
                     if (currentWrite != lastWriteTime) {
                         lastWriteTime = currentWrite;
-                        std::cout << "[Info] Scene file changed — reloading: " << scenePath << std::endl;
+                        knot::log::info("Scene file changed — reloading: " + scenePath);
 
                         if (!scene.loadSeno(scenePath)) {
-                            std::cerr << "[Error] Failed to reload scene\n";
+                            knot::log::error("Failed to reload scene");
                         } else {
                             // Re-apply HDR (keeps behavior consistent with initial load)
                             scene.loadHDRMap(knot::getSourceRoot() + "assets/DaySkyHDRI001A_4K_HDR.exr");
@@ -198,7 +198,7 @@ int main(int argc, char** argv) {
                             lastX = static_cast<float>(engine.getWindow().getFramebufferWidth()) / 2.0f;
                             lastY = static_cast<float>(engine.getWindow().getFramebufferHeight()) / 2.0f;
 
-                            std::cout << "[Info] Scene reloaded successfully\n";
+                            knot::log::info("Scene reloaded successfully");
                         }
 
                         event.handled = true;

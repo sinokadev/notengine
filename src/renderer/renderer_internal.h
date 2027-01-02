@@ -4,13 +4,13 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <glad/gl.h>
+#include <knot/logger.h>
 #include <knot/resources.h>
 
 namespace knot {
@@ -117,7 +117,7 @@ inline std::shared_ptr<Shader> getOrCreateDeformedShader(const std::shared_ptr<S
 
     const std::string patchedVert = injectVertexDeformerGLSL(baseSource->vertexSourceCode, deformer->glslSource, hasTexCoords, hasNormal, hasTangent);
     if (patchedVert.empty()) {
-        std::cerr << "[Error] VertexDeformer '" << deformer->id << "' (" << passName << "): could not locate void main() in vertex shader\n";
+        log::renderer("Deformer").error("VertexDeformer '" + deformer->id + "' (" + passName + "): could not locate void main() in vertex shader");
         cache.emplace(key, nullptr);
         return baseShader;
     }
@@ -126,7 +126,7 @@ inline std::shared_ptr<Shader> getOrCreateDeformedShader(const std::shared_ptr<S
                                                    baseSource->fragmentPath);
     auto variant = std::make_shared<Shader>(variantSource, 0u);
     if (!variant->isValid()) {
-        std::cerr << "[Error] VertexDeformer '" << deformer->id << "' (" << passName << ") compile/link failed: " << variant->getErrorLog() << '\n';
+        log::renderer("Deformer").error("VertexDeformer '" + deformer->id + "' (" + passName + ") compile/link failed: " + variant->getErrorLog());
         cache.emplace(key, nullptr);
         return baseShader;
     }
@@ -226,7 +226,15 @@ inline void APIENTRY glDebugCallback(GLenum source, GLenum type, GLuint id, GLen
         break;
     }
 
-    std::cerr << "[GL Debug][" << severityStr << "][" << sourceStr << "][" << typeStr << " #" << id << "] " << (message ? message : "") << '\n';
+    const std::string formatted =
+        std::string("[") + severityStr + "][" + sourceStr + "][" + typeStr + " #" + std::to_string(id) + "] " + (message ? message : "");
+    if (severity == GL_DEBUG_SEVERITY_HIGH) {
+        log::renderer("OpenGL").error(formatted);
+    } else if (severity == GL_DEBUG_SEVERITY_MEDIUM) {
+        log::renderer("OpenGL").warn(formatted);
+    } else {
+        log::renderer("OpenGL").debug(formatted);
+    }
 }
 
 inline const DirLight* selectActiveDirLight(const std::vector<const DirLight*>& dirLights) {

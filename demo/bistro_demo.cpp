@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <knot/logger.h>
 #include <string>
 #include <unordered_map>
 
@@ -58,7 +59,7 @@ const char* toneMapModeName(knot::ToneMapMode mode) {
 void cycleToneMapMode() {
     const int next = (static_cast<int>(knot::runtime_settings.tonemap_mode) + 1) % 9;
     knot::runtime_settings.tonemap_mode = static_cast<knot::ToneMapMode>(next);
-    std::cout << "[Info] Tonemap mode: " << toneMapModeName(knot::runtime_settings.tonemap_mode) << '\n';
+    knot::log::info(std::string("Tonemap mode: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
 }
 
 } // namespace
@@ -113,7 +114,7 @@ int main(int argc, char** argv) {
     std::size_t objectCount = 0;
     std::size_t pointLightCount = 0;
     const auto loadStart = std::chrono::steady_clock::now();
-    std::cout << "[Info] [Experimental FBX] Loading asynchronously: " << fbxPath << " ...\n";
+    knot::log::info("[Experimental FBX] Loading asynchronously: " + fbxPath + " ...");
 
     (void)engine.loadSceneAsync(
         scene,
@@ -123,7 +124,7 @@ int main(int argc, char** argv) {
             task.setCurrentAsset(std::filesystem::path(initialHdr).filename().string());
             task.enqueueMainThread([&scene, initialHdr]() -> knot::VoidResult {
                 if (const auto hdrResult = scene.loadHDRMap(initialHdr); !hdrResult) {
-                    std::cerr << "[Warning] Failed to load HDR map '" << initialHdr << "': " << hdrResult.error().message << '\n';
+                    knot::log::warn("Failed to load HDR map '" + initialHdr + "'", hdrResult.error());
                 }
                 return {};
             });
@@ -134,7 +135,7 @@ int main(int argc, char** argv) {
 
             if (loadInterior && std::filesystem::exists(interiorFbxPath)) {
                 if (const auto interiorResult = scene.loadFBXAsync(task, interiorFbxPath); !interiorResult) {
-                    std::cerr << "[Warning] Failed to load interior FBX scene: " << interiorResult.error().message << '\n';
+                    knot::log::warn("Failed to load interior FBX scene", interiorResult.error());
                 }
             }
 
@@ -143,7 +144,7 @@ int main(int argc, char** argv) {
             task.enqueueMainThread([&scene, sunDir, sunBaseTint, &sunIntensity, &objectCount, &pointLightCount, loadStart]() -> knot::VoidResult {
                 const double loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
                 objectCount = scene.getObjectManager().getObjects().size();
-                std::cout << "[Info] [Experimental FBX] Loaded " << objectCount << " objects in " << loadSeconds << "s\n";
+                knot::log::info("[Experimental FBX] Loaded " + std::to_string(objectCount) + " objects in " + std::to_string(loadSeconds) + "s");
 
                 const glm::vec3 sunDiffuse = sunBaseTint * sunIntensity;
                 auto dirLights = scene.getLightManager().getDirLights();
@@ -206,7 +207,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 pointLightCount = scene.getLightManager().getPointLights().size();
-                std::cout << "[Info] [Experimental FBX] Active point lights: " << pointLightCount << '\n';
+                knot::log::info("[Experimental FBX] Active point lights: " + std::to_string(pointLightCount));
                 return {};
             });
 
@@ -214,12 +215,12 @@ int main(int argc, char** argv) {
         },
         [&scene, &engine](knot::VoidResult res) {
             if (!res) {
-                std::cerr << "[Error] Failed to load FBX scene: " << res.error().message << '\n';
+                knot::log::error("Failed to load FBX scene", res.error());
                 engine.quit();
                 return;
             }
             if (const auto captureRes = knot::Renderer::get().captureReflectionProbe(scene); !captureRes) {
-                std::cerr << "[Warning] Reflection probe capture failed: " << captureRes.error().message << '\n';
+                knot::log::warn("Reflection probe capture failed", captureRes.error());
             }
         });
 
@@ -245,11 +246,11 @@ int main(int argc, char** argv) {
     knot::runtime_settings.profiling = true;
     // 2x SSAA: render each dimension at twice the framebuffer resolution.
     if (const auto scaleResult = knot::Renderer::get().setRenderScale(2.0f); !scaleResult) {
-        std::cerr << "[Warning] Failed to apply 2x SSAA render scale: " << scaleResult.error().message << '\n';
+        knot::log::warn("Failed to apply 2x SSAA render scale", scaleResult.error());
     }
 
     if (const auto probeRes = scene.setReflectionProbe({2.0f, 4.0f, -15.0f}, {-30.0f, -2.0f, -55.0f}, {35.0f, 22.0f, 25.0f}, 512); !probeRes) {
-        std::cerr << "[Warning] Failed to configure reflection probe: " << probeRes.error().message << '\n';
+        knot::log::warn("Failed to configure reflection probe", probeRes.error());
     }
 
     // Starting street viewpoint looking down the Bistro cafe facade.
@@ -440,29 +441,29 @@ int main(int argc, char** argv) {
                         if (const auto hdrRes = scene.loadHDRMap(nextHdr); hdrRes) {
                             knot::runtime_settings.sky_ibl_intensity = useDaySky ? 0.45f : 1.4f;
                             (void)knot::Renderer::get().captureReflectionProbe(scene);
-                            std::cout << "[Info] Sky switched to " << (useDaySky ? "Sunny Day" : "Dusk") << '\n';
+                            knot::log::info(std::string("Sky switched to ") + (useDaySky ? "Sunny Day" : "Dusk"));
                         } else {
-                            std::cerr << "[Warning] Failed to switch HDR map: " << hdrRes.error().message << '\n';
+                            knot::log::warn("Failed to switch HDR map", hdrRes.error());
                         }
                     }
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::P) {
                     knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
-                    std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("Local reflection probe ") + (knot::runtime_settings.reflection_probe ? "ON" : "OFF"));
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::R) {
                     if (const auto captureRes = knot::Renderer::get().captureReflectionProbe(scene); captureRes) {
-                        std::cout << "[Info] Reflection probe recaptured\n";
+                        knot::log::info("Reflection probe recaptured");
                     } else {
-                        std::cerr << "[Warning] Reflection probe capture failed: " << captureRes.error().message << '\n';
+                        knot::log::warn("Reflection probe capture failed", captureRes.error());
                     }
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::F2) {
                     const std::string path = knot::getSourceRoot() + "screenshot/bistro.png";
                     if (const auto res = engine.saveScreenshot(path, 3840, 2160); res) {
-                        std::cout << "[Info] Screenshot saved: " << path << '\n';
+                        knot::log::info("Screenshot saved: " + path);
                     } else {
-                        std::cerr << "[Error] Failed to save screenshot: " << res.error().message << '\n';
+                        knot::log::error("Failed to save screenshot", res.error());
                     }
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::F3) {
@@ -470,22 +471,22 @@ int main(int argc, char** argv) {
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::U) {
                     knot::runtime_settings.auto_exposure = !knot::runtime_settings.auto_exposure;
-                    std::cout << "[Info] Auto Exposure: " << (knot::runtime_settings.auto_exposure ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("Auto Exposure: ") + (knot::runtime_settings.auto_exposure ? "ON" : "OFF"));
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::T) {
                     cycleToneMapMode();
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::NUM_1) {
                     knot::runtime_settings.atmospheric_scattering = !knot::runtime_settings.atmospheric_scattering;
-                    std::cout << "[Info] [Exp] Atmospheric Scattering: " << (knot::runtime_settings.atmospheric_scattering ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("[Exp] Atmospheric Scattering: ") + (knot::runtime_settings.atmospheric_scattering ? "ON" : "OFF"));
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::NUM_2) {
                     knot::runtime_settings.volumetric_fog = !knot::runtime_settings.volumetric_fog;
-                    std::cout << "[Info] [Exp] Volumetric Fog: " << (knot::runtime_settings.volumetric_fog ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("[Exp] Volumetric Fog: ") + (knot::runtime_settings.volumetric_fog ? "ON" : "OFF"));
                     ev.handled = true;
                 } else if (ev.key == knot::ScanCode::NUM_3) {
                     knot::runtime_settings.color_grading = !knot::runtime_settings.color_grading;
-                    std::cout << "[Info] [Exp] Color Grading: " << (knot::runtime_settings.color_grading ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("[Exp] Color Grading: ") + (knot::runtime_settings.color_grading ? "ON" : "OFF"));
                     ev.handled = true;
                 }
                 keys[ev.key] = true;
@@ -554,7 +555,7 @@ int main(int argc, char** argv) {
         if (renderScalePending && glfwGetMouseButton(windowHandle, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
             if (const auto scaleResult = knot::Renderer::get().setRenderScale(renderScale); !scaleResult) {
                 renderScale = knot::Renderer::get().getRenderScale();
-                std::cerr << "[Warning] Failed to update render scale: " << scaleResult.error().message << '\n';
+                knot::log::warn("Failed to update render scale", scaleResult.error());
             }
             renderScalePending = false;
         }

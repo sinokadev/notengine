@@ -11,7 +11,7 @@
 #include <knot/utility.h>
 #include <GLFW/glfw3.h>
 
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -57,7 +57,7 @@ int main() {
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
     if (!shader) {
-        std::cerr << "[Error] Failed to create the PBR shader\n";
+        knot::log::error("Failed to create the PBR shader");
         return 1;
     }
 
@@ -94,8 +94,8 @@ int main() {
     };
     updateTitle();
 
-    std::cout << "Saturated red/blue Cornell walls bounce colored light onto the neutral floor and blocks.\n"
-                 "G: toggle SSGI | O: toggle SSAO | WASD: move | Q/E: down/up | mouse: look | ESC: cursor\n";
+    knot::log::info("Saturated red/blue Cornell walls bounce colored light onto the neutral floor and blocks.\n"
+                    "G: toggle SSGI | O: toggle SSAO | WASD: move | Q/E: down/up | mouse: look | ESC: cursor");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -107,7 +107,7 @@ int main() {
                 } else if (event.key == knot::ScanCode::G) {
                     knot::runtime_settings.ssgi = !knot::runtime_settings.ssgi;
                     updateTitle();
-                    std::cout << "SSGI: " << (knot::runtime_settings.ssgi ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("SSGI: ") + (knot::runtime_settings.ssgi ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::O) {
                     knot::runtime_settings.ssao = !knot::runtime_settings.ssao;

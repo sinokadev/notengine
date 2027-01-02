@@ -11,7 +11,7 @@
 #include <GLFW/glfw3.h>
 
 #include <cmath>
-#include <iostream>
+#include <knot/logger.h>
 #include <unordered_map>
 #include <vector>
 
@@ -43,13 +43,13 @@ int main() {
         const std::string audioDirectory = knot::getSourceRoot() + "assets/audio/";
         const auto loadWav = audio.load(audioDirectory + "test_wav.wav", "spatialWav");
         if (!loadWav) {
-            std::cerr << "[Error] " << loadWav.error().message << std::endl;
+            knot::log::audio.error(loadWav.error());
         }
         wavLoaded = static_cast<bool>(loadWav);
 
         const auto loadMp3 = audio.load(audioDirectory + "test_mp3.mp3", "spatialMp3");
         if (!loadMp3) {
-            std::cerr << "[Error] " << loadMp3.error().message << std::endl;
+            knot::log::audio.error(loadMp3.error());
         }
         mp3Loaded = static_cast<bool>(loadMp3);
 
@@ -68,16 +68,16 @@ int main() {
         const auto envResult = audio.setEnvironment(museum);
         reverbAvailable = static_cast<bool>(envResult);
         if (!envResult) {
-            std::cerr << "[Warning] EFX reverb is unavailable; the room will sound dry: " << envResult.error().message << std::endl;
+            knot::log::audio("OpenAL").warn("EFX reverb is unavailable; the room will sound dry", envResult.error());
         }
     } else {
-        std::cerr << "[Warning] Spatial audio is unavailable; the scene will run silently: " << audioInit.error().message << std::endl;
+        knot::log::audio.warn("Spatial audio is unavailable; the scene will run silently", audioInit.error());
     }
 
     knot::Scene scene;
     auto alphaShader = knot::ShaderManager::get().getShader("alphaShader");
     if (!alphaShader) {
-        std::cerr << "[Error] Failed to create the alpha shader" << std::endl;
+        knot::log::error("Failed to create the alpha shader");
         audio.shutdown();
         return 1;
     }
@@ -116,18 +116,19 @@ int main() {
     if (audioReady && wavLoaded) {
         const auto playResult = audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
         if (!playResult) {
-            std::cerr << "[Error] " << playResult.error().message << std::endl;
+            knot::log::audio.error(playResult.error());
         }
         orbitPlaying = static_cast<bool>(playResult);
     }
 
-    std::cout << "WASD: move | Q/E: down/up | mouse: look | 1-4: toggle fixed emitters | 5: toggle orbiting emitter | R: toggle reverb | X: stop all "
-                 "| ESC: cursor\n"
-              << "Headphones recommended. Blue=left, orange=right, green=front, yellow=rear, purple=moving, white=listener.\n";
+    knot::log::info(
+        "WASD: move | Q/E: down/up | mouse: look | 1-4: toggle fixed emitters | 5: toggle orbiting emitter | R: toggle reverb | X: stop all "
+        "| ESC: cursor\n"
+        "Headphones recommended. Blue=left, orange=right, green=front, yellow=rear, purple=moving, white=listener.");
     if (!audioReady) {
-        std::cout << "No OpenAL output device is available; visual markers remain active.\n";
+        knot::log::audio("OpenAL").info("No OpenAL output device is available; visual markers remain active.");
     } else if (!wavLoaded || !mp3Loaded) {
-        std::cerr << "[Warning] One or more spatial-audio clips could not be loaded" << std::endl;
+        knot::log::audio.warn("One or more spatial-audio clips could not be loaded");
     }
 
     std::unordered_map<knot::ScanCode, bool> keyStates;
@@ -158,7 +159,7 @@ int main() {
                         } else {
                             const auto playResult = audio.play3D(emitter.clip, emitter.group, emitter.position, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
                             if (!playResult) {
-                                std::cerr << "[Error] " << playResult.error().message << std::endl;
+                                knot::log::audio.error(playResult.error());
                             }
                             emitter.playing = static_cast<bool>(playResult);
                         }
@@ -173,7 +174,7 @@ int main() {
                     } else {
                         const auto playResult = audio.play3D("spatialWav", "spatial.orbit", orbitPosition, 0.4f, 1.0f, true, 1.0f, 1.0f, 24.0f);
                         if (!playResult) {
-                            std::cerr << "[Error] " << playResult.error().message << std::endl;
+                            knot::log::audio.error(playResult.error());
                         }
                         orbitPlaying = static_cast<bool>(playResult);
                     }
@@ -184,7 +185,7 @@ int main() {
                     knot::AudioEnvironment environment = audio.getEnvironment();
                     environment.reverbEnabled = !environment.reverbEnabled;
                     if (audio.setEnvironment(environment)) {
-                        std::cout << "Museum reverb: " << (environment.reverbEnabled ? "ON" : "OFF") << '\n';
+                        knot::log::audio.info(std::string("Museum reverb: ") + (environment.reverbEnabled ? "ON" : "OFF"));
                     }
                     event.handled = true;
                 }

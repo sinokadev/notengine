@@ -4,12 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include <knot/logger.h>
 #include <knot/manager.h>
 #include <knot/resources.h>
 
@@ -518,7 +518,8 @@ struct BloomPass::Impl {
             glBindFramebuffer(GL_FRAMEBUFFER, mip.fbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mip.texture, 0);
             if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                std::cerr << "[Error] Bloom mip-chain framebuffer is incomplete at " << targetWidth << "x" << targetHeight << ".\n";
+                log::renderer("Post").error("Bloom mip-chain framebuffer is incomplete at " + std::to_string(targetWidth) + "x" +
+                                            std::to_string(targetHeight) + ".");
                 glDeleteFramebuffers(1, &mip.fbo);
                 glDeleteTextures(1, &mip.texture);
                 break;

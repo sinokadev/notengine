@@ -8,10 +8,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iostream>
 #include <string>
 #include <utility>
 
+#include <knot/logger.h>
 #include <knot/state.h>
 
 #include "GeneratedShaders.h"
@@ -87,7 +87,7 @@ GLuint compileComputeProgram(const char* source, const char* label) {
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetShaderInfoLog(shader, logLen, nullptr, infoLog.data());
 
-        std::cerr << "[Error] Compute shader compile failed (" << label << "): " << infoLog << '\n';
+        log::shader("Compute").error(std::string("Compute shader compile failed (") + label + "): " + infoLog);
         glDeleteShader(shader);
         return 0;
     }
@@ -106,7 +106,7 @@ GLuint compileComputeProgram(const char* source, const char* label) {
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetProgramInfoLog(program, logLen, nullptr, infoLog.data());
 
-        std::cerr << "[Error] Compute program link failed (" << label << "): " << infoLog << '\n';
+        log::shader("Compute").error(std::string("Compute program link failed (") + label + "): " + infoLog);
         glDeleteProgram(program);
         return 0;
     }
@@ -467,7 +467,8 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     notifyPostProcessResize(width, height);
 
     if (!complete) {
-        std::cerr << "[Error] Post-processing framebuffer targets are incomplete at " << width << "x" << height << ".\n";
+        log::renderer("PostProcess")
+            .error("Post-processing framebuffer targets are incomplete at " + std::to_string(width) + "x" + std::to_string(height) + ".");
     }
 
     return complete;

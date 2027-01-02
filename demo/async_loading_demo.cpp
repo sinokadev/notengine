@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <thread>
@@ -116,9 +116,9 @@ void startSceneLoad(knot::Engine& engine, knot::Scene& targetScene, bool warmPal
         },
         [](knot::VoidResult res) {
             if (!res) {
-                std::cerr << "[Error] Async scene load failed: " << res.error().message << '\n';
+                knot::log::error("Async scene load failed", res.error());
             } else {
-                std::cout << "[Info] Async scene transition complete!\n";
+                knot::log::info("Async scene transition complete!");
             }
         });
 }

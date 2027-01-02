@@ -16,7 +16,7 @@
 #include <knot/utility/mesh_helper.h>
 
 #include <cmath>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -403,12 +403,12 @@ void knotDeformVertex(inout vec3 pos, inout vec3 normal, inout vec3 tangent, vec
     double lastX = 1280.0 * 0.5;
     double lastY = 720.0 * 0.5;
 
-    std::cout << "[Info] Vertex Deformer Showcase\n"
-              << "  Exhibits (left -> right): Wave | Latex Sphere | 2-Bone Skinning | Merging Spheres\n"
-              << "  WASD / Q / E : move camera\n"
-              << "  Mouse        : look around\n"
-              << "  Space        : pause / resume animations\n"
-              << "  ESC          : toggle cursor lock\n";
+    knot::log::info("Vertex Deformer Showcase\n"
+                    "  Exhibits (left -> right): Wave | Latex Sphere | 2-Bone Skinning | Merging Spheres\n"
+                    "  WASD / Q / E : move camera\n"
+                    "  Mouse        : look around\n"
+                    "  Space        : pause / resume animations\n"
+                    "  ESC          : toggle cursor lock");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {

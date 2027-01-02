@@ -2,7 +2,7 @@
 // Copyright 2026 SinokaDev
 
 #include <cmath>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -50,7 +50,7 @@ int main() {
 
     knot::gui::ImGuiLayer imgui;
     if (!imgui.init(engine.getWindow().getHandle())) {
-        std::cerr << "[Error] Failed to initialize Dear ImGui\n";
+        knot::log::ui("ImGui").error("Failed to initialize Dear ImGui");
         return 1;
     }
 

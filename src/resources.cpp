@@ -1,8 +1,8 @@
 #include <knot/resources.h>
 #include <knot/camera.h>
+#include <knot/logger.h>
 
 #include <fstream>
-#include <iostream>
 #include <sstream>
 #include <filesystem>
 #include <cmath>
@@ -334,7 +334,7 @@ ShaderSource::ShaderSource(std::string v, std::string f) : vertexPath(v), fragme
         std::string preprocessError;
         const std::string processed = preprocessShaderSource(vertexSourceCode, v, preprocessError);
         if (!preprocessError.empty()) {
-            std::cerr << "[Error] " << preprocessError << std::endl;
+            log::shader.error(preprocessError);
             vertexSourceCode.clear();
         } else {
             vertexSourceCode = processed;
@@ -344,7 +344,7 @@ ShaderSource::ShaderSource(std::string v, std::string f) : vertexPath(v), fragme
         std::string preprocessError;
         const std::string processed = preprocessShaderSource(fragmentSourceCode, f, preprocessError);
         if (!preprocessError.empty()) {
-            std::cerr << "[Error] " << preprocessError << std::endl;
+            log::shader.error(preprocessError);
             fragmentSourceCode.clear();
         } else {
             fragmentSourceCode = processed;
@@ -352,10 +352,10 @@ ShaderSource::ShaderSource(std::string v, std::string f) : vertexPath(v), fragme
     }
 
     if (vertexSourceCode.empty()) {
-        std::cerr << "[Error] Failed to load vertex shader source: " << v << std::endl;
+        log::shader.error("Failed to load vertex shader source: " + v);
     }
     if (fragmentSourceCode.empty()) {
-        std::cerr << "[Error] Failed to load fragment shader source: " << f << std::endl;
+        log::shader.error("Failed to load fragment shader source: " + f);
     }
 }
 std::shared_ptr<ShaderSource> ShaderSource::fromStrings(std::string vSrc, std::string fSrc, std::string vLabel, std::string fLabel) {
@@ -648,13 +648,13 @@ glm::mat4 Object::getLocalMatrix() const {
 bool Object::setParent(std::shared_ptr<Object> newParent) {
     if (newParent) {
         if (newParent.get() == this) {
-            std::cerr << "[Warning] Object::setParent rejected self-parenting for '" << name << "'\n";
+            log::scene.warn("Object::setParent rejected self-parenting for '" + name + "'");
             return false;
         }
         std::shared_ptr<Object> cursor = newParent;
         while (cursor) {
             if (cursor.get() == this) {
-                std::cerr << "[Warning] Object::setParent rejected cyclic parent assignment for '" << name << "'\n";
+                log::scene.warn("Object::setParent rejected cyclic parent assignment for '" + name + "'");
                 return false;
             }
             cursor = cursor->getParent();

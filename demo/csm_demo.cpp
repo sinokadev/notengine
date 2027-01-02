@@ -10,7 +10,7 @@
 
 #include <iomanip>
 #include <cmath>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <sstream>
 #include <unordered_map>
@@ -115,19 +115,19 @@ int main() {
     updateTitle();
     engine.repeat(1000, PRINT_FPS);
 
-    std::cout << "=== CSM Demo ===\n"
-              << "C: Toggle CSM (4 cascades vs cascade 0)\n"
-              << "P: Toggle PCSS\n"
-              << "[/]: Decrease / increase cascade split lambda\n"
-              << "WASD: Move | Q/E: Down/Up | Mouse: Look | ESC: Toggle cursor\n";
+    knot::log::info("=== CSM Demo ===\n"
+                    "C: Toggle CSM (4 cascades vs cascade 0)\n"
+                    "P: Toggle PCSS\n"
+                    "[/]: Decrease / increase cascade split lambda\n"
+                    "WASD: Move | Q/E: Down/Up | Mouse: Look | ESC: Toggle cursor");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::EventType::User && event.userCode == PRINT_FPS) {
             fps = frameCount;
             frameCount = 0;
             updateTitle();
-            std::cout << "FPS: " << fps << " | CSM: " << (knot::runtime_settings.csm ? "ON" : "OFF")
-                      << " | Objects: " << scene.getObjectManager().getObjects().size() << "\n";
+            knot::log::info("FPS: " + std::to_string(fps) + " | CSM: " + (knot::runtime_settings.csm ? "ON" : "OFF") +
+                            " | Objects: " + std::to_string(scene.getObjectManager().getObjects().size()));
             event.handled = true;
         } else if (event.type == knot::KeyInput) {
             if (event.action == knot::KeyState::PRESS) {

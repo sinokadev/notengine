@@ -1,7 +1,7 @@
+#include <knot/logger.h>
 #include <knot/mesh.h>
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
-#include <iostream>
 
 namespace knot {
 
@@ -24,7 +24,7 @@ Mesh::~Mesh() {
 
 void Mesh::setup() {
     if (vertices.empty() || indices.empty()) {
-        std::cerr << "[Error] Mesh::setup called with empty geometry" << std::endl;
+        log::asset("Mesh").error("Mesh::setup called with empty geometry");
         return;
     }
 

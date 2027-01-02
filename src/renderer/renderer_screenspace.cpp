@@ -5,9 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <iostream>
+#include <string>
 #include <vector>
 
+#include <knot/logger.h>
 #include <knot/manager.h>
 #include <knot/state.h>
 
@@ -174,11 +175,11 @@ void Renderer::resizeSSAOTargets(int width, int height) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
 
     if (!ssgiTargetsReady) {
-        std::cerr << "[Error] SSGI framebuffer targets are incomplete at " << width << "x" << height << ".\n";
+        log::renderer("SSGI").error("SSGI framebuffer targets are incomplete at " + std::to_string(width) + "x" + std::to_string(height) + ".");
     }
 
     if (!ssrTargetsReady) {
-        std::cerr << "[Error] SSR framebuffer targets are incomplete at " << width << "x" << height << ".\n";
+        log::renderer("SSR").error("SSR framebuffer targets are incomplete at " + std::to_string(width) + "x" + std::to_string(height) + ".");
     }
 }
 

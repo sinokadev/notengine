@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -64,7 +64,7 @@ GLuint loadParticleMaskTexture(const std::string& filename) {
     }
 
     if (!std::filesystem::exists(resolved)) {
-        std::cerr << "[Warning] Kenney particle texture not found: " << resolved.string() << '\n';
+        knot::log::warn("Kenney particle texture not found: " + resolved.string());
         return 0;
     }
 
@@ -75,7 +75,7 @@ GLuint loadParticleMaskTexture(const std::string& filename) {
     unsigned char* pixels = stbi_load(resolved.string().c_str(), &width, &height, &channels, 4);
 
     if (!pixels || width <= 0 || height <= 0) {
-        std::cerr << "[Warning] Failed to load Kenney particle texture: " << resolved.string() << '\n';
+        knot::log::warn("Failed to load Kenney particle texture: " + resolved.string());
         if (pixels) {
             stbi_image_free(pixels);
         }
@@ -137,7 +137,7 @@ int main() {
     knot::Engine engine;
 
     if (!engine.init(1280, 720, "Knot GPU Particle Demo")) {
-        std::cerr << "[Error] Failed to initialize engine\n";
+        knot::log::error("Failed to initialize engine");
         return 1;
     }
 
@@ -153,7 +153,7 @@ int main() {
 
     auto pbrShader = knot::ShaderManager::get().getShader("pbrShader");
     if (!pbrShader) {
-        std::cerr << "[Error] Failed to load the PBR shader\n";
+        knot::log::error("Failed to load the PBR shader");
         return 1;
     }
 
@@ -288,9 +288,9 @@ int main() {
     auto camera = std::make_shared<knot::MovingCamera>(glm::vec3(0.0f, 2.2f, 14.0f));
     scene.setCamera(camera);
 
-    std::cout << "[Info] GPU Particle Demo loaded (72,000 total capacity: 20k fire + 12k smoke + 40k stars)\n";
-    std::cout << "[Info] Controls: WASD=move, Mouse=look, ESC=cursor lock, SPACE=pause/resume, R=reset, "
-              << "T=toggle textures, 1=cycle wind, 2=cycle emission rate, 3=burst emit\n";
+    knot::log::info("GPU Particle Demo loaded (72,000 total capacity: 20k fire + 12k smoke + 40k stars)");
+    knot::log::info("Controls: WASD=move, Mouse=look, ESC=cursor lock, SPACE=pause/resume, R=reset, "
+                    "T=toggle textures, 1=cycle wind, 2=cycle emission rate, 3=burst emit");
 
     std::unordered_map<knot::ScanCode, bool> keyStates;
 
@@ -320,7 +320,7 @@ int main() {
                 if (event.key == knot::ScanCode::SPACE) {
                     const bool freeze = engine.getTimeScale() > 0.0f;
                     engine.setTimeScale(freeze ? 0.0f : 1.0f);
-                    std::cout << "[Info] TimeScale: " << engine.getTimeScale() << "x\n";
+                    knot::log::info("TimeScale: " + std::to_string(engine.getTimeScale()) + "x");
                     event.handled = true;
                 }
 
@@ -329,7 +329,7 @@ int main() {
                         emitter.system->clear();
                     }
 
-                    std::cout << "[Info] GPU particles reset\n";
+                    knot::log::info("GPU particles reset");
                     event.handled = true;
                 }
 
@@ -340,28 +340,28 @@ int main() {
                         emitter.system->setTexture(texturesEnabled ? emitter.textureId : 0);
                     }
 
-                    std::cout << "[Info] Particle textures: " << (texturesEnabled ? "ON (Kenney)" : "OFF (Procedural)") << '\n';
+                    knot::log::info(std::string("Particle textures: ") + (texturesEnabled ? "ON (Kenney)" : "OFF (Procedural)"));
                     event.handled = true;
                 }
 
                 if (event.key == knot::ScanCode::NUM_1) {
                     windIndex = (windIndex + 1) % windPresets.size();
                     applyDynamicSettings();
-                    std::cout << "[Info] Wind preset: " << windPresets[windIndex].name << '\n';
+                    knot::log::info(std::string("Wind preset: ") + windPresets[windIndex].name);
                     event.handled = true;
                 }
 
                 if (event.key == knot::ScanCode::NUM_2) {
                     rateIndex = (rateIndex + 1) % rateScales.size();
                     applyDynamicSettings();
-                    std::cout << "[Info] Emission rate scale: " << rateScales[rateIndex] << "x\n";
+                    knot::log::info("Emission rate scale: " + std::to_string(rateScales[rateIndex]) + "x");
                     event.handled = true;
                 }
 
                 if (event.key == knot::ScanCode::NUM_3) {
                     sparkSystem->emit(4000u);
                     cascadeSystem->emit(4000u);
-                    std::cout << "[Info] Emitted 4,000 burst particles to sparks and cascade\n";
+                    knot::log::info("Emitted 4,000 burst particles to sparks and cascade");
                     event.handled = true;
                 }
 
@@ -398,7 +398,7 @@ int main() {
         if (event.type == knot::EventType::User) {
             switch (event.userCode) {
             case PRINT_FPS: {
-                std::cout << "FPS: " << frameCount << "\n";
+                knot::log::info("FPS: " + std::to_string(frameCount));
                 frameCount = 0;
                 event.handled = true;
                 break;

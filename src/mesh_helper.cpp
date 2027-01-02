@@ -1,8 +1,8 @@
 #include <glad/gl.h>
+#include <knot/logger.h>
 #include <knot/resources.h>
 #include <knot/loading.h>
 #include <knot/utility/mesh_helper.h>
-#include <iostream>
 
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tinyobjloader/tiny_obj_loader.h>
@@ -33,7 +33,7 @@ bool readObjVertex(const tinyobj::attrib_t& attrib, const tinyobj::index_t& inde
     if (!inRange(index.vertex_index, attrib.vertices.size() / 3) ||
         (index.texcoord_index != -1 && !inRange(index.texcoord_index, attrib.texcoords.size() / 2)) ||
         (index.normal_index != -1 && !inRange(index.normal_index, attrib.normals.size() / 3))) {
-        std::cerr << "[Error] OBJ vertex attribute index out of range\n";
+        knot::log::asset("OBJ").error("Vertex attribute index out of range");
         return false;
     }
 
@@ -338,7 +338,7 @@ std::shared_ptr<Mesh> loadModelOBJ(const std::string& filePath) {
     const std::string objDir = getObjDirectory(filePath);
 
     if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, filePath.c_str(), objDir.c_str())) {
-        std::cerr << "[Error] Failed to load the OBJ File: " << warn << err << std::endl;
+        knot::log::asset("OBJ").error("Failed to load the OBJ File: " + warn + err);
         return nullptr;
     }
 
@@ -374,7 +374,7 @@ std::shared_ptr<Mesh> loadModelOBJ(const std::string& filePath) {
     }
 
     if (mesh->vertices.empty() || mesh->indices.empty()) {
-        std::cerr << "[Error] OBJ file contains no mesh geometry: " << filePath << std::endl;
+        knot::log::asset("OBJ").error("OBJ file contains no mesh geometry: " + filePath);
         return nullptr;
     }
 
@@ -388,7 +388,7 @@ std::shared_ptr<Mesh> loadModelOBJ(const std::string& filePath) {
 
 std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::shared_ptr<Shader> pbrShader) {
     if (!pbrShader) {
-        std::cerr << "[Error] A PBR shader is required to load OBJ materials" << std::endl;
+        knot::log::asset("OBJ").error("A PBR shader is required to load OBJ materials");
         return nullptr;
     }
 
@@ -400,7 +400,7 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
     const std::string objDir = getObjDirectory(filePath);
 
     if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, filePath.c_str(), objDir.c_str())) {
-        std::cerr << "[Error] Failed to load the OBJ File: " << warn << err << std::endl;
+        knot::log::asset("OBJ").error("Failed to load the OBJ File: " + warn + err);
         return nullptr;
     }
 
@@ -469,7 +469,7 @@ std::shared_ptr<Model> loadModelOBJWithMTL(const std::string& filePath, std::sha
 
         const auto resolved = resolveContained(texName, std::filesystem::path(objDir), allowedRoot);
         if (!resolved) {
-            std::cout << "[Warning] MTL texture path rejected or not found: " << texName << std::endl;
+            knot::log::asset("MTL").warn("Texture path rejected or not found: " + texName);
             return nullptr;
         }
 
@@ -666,14 +666,14 @@ GLTFData readGLTF(const std::string& filePath) {
     options.file.release = releaseContainedGLTFFile;
     cgltf_data* raw = nullptr;
     if (cgltf_parse_file(&options, filePath.c_str(), &raw) != cgltf_result_success) {
-        std::cerr << "[Error] GLTF: Failed to parse file: " << filePath << '\n';
+        knot::log::asset("GLTF").error("Failed to parse file: " + filePath);
         return {nullptr, cgltf_free};
     }
 
     GLTFData data(raw, cgltf_free);
     if (cgltf_load_buffers(&options, data.get(), filePath.c_str()) != cgltf_result_success || !validGLTFStorage(*data) ||
         cgltf_validate(data.get()) != cgltf_result_success) {
-        std::cerr << "[Error] GLTF: Invalid document or buffer data: " << filePath << '\n';
+        knot::log::asset("GLTF").error("Invalid document or buffer data: " + filePath);
         return {nullptr, cgltf_free};
     }
     return data;
@@ -708,7 +708,7 @@ knot::TexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std::str
 
         const auto resolved = knot::resolveContained(decoded, std::filesystem::path(gltfDir), knot::getSourceRoot());
         if (!resolved) {
-            std::cerr << "[Warning] GLTF: rejected or missing texture path: " << image->uri << "\n";
+            knot::log::asset("GLTF").warn(std::string("Rejected or missing texture path: ") + image->uri);
             cache.emplace(key, nullptr);
             return nullptr;
         }
@@ -716,7 +716,7 @@ knot::TexturePtr cgltfLoadTexture(const cgltf_texture_view& view, const std::str
     }
 
     if (!pixels) {
-        std::cerr << "[Warning] GLTF: failed to decode texture: " << (image->uri ? image->uri : "embedded image") << "\n";
+        knot::log::asset("GLTF").warn(std::string("Failed to decode texture: ") + (image->uri ? image->uri : "embedded image"));
         cache.emplace(key, nullptr);
         return nullptr;
     }
@@ -790,7 +790,7 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim, kn
     // cgltf_validate already checked that all attributes have the same count.
     if (!posAcc || posAcc->type != cgltf_type_vec3 || (normAcc && normAcc->type != cgltf_type_vec3) || (uvAcc && uvAcc->type != cgltf_type_vec2) ||
         (tanAcc && tanAcc->type != cgltf_type_vec4)) {
-        std::cerr << "[Error] GLTF: Unexpected vertex attribute layout\n";
+        knot::log::asset("GLTF").error("Unexpected vertex attribute layout");
         return nullptr;
     }
 
@@ -799,7 +799,7 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim, kn
     auto mesh = std::make_shared<knot::Mesh>();
     if (vertexCount > mesh->vertices.max_size() || vertexCount > std::numeric_limits<unsigned int>::max() || indexCount > mesh->indices.max_size() ||
         indexCount > static_cast<size_t>(std::numeric_limits<GLsizei>::max()) || indexCount % 3 != 0) {
-        std::cerr << "[Error] GLTF: Invalid vertex or triangle count\n";
+        knot::log::asset("GLTF").error("Invalid vertex or triangle count");
         return nullptr;
     }
 
@@ -811,7 +811,7 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim, kn
         float tangent[4] = {};
         if (!cgltf_accessor_read_float(posAcc, i, position, 3) || (normAcc && !cgltf_accessor_read_float(normAcc, i, normal, 3)) ||
             (uvAcc && !cgltf_accessor_read_float(uvAcc, i, uv, 2)) || (tanAcc && !cgltf_accessor_read_float(tanAcc, i, tangent, 4))) {
-            std::cerr << "[Error] GLTF: Failed to read vertex attributes\n";
+            knot::log::asset("GLTF").error("Failed to read vertex attributes");
             return nullptr;
         }
         const float handedness = (tanAcc && tangent[3] < 0.0f) ? -1.0f : 1.0f;
@@ -832,7 +832,7 @@ std::shared_ptr<knot::Mesh> cgltfPrimitiveToMesh(const cgltf_primitive& prim, kn
     }
 
     if (!knot::isValidTriangleList(mesh->indices, vertexCount)) {
-        std::cerr << "[Error] GLTF: Out-of-range or incomplete triangle indices\n";
+        knot::log::asset("GLTF").error("Out-of-range or incomplete triangle indices");
         return nullptr;
     }
 
@@ -926,7 +926,7 @@ std::shared_ptr<knot::PbrMaterial> cgltfMakeMaterial(const cgltf_material* mat, 
 
 std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_ptr<Shader> pbrShader) {
     if (!pbrShader) {
-        std::cerr << "[Error] GLTF: A PBR shader is required\n";
+        knot::log::asset("GLTF").error("A PBR shader is required");
         return nullptr;
     }
 
@@ -955,7 +955,7 @@ std::shared_ptr<Model> loadModelGLTF(const std::string& filePath, std::shared_pt
     }
 
     if (model->subMeshes.empty()) {
-        std::cerr << "[Error] GLTF: No triangle primitives found in: " << filePath << "\n";
+        knot::log::asset("GLTF").error("No triangle primitives found in: " + filePath);
         return nullptr;
     }
 
@@ -967,7 +967,7 @@ GLTFParseResult loadSceneGLTFImpl(const std::string& filePath, std::shared_ptr<S
     GLTFParseResult result;
 
     if (!pbrShader) {
-        std::cerr << "[Error] GLTF: A PBR shader is required\n";
+        knot::log::asset("GLTF").error("A PBR shader is required");
         return {};
     }
 
@@ -988,7 +988,7 @@ GLTFParseResult loadSceneGLTFImpl(const std::string& filePath, std::shared_ptr<S
         scene = &data->scenes[0];
 
     if (!scene) {
-        std::cerr << "[Warning] GLTF: No scenes found in: " << filePath << "\n";
+        knot::log::asset("GLTF").warn("No scenes found in: " + filePath);
         return {};
     }
 
@@ -1129,7 +1129,7 @@ GLTFParseResult loadSceneGLTFImpl(const std::string& filePath, std::shared_ptr<S
     }
 
     if (result.objects.empty() && result.lights.empty())
-        std::cerr << "[Warning] GLTF: No mesh nodes or lights found in scene: " << filePath << "\n";
+        knot::log::asset("GLTF").warn("No mesh nodes or lights found in scene: " + filePath);
 
     return result;
 }

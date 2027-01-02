@@ -2,10 +2,10 @@
 // Copyright 2026 SinokaDev
 
 #include <knot/gpu_particle.h>
+#include <knot/logger.h>
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <string>
 
 #include <glad/gl.h>
@@ -69,14 +69,14 @@ GpuParticleSystemSettings sanitizeSettings(GpuParticleSystemSettings settings) {
 
 GLuint compileShaderStage(GLenum stage, const char* source, const char* label) {
     if (!source) {
-        std::cerr << "[Error] Missing GPU particle shader source (" << label << ")\n";
+        log::shader("GPUParticle").error(std::string("Missing GPU particle shader source (") + label + ")");
         return 0;
     }
 
     GLuint shader = glCreateShader(stage);
 
     if (shader == 0) {
-        std::cerr << "[Error] Failed to create shader object (" << label << ")\n";
+        log::shader("GPUParticle").error(std::string("Failed to create shader object (") + label + ")");
         return 0;
     }
 
@@ -92,7 +92,7 @@ GLuint compileShaderStage(GLenum stage, const char* source, const char* label) {
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetShaderInfoLog(shader, logLen, nullptr, infoLog.data());
 
-        std::cerr << "[Error] GPU particle shader compile failed (" << label << "): " << infoLog << '\n';
+        log::shader("GPUParticle").error(std::string("GPU particle shader compile failed (") + label + "): " + infoLog);
         glDeleteShader(shader);
         return 0;
     }
@@ -127,7 +127,7 @@ GLuint linkComputeProgram(const char* source, const char* label) {
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetProgramInfoLog(program, logLen, nullptr, infoLog.data());
 
-        std::cerr << "[Error] GPU particle compute program link failed (" << label << "): " << infoLog << '\n';
+        log::shader("GPUParticle").error(std::string("GPU particle compute program link failed (") + label + "): " + infoLog);
         glDeleteProgram(program);
         return 0;
     }
@@ -173,7 +173,7 @@ GLuint linkGraphicsProgram(const char* vertSource, const char* fragSource, const
         std::string infoLog(static_cast<std::size_t>(std::max(logLen, 1)), '\0');
         glGetProgramInfoLog(program, logLen, nullptr, infoLog.data());
 
-        std::cerr << "[Error] GPU particle render program link failed (" << label << "): " << infoLog << '\n';
+        log::shader("GPUParticle").error(std::string("GPU particle render program link failed (") + label + "): " + infoLog);
         glDeleteProgram(program);
         return 0;
     }

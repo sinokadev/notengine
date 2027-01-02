@@ -12,7 +12,7 @@
 #include <knot/utility.h>
 #include <GLFW/glfw3.h>
 
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -82,7 +82,7 @@ int main() {
     auto& shaderManager = knot::ShaderManager::get();
     auto pbrShader = shaderManager.getShader("pbrShader");
     if (!pbrShader) {
-        std::cerr << "[Error] Failed to load the PBR shader.\n";
+        knot::log::error("Failed to load the PBR shader.");
         return 1;
     }
 
@@ -97,7 +97,7 @@ int main() {
                                                                                           knot::getEngineRoot() + "shaders/emissive_surface.frag"),
                                                      "demo.emissiveSurface");
     if (!emissiveShader) {
-        std::cerr << "[Error] Failed to compile the emissive scene shader: " << emissiveShader.error().message << "\n";
+        knot::log::error("Failed to compile the emissive scene shader", emissiveShader.error());
         return 1;
     }
     auto emissiveShaderPtr = *emissiveShader;
@@ -135,8 +135,8 @@ int main() {
     double lastX = static_cast<double>(engine.getWindow().getFramebufferWidth()) * 0.5;
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
 
-    std::cout << "Bloom scene: warm, cyan, and magenta emitters in a dark room.\n"
-                 "WASD: move | Q/E: down/up | B: toggle bloom | mouse: look | ESC: toggle cursor\n";
+    knot::log::info("Bloom scene: warm, cyan, and magenta emitters in a dark room.\n"
+                    "WASD: move | Q/E: down/up | B: toggle bloom | mouse: look | ESC: toggle cursor");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -152,7 +152,7 @@ int main() {
                     } else {
                         knot::post::disableBloom();
                     }
-                    std::cout << "Bloom: " << (bloomEnabled ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("Bloom: ") + (bloomEnabled ? "ON" : "OFF"));
                     event.handled = true;
                 }
                 keys[event.key] = true;

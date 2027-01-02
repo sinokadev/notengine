@@ -4,6 +4,7 @@
 // Experimental temporary FBX scene loader backed by ufbx.
 
 #include <knot/loading.h>
+#include <knot/logger.h>
 #include <knot/utility/mesh_helper.h>
 
 #include <algorithm>
@@ -14,7 +15,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -585,7 +585,7 @@ private:
         }
 
         if (!ok) {
-            std::cerr << "[Warning] FBX: failed to decode texture: " << key << '\n';
+            log::asset("FBX").warn("Failed to decode texture: " + key);
             return nullptr;
         }
 
@@ -923,13 +923,13 @@ FBXParseResult loadSceneFBXImpl(const std::string& filePath, std::shared_ptr<Sha
     FBXParseResult result;
 
     if (!pbrShader) {
-        std::cerr << "[Error] FBX: A PBR shader is required\n";
+        log::asset("FBX").error("A PBR shader is required");
         return result;
     }
 
     std::error_code existsEc;
     if (!fs::exists(filePath, existsEc) || existsEc) {
-        std::cerr << "[Error] FBX: File not found: " << filePath << '\n';
+        log::asset("FBX").error("File not found: " + filePath);
         return result;
     }
 
@@ -948,7 +948,7 @@ FBXParseResult loadSceneFBXImpl(const std::string& filePath, std::shared_ptr<Sha
     ufbx_error error{};
     std::unique_ptr<ufbx_scene, UfbxSceneDeleter> scene(ufbx_load_file(filePath.c_str(), &opts, &error));
     if (!scene) {
-        std::cerr << "[Error] FBX: Failed to load '" << filePath << "': " << error.description.data << '\n';
+        log::asset("FBX").error("Failed to load '" + filePath + "': " + error.description.data);
         return result;
     }
 

@@ -1,3 +1,4 @@
+#include <knot/logger.h>
 #include <knot/texture.h>
 
 #include <algorithm>
@@ -9,7 +10,6 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
-#include <iostream>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -290,7 +290,7 @@ GLuint compileComputeShaderProgram(const char* source, const char* label) {
     if (!ok) {
         char log[1024] = {};
         glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-        std::cerr << "[Error] Texture compute shader compile failed (" << label << "): " << log << '\n';
+        log::shader("Compute").error(std::string("Texture compute shader compile failed (") + label + "): " + log);
         glDeleteShader(shader);
         return 0;
     }
@@ -305,7 +305,7 @@ GLuint compileComputeShaderProgram(const char* source, const char* label) {
     if (!linked) {
         char log[1024] = {};
         glGetProgramInfoLog(program, sizeof(log), nullptr, log);
-        std::cerr << "[Error] Texture compute program link failed (" << label << "): " << log << '\n';
+        log::shader("Compute").error(std::string("Texture compute program link failed (") + label + "): " + log);
         glDeleteProgram(program);
         return 0;
     }
@@ -954,7 +954,7 @@ std::shared_ptr<Texture> Texture::fromFile(const std::string& path, bool generat
     unsigned char* data = stbi_load(path.c_str(), &width, &height, &nrComponents, 4);
 
     if (!data) {
-        std::cout << "[Error] Texture failed to load at path: " << path << std::endl;
+        log::asset("Texture").error("Texture failed to load at path: " + path);
         return solidColor(glm::vec3(1.0f, 0.0f, 1.0f));
     }
 
@@ -989,14 +989,14 @@ std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
             glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
             const std::int64_t maxDim = (maxTextureSize > 0) ? std::min<std::int64_t>(maxTextureSize, kMaxSafeExrDim) : kMaxSafeExrDim;
             if (width64 <= 0 || height64 <= 0 || width64 > maxDim || height64 > maxDim) {
-                std::cout << "[Error] EXR Texture has invalid dimensions at path: " << path << std::endl;
+                log::asset("EXR").error("EXR Texture has invalid dimensions at path: " + path);
                 return nullptr;
             }
             const int width = static_cast<int>(width64);
             const int height = static_cast<int>(height64);
             const std::size_t pixelCount = static_cast<std::size_t>(width64) * static_cast<std::size_t>(height64);
             if (pixelCount > static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(Imf::Rgba)) {
-                std::cout << "[Error] EXR Texture dimensions overflow at path: " << path << std::endl;
+                log::asset("EXR").error("EXR Texture dimensions overflow at path: " + path);
                 return nullptr;
             }
             const std::int64_t minX = static_cast<std::int64_t>(dw.min.x);
@@ -1004,7 +1004,7 @@ std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
             const std::int64_t yTerm = minY * width64;
             if ((minX < 0 && yTerm < std::numeric_limits<std::ptrdiff_t>::min() - minX + 1) ||
                 (minX > 0 && yTerm > std::numeric_limits<std::ptrdiff_t>::max() - minX)) {
-                std::cout << "[Error] EXR Texture dataWindow offset overflows at path: " << path << std::endl;
+                log::asset("EXR").error("EXR Texture dataWindow offset overflows at path: " + path);
                 return nullptr;
             }
 
@@ -1023,7 +1023,7 @@ std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
             desc.height = height;
             return fromMemory(flipped.data(), desc, TexturePixelType::HalfFloat);
         } catch (const std::exception& e) {
-            std::cout << "[Error] EXR Texture failed to load at path: " << path << " (" << e.what() << ")" << std::endl;
+            log::asset("EXR").error("EXR Texture failed to load at path: " + path + " (" + e.what() + ")");
             return nullptr;
         }
     }
@@ -1034,7 +1034,7 @@ std::shared_ptr<Texture> Texture::fromHDRFile(const std::string& path) {
     stbi_set_flip_vertically_on_load(true);
     float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 4);
     if (!data) {
-        std::cout << "[Error] HDR Texture failed to load at path: " << path << std::endl;
+        log::asset("HDR").error("HDR Texture failed to load at path: " + path);
         return nullptr;
     }
 

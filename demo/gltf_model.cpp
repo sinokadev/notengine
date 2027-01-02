@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 SinokaDev
 
-#include <iostream>
 #include <unordered_map>
 
 #include <glad/gl.h>
@@ -9,6 +8,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <knot/engine.h>
+#include <knot/logger.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
 #include <knot/utility.h>
@@ -34,7 +34,7 @@ int main() {
     auto cubeModel = knot::loadModelGLTF(knot::getSourceRoot() + "assets/Cube/glTF/Cube.gltf", pbrShader);
 
     if (!cubeModel) {
-        std::cerr << "[Error] Failed to load Cube.gltf\n";
+        knot::log::error("Failed to load Cube.gltf");
         return 1;
     }
 
@@ -97,7 +97,7 @@ int main() {
         }
 
         if (ev.type == knot::EventType::User && ev.userCode == PRINT_FPS) {
-            std::cout << "FPS: " << frameCount << "\n";
+            knot::log::info("FPS: " + std::to_string(frameCount));
             frameCount = 0;
             ev.handled = true;
         }

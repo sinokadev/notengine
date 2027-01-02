@@ -9,7 +9,7 @@
 #include <knot/utility.h>
 #include <GLFW/glfw3.h>
 
-#include <iostream>
+#include <knot/logger.h>
 #include <unordered_map>
 
 int main() {
@@ -29,7 +29,7 @@ int main() {
                                                              knot::getSourceRoot() + "assets/shaders/raymarch_portal.frag");
     auto portalShaderResult = knot::ShaderManager::get().createShader(portalSource, "raymarchPortal");
     if (!portalShaderResult) {
-        std::cerr << "[Error] Failed to load raymarch portal shader: " << portalShaderResult.error().message << std::endl;
+        knot::log::error("Failed to load raymarch portal shader", portalShaderResult.error());
         return 1;
     }
 
@@ -90,12 +90,12 @@ int main() {
     double lastX = 1280.0 * 0.5;
     double lastY = 720.0 * 0.5;
 
-    std::cout << "[Info] Raymarch Portal Demo\n"
-              << "  WASD / Q / E : move camera\n"
-              << "  Mouse        : look around (parallax raymarching!)\n"
-              << "  1 / 2 / 3    : Metaballs / Infinite Lattice / Twisted Gyroid\n"
-              << "  Space        : pause / resume animation\n"
-              << "  ESC          : toggle cursor lock\n";
+    knot::log::info("Raymarch Portal Demo\n"
+                    "  WASD / Q / E : move camera\n"
+                    "  Mouse        : look around (parallax raymarching!)\n"
+                    "  1 / 2 / 3    : Metaballs / Infinite Lattice / Twisted Gyroid\n"
+                    "  Space        : pause / resume animation\n"
+                    "  ESC          : toggle cursor lock");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -107,17 +107,17 @@ int main() {
                 } else if (event.key == knot::ScanCode::NUM_1) {
                     portalMode = 0;
                     portalMaterial->setUniform("u_PortalMode", portalMode);
-                    std::cout << "[Info] Portal mode: Metaballs\n";
+                    knot::log::info("Portal mode: Metaballs");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::NUM_2) {
                     portalMode = 1;
                     portalMaterial->setUniform("u_PortalMode", portalMode);
-                    std::cout << "[Info] Portal mode: Infinite Lattice\n";
+                    knot::log::info("Portal mode: Infinite Lattice");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::NUM_3) {
                     portalMode = 2;
                     portalMaterial->setUniform("u_PortalMode", portalMode);
-                    std::cout << "[Info] Portal mode: Twisted Gyroid\n";
+                    knot::log::info("Portal mode: Twisted Gyroid");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::SPACE) {
                     engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);

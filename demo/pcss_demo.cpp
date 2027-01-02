@@ -12,7 +12,7 @@
 #include <GLFW/glfw3.h>
 
 #include <iomanip>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -60,7 +60,7 @@ int main() {
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
     if (!shader) {
-        std::cerr << "[Error] Failed to create PBR shader\n";
+        knot::log::error("Failed to create PBR shader");
         return 1;
     }
 
@@ -114,11 +114,11 @@ int main() {
     };
     updateTitle();
 
-    std::cout << "=== Not Engine PCSS Demo ===\n"
-              << "P: Toggle PCSS / Classic PCF\n"
-              << "K/L: Decrease / Increase PCSS light size\n"
-              << "N/M: Decrease / Increase PCF sample count\n"
-              << "WASD: Move | Q/E: Down/Up | Mouse: Look | ESC: Toggle cursor\n";
+    knot::log::info("=== Not Engine PCSS Demo ===\n"
+                    "P: Toggle PCSS / Classic PCF\n"
+                    "K/L: Decrease / Increase PCSS light size\n"
+                    "N/M: Decrease / Increase PCF sample count\n"
+                    "WASD: Move | Q/E: Down/Up | Mouse: Look | ESC: Toggle cursor");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -130,29 +130,31 @@ int main() {
                 } else if (event.key == knot::ScanCode::P) {
                     knot::runtime_settings.pcss = !knot::runtime_settings.pcss;
                     updateTitle();
-                    std::cout << "PCSS: " << (knot::runtime_settings.pcss ? "ENABLED\n" : "DISABLED (Regular PCF)\n");
+                    knot::log::info(std::string("PCSS: ") + (knot::runtime_settings.pcss ? "ENABLED" : "DISABLED (Regular PCF)"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::K) {
                     knot::runtime_settings.pcss_light_size = std::max(0.005f, knot::runtime_settings.pcss_light_size - 0.005f);
                     updateTitle();
-                    std::cout << "Emitter width: " << knot::runtime_settings.pcss_light_size * knot::runtime_settings.dir_shadow_frustum_width
-                              << " world units\n";
+                    knot::log::info(
+                        "Emitter width: " + std::to_string(knot::runtime_settings.pcss_light_size * knot::runtime_settings.dir_shadow_frustum_width) +
+                        " world units");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::L) {
                     knot::runtime_settings.pcss_light_size = std::min(0.1f, knot::runtime_settings.pcss_light_size + 0.005f);
                     updateTitle();
-                    std::cout << "Emitter width: " << knot::runtime_settings.pcss_light_size * knot::runtime_settings.dir_shadow_frustum_width
-                              << " world units\n";
+                    knot::log::info(
+                        "Emitter width: " + std::to_string(knot::runtime_settings.pcss_light_size * knot::runtime_settings.dir_shadow_frustum_width) +
+                        " world units");
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::N) {
                     knot::runtime_settings.pcss_pcf_samples = std::max(4, knot::runtime_settings.pcss_pcf_samples - 4);
                     updateTitle();
-                    std::cout << "PCF samples: " << knot::runtime_settings.pcss_pcf_samples << "\n";
+                    knot::log::info("PCF samples: " + std::to_string(knot::runtime_settings.pcss_pcf_samples));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::M) {
                     knot::runtime_settings.pcss_pcf_samples = std::min(64, knot::runtime_settings.pcss_pcf_samples + 4);
                     updateTitle();
-                    std::cout << "PCF samples: " << knot::runtime_settings.pcss_pcf_samples << "\n";
+                    knot::log::info("PCF samples: " + std::to_string(knot::runtime_settings.pcss_pcf_samples));
                     event.handled = true;
                 }
 

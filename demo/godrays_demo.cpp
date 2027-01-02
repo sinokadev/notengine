@@ -14,7 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <unordered_map>
 
@@ -87,7 +87,7 @@ int main() {
     auto& shaderManager = knot::ShaderManager::get();
     auto pbrShader = shaderManager.getShader("pbrShader");
     if (!pbrShader) {
-        std::cerr << "[Error] Failed to load the PBR shader.\n";
+        knot::log::error("Failed to load the PBR shader.");
         return 1;
     }
 
@@ -140,8 +140,8 @@ int main() {
     double lastX = static_cast<double>(engine.getWindow().getFramebufferWidth()) * 0.5;
     double lastY = static_cast<double>(engine.getWindow().getFramebufferHeight()) * 0.5;
 
-    std::cout << "God Rays demo: colonnade & slotted arch occluding the sky.\n"
-                 "WASD: move | Q/E: down/up | Arrow keys: move sun | G: God Rays | B: Bloom | V: Vignette | F: SMAA | ESC: cursor\n";
+    knot::log::info("God Rays demo: colonnade & slotted arch occluding the sky.\n"
+                    "WASD: move | Q/E: down/up | Arrow keys: move sun | G: God Rays | B: Bloom | V: Vignette | F: SMAA | ESC: cursor");
 
     engine.setEventCallback([&](knot::Event& event) {
         if (event.type == knot::KeyInput) {
@@ -157,7 +157,7 @@ int main() {
                     } else {
                         knot::post::disableGodRays();
                     }
-                    std::cout << "God Rays: " << (godRaysEnabled ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("God Rays: ") + (godRaysEnabled ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::B) {
                     bloomEnabled = !bloomEnabled;
@@ -166,7 +166,7 @@ int main() {
                     } else {
                         knot::post::disableBloom();
                     }
-                    std::cout << "Bloom: " << (bloomEnabled ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("Bloom: ") + (bloomEnabled ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::V) {
                     vignetteEnabled = !vignetteEnabled;
@@ -175,7 +175,7 @@ int main() {
                     } else {
                         knot::post::disableVignette();
                     }
-                    std::cout << "Vignette: " << (vignetteEnabled ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("Vignette: ") + (vignetteEnabled ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::F) {
                     smaaEnabled = !smaaEnabled;
@@ -184,7 +184,7 @@ int main() {
                     } else {
                         knot::post::disableSmaa();
                     }
-                    std::cout << "SMAA: " << (smaaEnabled ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("SMAA: ") + (smaaEnabled ? "ON" : "OFF"));
                     event.handled = true;
                 }
                 keys[event.key] = true;

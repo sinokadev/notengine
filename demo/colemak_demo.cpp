@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 SinokaDev
 
-#include <iostream>
+#include <knot/logger.h>
 
 #include <knot/state.h>
 #include <knot/window.h>
@@ -75,21 +75,21 @@ int main() {
     knot::Window window;
     auto initResult = window.init(480, 160, "Colemak Input Check");
     if (!initResult) {
-        std::cerr << initResult.error().message << std::endl;
+        knot::log::window.error(initResult.error());
         return 1;
     }
 
     auto activeResult = window.active();
     if (!activeResult) {
-        std::cerr << activeResult.error().message << std::endl;
+        knot::log::window.error(activeResult.error());
         return 1;
     }
 
-    std::cout << "PRESS ANY KEY!" << std::endl;
+    knot::log::info("PRESS ANY KEY!");
 
     window.setKeyInputCallback([&window](knot::ScanCode key, knot::KeyState action) {
         if (action == knot::KeyState::PRESS) {
-            std::cout << "Received: " << scanCodeName(key) << std::endl;
+            knot::log::input.info(std::string("Received: ") + scanCodeName(key));
             if (key == knot::ScanCode::ESCAPE) {
                 glfwSetWindowShouldClose(window.getHandle(), GLFW_TRUE);
             }

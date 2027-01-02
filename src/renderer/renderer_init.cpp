@@ -5,10 +5,10 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
-#include <iostream>
 #include <random>
 #include <string>
 
+#include <knot/logger.h>
 #include <knot/manager.h>
 #include <knot/mesh.h>
 #include <knot/state.h>
@@ -963,7 +963,7 @@ bool Renderer::initParticlePass() {
     particleShader = ShaderManager::get().getShader("particleShader");
 
     if (!particleShader) {
-        std::cerr << "[Error] Failed to create particle shader" << std::endl;
+        log::renderer.error("Failed to create particle shader");
         return false;
     }
 

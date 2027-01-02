@@ -1,10 +1,10 @@
+#include <knot/logger.h>
 #include <knot/profiler.h>
 
 #include <glad/gl.h>
 
 #include <cmath>
 #include <cstdio>
-#include <iostream>
 #include <string>
 
 namespace knot {
@@ -231,7 +231,7 @@ void FrameProfiler::maybeLog(bool enabled) {
         line.pop_back();
     }
 
-    std::cout << line << '\n';
+    log::renderer("Profiler").info(line);
 
     accum.fill(PassStats{});
     accumulatedFrames = 0;

@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -131,7 +132,7 @@ int parseArgs(int argc, char** argv, Options& opt) {
             return 2;
         } else if (arg == "--frames" && hasValue) {
             if (!parseInt(argv[++i], opt.frames) || opt.frames < 0) {
-                std::cerr << "[Error] --frames needs a non-negative integer\n";
+                knot::log::error("--frames needs a non-negative integer");
                 return 1;
             }
         } else if (arg == "--screenshot" && hasValue) {
@@ -140,56 +141,56 @@ int parseArgs(int argc, char** argv, Options& opt) {
             int seed = 0;
 
             if (!parseInt(argv[++i], seed) || seed < 0) {
-                std::cerr << "[Error] --seed needs a non-negative integer\n";
+                knot::log::error("--seed needs a non-negative integer");
                 return 1;
             }
 
             opt.seed = static_cast<uint32_t>(seed);
         } else if (arg == "--density" && hasValue) {
             if (!parseFloat(argv[++i], opt.density) || opt.density <= 0.0f) {
-                std::cerr << "[Error] --density needs a positive number\n";
+                knot::log::error("--density needs a positive number");
                 return 1;
             }
 
             opt.density = glm::clamp(opt.density, 0.05f, 8.0f);
         } else if (arg == "--speed" && hasValue) {
             if (!parseFloat(argv[++i], opt.speed) || opt.speed <= 0.0f) {
-                std::cerr << "[Error] --speed needs a positive number\n";
+                knot::log::error("--speed needs a positive number");
                 return 1;
             }
 
             opt.speed = glm::clamp(opt.speed, 0.05f, 8.0f);
         } else if (arg == "--stretch" && hasValue) {
             if (!parseFloat(argv[++i], opt.stretch) || opt.stretch < 0.0f) {
-                std::cerr << "[Error] --stretch needs a non-negative number\n";
+                knot::log::error("--stretch needs a non-negative number");
                 return 1;
             }
         } else if (arg == "--pitch" && hasValue) {
             if (!parseFloat(argv[++i], opt.pitch)) {
-                std::cerr << "[Error] --pitch needs a number of degrees\n";
+                knot::log::error("--pitch needs a number of degrees");
                 return 1;
             }
 
             opt.pitch = glm::clamp(opt.pitch, -89.0f, 89.0f);
         } else if (arg == "--yaw" && hasValue) {
             if (!parseFloat(argv[++i], opt.yaw)) {
-                std::cerr << "[Error] --yaw needs a number of degrees\n";
+                knot::log::error("--yaw needs a number of degrees");
                 return 1;
             }
         } else if (arg == "--orbit") {
             opt.orbit = true;
         } else if (arg == "--width" && hasValue) {
             if (!parseInt(argv[++i], opt.width) || opt.width <= 0) {
-                std::cerr << "[Error] --width needs a positive integer\n";
+                knot::log::error("--width needs a positive integer");
                 return 1;
             }
         } else if (arg == "--height" && hasValue) {
             if (!parseInt(argv[++i], opt.height) || opt.height <= 0) {
-                std::cerr << "[Error] --height needs a positive integer\n";
+                knot::log::error("--height needs a positive integer");
                 return 1;
             }
         } else {
-            std::cerr << "[Error] Unknown or incomplete argument: " << arg << "\n";
+            knot::log::error("Unknown or incomplete argument: " + arg);
             printUsage(argv[0]);
             return 1;
         }
@@ -197,7 +198,7 @@ int parseArgs(int argc, char** argv, Options& opt) {
 
     if (!opt.screenshot.empty() && opt.frames <= 0) {
         opt.frames = 180;
-        std::cout << "[Info] --screenshot without --frames: capturing frame 180\n";
+        knot::log::info("--screenshot without --frames: capturing frame 180");
     }
 
     return 0;
@@ -325,9 +326,9 @@ int main(int argc, char** argv) {
 
     scene.addParticleSystem(rain);
 
-    std::cout << "[Info] Rain: seed=" << opt.seed << " density=" << density << " speed=" << opt.speed << " stretch=" << opt.stretch
-              << " pool=" << rain->capacity() << "\n";
-    std::cout << "[Info] Controls: 1=rain on/off, 2/3=density -/+, ESC=cursor, WASD=move\n";
+    knot::log::info("Rain: seed=" + std::to_string(opt.seed) + " density=" + std::to_string(density) + " speed=" + std::to_string(opt.speed) +
+                    " stretch=" + std::to_string(opt.stretch) + " pool=" + std::to_string(rain->capacity()));
+    knot::log::info("Controls: 1=rain on/off, 2/3=density -/+, ESC=cursor, WASD=move");
 
     std::unordered_map<knot::ScanCode, bool> keyStates;
 
@@ -361,7 +362,7 @@ int main(int argc, char** argv) {
                     settings.emissionRate = rainEnabled ? makeRainSettings(density, opt.speed).emissionRate : 0.0f;
                     rain->setSettings(settings);
 
-                    std::cout << "[Info] Rain " << (rainEnabled ? "on" : "off") << "\n";
+                    knot::log::info(std::string("Rain ") + (rainEnabled ? "on" : "off"));
                     event.handled = true;
                 }
 
@@ -374,7 +375,7 @@ int main(int argc, char** argv) {
                     settings.emissionRate = rainEnabled ? makeRainSettings(density, opt.speed).emissionRate : 0.0f;
                     rain->setSettings(settings);
 
-                    std::cout << "[Info] Density " << density << "\n";
+                    knot::log::info("Density " + std::to_string(density));
                     event.handled = true;
                 }
 
@@ -401,7 +402,7 @@ int main(int argc, char** argv) {
 
         if (event.type == knot::EventType::User) {
             if (event.userCode == PRINT_FPS) {
-                std::cout << "FPS: " << frameCount << " alive: " << rain->aliveCount() << "\n";
+                knot::log::info("FPS: " + std::to_string(frameCount) + " alive: " + std::to_string(rain->aliveCount()));
 
                 frameCount = 0;
                 event.handled = true;
@@ -450,13 +451,15 @@ int main(int argc, char** argv) {
                 const auto saveResult = engine.saveScreenshot(opt.screenshot, opt.width, opt.height);
                 const bool saved = static_cast<bool>(saveResult);
 
-                std::cout << "[Rain] frame " << renderedFrames << " alive=" << rain->aliveCount() << " screenshot=" << (saved ? "ok" : "failed")
-                          << " path=" << opt.screenshot << "\n";
+                knot::log::source(knot::LogSourceType::Game, "Rain")
+                    .info("frame " + std::to_string(renderedFrames) + " alive=" + std::to_string(rain->aliveCount()) +
+                          " screenshot=" + (saved ? "ok" : "failed") + " path=" + opt.screenshot);
 
                 if (!saveResult)
-                    std::cerr << "[Error] Could not write " << opt.screenshot << ": " << saveResult.error().message << "\n";
+                    knot::log::error("Could not write " + opt.screenshot, saveResult.error());
             } else {
-                std::cout << "[Rain] frame " << renderedFrames << " alive=" << rain->aliveCount() << "\n";
+                knot::log::source(knot::LogSourceType::Game, "Rain")
+                    .info("frame " + std::to_string(renderedFrames) + " alive=" + std::to_string(rain->aliveCount()));
             }
 
             engine.quit();

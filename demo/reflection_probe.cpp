@@ -13,7 +13,7 @@
 #include <GLFW/glfw3.h>
 
 #include <cmath>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -48,7 +48,7 @@ int main() {
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
     if (!shader) {
-        std::cerr << "[Error] Failed to create the PBR shader\n";
+        knot::log::error("Failed to create the PBR shader");
         return 1;
     }
 
@@ -96,16 +96,16 @@ int main() {
     scene.setCamera(camera);
 
     if (!scene.setReflectionProbe({0.0f, 3.0f, 0.0f}, {-4.7f, 0.2f, -4.7f}, {4.7f, 5.8f, 4.7f}, 256)) {
-        std::cerr << "[Error] Failed to configure the reflection probe\n";
+        knot::log::error("Failed to configure the reflection probe");
         return 1;
     }
     auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
     if (!captureResult) {
-        std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << captureResult.error().message << '\n';
+        knot::log::warn("Probe capture failed; rendering with global IBL only", captureResult.error());
     }
 
-    std::cout << "WASD: move | Q/E: down/up | mouse: look | P: toggle probe | R: recapture probe | SPACE: pause/move reflector | ESC: cursor\n"
-                 "The pink metallic sphere moves through the room. Press R to update the static probe capture.\n";
+    knot::log::info("WASD: move | Q/E: down/up | mouse: look | P: toggle probe | R: recapture probe | SPACE: pause/move reflector | ESC: cursor\n"
+                    "The pink metallic sphere moves through the room. Press R to update the static probe capture.");
 
     std::unordered_map<knot::ScanCode, bool> keyStates;
     bool cursorCaptured = true;
@@ -126,14 +126,14 @@ int main() {
                 } else if (event.key == knot::ScanCode::R) {
                     auto recaptureResult = knot::Renderer::get().captureReflectionProbe(scene);
                     if (recaptureResult) {
-                        std::cout << "[Info] Reflection probe recaptured\n";
+                        knot::log::info("Reflection probe recaptured");
                     } else {
-                        std::cerr << "[Error] Reflection probe capture failed: " << recaptureResult.error().message << '\n';
+                        knot::log::error("Reflection probe capture failed", recaptureResult.error());
                     }
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::P) {
                     knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
-                    std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("Local reflection probe ") + (knot::runtime_settings.reflection_probe ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::SPACE) {
                     engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);

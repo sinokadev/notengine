@@ -3,9 +3,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <filesystem>
-#include <iostream>
 #include <knot/audio.h>
 #include <knot/engine.h>
+#include <knot/logger.h>
 #include <knot/scene.h>
 #include <knot/resources.h>
 #include <knot/utility.h>
@@ -33,28 +33,28 @@ int main() {
         if (std::filesystem::exists(testWavPath)) {
             const auto loadWav = audio.load(testWavPath, "testWav");
             if (!loadWav) {
-                std::cerr << "[Error] " << loadWav.error().message << std::endl;
+                knot::log::audio.error(loadWav.error());
             }
             testWavLoaded = static_cast<bool>(loadWav);
         } else {
-            std::cout << "[Info] Audio demo WAV not found: " << testWavPath << std::endl;
+            knot::log::audio.info("Audio demo WAV not found: " + testWavPath);
         }
 
         if (std::filesystem::exists(testMp3Path)) {
             const auto loadMp3 = audio.load(testMp3Path, "testMp3");
             if (!loadMp3) {
-                std::cerr << "[Error] " << loadMp3.error().message << std::endl;
+                knot::log::audio.error(loadMp3.error());
             }
             testMp3Loaded = static_cast<bool>(loadMp3);
         } else {
-            std::cout << "[Info] Audio demo MP3 not found: " << testMp3Path << std::endl;
+            knot::log::audio.info("Audio demo MP3 not found: " + testMp3Path);
         }
 
         if (testWavLoaded || testMp3Loaded) {
-            std::cout << "[Info] Audio controls: 1=WAV, 2=looping MP3, 3=stop effects, 4=stop music" << std::endl;
+            knot::log::info("Audio controls: 1=WAV, 2=looping MP3, 3=stop effects, 4=stop music");
         }
     } else {
-        std::cerr << "[Warning] Audio demo is unavailable because no output device could be opened" << std::endl;
+        knot::log::audio.warn("Audio demo is unavailable because no output device could be opened");
     }
 
     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
@@ -174,7 +174,7 @@ int main() {
         if (event.type == knot::EventType::User) {
             switch (event.userCode) {
             case PRINT_FPS: {
-                std::cout << "FPS: " << frameCount << "\n";
+                knot::log::info("FPS: " + std::to_string(frameCount));
 
                 frameCount = 0;
                 event.handled = true;

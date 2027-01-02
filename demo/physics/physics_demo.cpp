@@ -15,7 +15,7 @@
 
 #include "jolt_backend.h"
 
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <unordered_map>
 
@@ -130,12 +130,12 @@ int main() {
     float lastX = 640.0f;
     float lastY = 360.0f;
 
-    std::cout << "[Info] Jolt Physics Demo (using knot::PhysicsWorld + JoltBackend)\n"
-              << "  WASD / Q / E : move camera (Shift = 4x faster)\n"
-              << "  Mouse        : look around\n"
-              << "  F / LMB      : shoot a dynamic sphere\n"
-              << "  B            : throw a dynamic box\n"
-              << "  ESC          : toggle cursor lock\n";
+    knot::log::info("Jolt Physics Demo (using knot::PhysicsWorld + JoltBackend)\n"
+                    "  WASD / Q / E : move camera (Shift = 4x faster)\n"
+                    "  Mouse        : look around\n"
+                    "  F / LMB      : shoot a dynamic sphere\n"
+                    "  B            : throw a dynamic box\n"
+                    "  ESC          : toggle cursor lock");
 
     engine.setEventCallback([&](knot::Event& ev) {
         if (ev.type == knot::KeyInput) {

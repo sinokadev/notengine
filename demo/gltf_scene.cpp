@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 SinokaDev
 
-#include <iostream>
+#include <knot/logger.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,7 +49,7 @@ const char* toneMapModeName(knot::ToneMapMode mode) {
 void cycleToneMapMode() {
     const int next = (static_cast<int>(knot::runtime_settings.tonemap_mode) + 1) % 9;
     knot::runtime_settings.tonemap_mode = static_cast<knot::ToneMapMode>(next);
-    std::cout << "[Info] Tonemap mode: " << toneMapModeName(knot::runtime_settings.tonemap_mode) << '\n';
+    knot::log::info(std::string("Tonemap mode: ") + toneMapModeName(knot::runtime_settings.tonemap_mode));
 }
 
 enum class AntiAliasingMode : int { SMAA = 0, FXAA = 1, SSAA = 2, Disabled = 3 };
@@ -74,21 +74,21 @@ void applyAntiAliasingMode(AntiAliasingMode mode) {
 
     const float scale = (mode == AntiAliasingMode::SSAA) ? 2.0f : 1.0f;
     if (const auto res = knot::Renderer::get().setRenderScale(scale); !res) {
-        std::cerr << "[Error] Failed to set render scale: " << res.error().message << '\n';
+        knot::log::error("Failed to set render scale", res.error());
     }
 
     if (mode == AntiAliasingMode::SMAA) {
         if (const auto res = knot::post::enableSmaa(); !res) {
-            std::cerr << "[Error] Failed to enable SMAA: " << res.error().message << '\n';
+            knot::log::error("Failed to enable SMAA", res.error());
         }
     } else if (mode == AntiAliasingMode::FXAA) {
         if (const auto res = knot::post::enableFxaa(); !res) {
-            std::cerr << "[Error] Failed to enable FXAA: " << res.error().message << '\n';
+            knot::log::error("Failed to enable FXAA", res.error());
         }
     }
 
-    std::cout << "[Info] AA mode: " << antiAliasingModeName(mode) << " (" << knot::Renderer::get().getRenderWidth() << "x"
-              << knot::Renderer::get().getRenderHeight() << ")\n";
+    knot::log::info("AA mode: " + std::string(antiAliasingModeName(mode)) + " (" + std::to_string(knot::Renderer::get().getRenderWidth()) + "x" +
+                    std::to_string(knot::Renderer::get().getRenderHeight()) + ")");
 }
 
 } // namespace
@@ -119,14 +119,14 @@ int main() {
 
     // Configure the reflection probe around the Sponza central corridor.
     if (!scene.setReflectionProbe({0.0f, 3.5f, 0.0f}, {-15.0f, 0.0f, -8.0f}, {15.0f, 14.0f, 8.0f}, 512)) {
-        std::cerr << "[Error] Failed to configure the reflection probe\n";
+        knot::log::error("Failed to configure the reflection probe");
         return 1;
     }
     if (const auto probeColor = scene.setProbeSolidColor(glm::vec3(0.784f, 0.718f, 0.533f)); !probeColor) {
-        std::cerr << "[Warning] Failed to set probe solid color: " << probeColor.error().message << '\n';
+        knot::log::warn("Failed to set probe solid color", probeColor.error());
     }
 
-    std::cout << "[Info] Loading Sponza scene asynchronously...\n";
+    knot::log::info("Loading Sponza scene asynchronously...");
     (void)engine.loadSceneAsync(
         scene,
         [&scene](knot::LoadingTask& task) -> knot::VoidResult {
@@ -163,13 +163,13 @@ int main() {
         },
         [&scene, &engine](knot::VoidResult res) {
             if (!res) {
-                std::cerr << "[Error] Failed to load Sponza.gltf: " << res.error().message << '\n';
+                knot::log::error("Failed to load Sponza.gltf", res.error());
                 engine.quit();
                 return;
             }
-            std::cout << "[Info] Loaded " << scene.getObjectManager().getObjects().size() << " objects\n";
+            knot::log::info("Loaded " + std::to_string(scene.getObjectManager().getObjects().size()) + " objects");
             if (auto capRes = knot::Renderer::get().captureReflectionProbe(scene); !capRes) {
-                std::cerr << "[Warning] Probe capture failed; rendering with global IBL only: " << capRes.error().message << '\n';
+                knot::log::warn("Probe capture failed; rendering with global IBL only", capRes.error());
             }
         });
     std::unordered_map<knot::ScanCode, bool> keys;
@@ -205,11 +205,11 @@ int main() {
 
                 if (ev.key == knot::ScanCode::F) {
                     const auto& objs = scene.getObjectManager().getObjects();
-                    std::cout << "[Info] Object count: " << objs.size() << "\n";
+                    knot::log::info("Object count: " + std::to_string(objs.size()));
                     const auto groups = scene.getObjectManager().getGroups();
-                    std::cout << "[Info] Groups (" << groups.size() << "):\n";
+                    knot::log::info("Groups (" + std::to_string(groups.size()) + "):");
                     for (const auto& g : groups) {
-                        std::cout << "  - " << g << "\n";
+                        knot::log::info("  - " + g);
                     }
                     ev.handled = true;
                 }
@@ -217,16 +217,16 @@ int main() {
                 if (ev.key == knot::ScanCode::F2) {
                     const std::string path = knot::getSourceRoot() + "screenshot/ss.png";
                     if (engine.saveScreenshot(path, 3840, 2160)) {
-                        std::cout << "[Info] Screenshot saved: " << path << "\n";
+                        knot::log::info("Screenshot saved: " + path);
                     } else {
-                        std::cerr << "[Error] Failed to save screenshot: " << path << "\n";
+                        knot::log::error("Failed to save screenshot: " + path);
                     }
                     ev.handled = true;
                 }
 
                 if (ev.key == knot::ScanCode::G) {
                     knot::runtime_settings.ssgi = !knot::runtime_settings.ssgi;
-                    std::cout << "SSGI: " << knot::runtime_settings.ssgi << '\n';
+                    knot::log::info("SSGI: " + std::to_string(knot::runtime_settings.ssgi));
                     ev.handled = true;
                 }
 
@@ -234,35 +234,35 @@ int main() {
                     knot::runtime_settings.ssgi_debug_view = !knot::runtime_settings.ssgi_debug_view;
                     if (knot::runtime_settings.ssgi_debug_view)
                         knot::runtime_settings.ssgi = true;
-                    std::cout << "SSGI-only view: " << (knot::runtime_settings.ssgi_debug_view ? "ON (V to return)" : "OFF") << '\n';
+                    knot::log::info(std::string("SSGI-only view: ") + (knot::runtime_settings.ssgi_debug_view ? "ON (V to return)" : "OFF"));
                     ev.handled = true;
                 }
 
                 if (ev.key == knot::ScanCode::H) {
                     knot::runtime_settings.ssr = !knot::runtime_settings.ssr;
-                    std::cout << "SSR: " << (knot::runtime_settings.ssr ? "ON" : "OFF") << " (H)\n";
+                    knot::log::info(std::string("SSR: ") + (knot::runtime_settings.ssr ? "ON" : "OFF") + " (H)");
                     ev.handled = true;
                 }
 
                 if (ev.key == knot::ScanCode::P) {
                     knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
-                    std::cout << "[Info] Local reflection probe " << (knot::runtime_settings.reflection_probe ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("Local reflection probe ") + (knot::runtime_settings.reflection_probe ? "ON" : "OFF"));
                     ev.handled = true;
                 }
 
                 if (ev.key == knot::ScanCode::R) {
                     auto captureResult = knot::Renderer::get().captureReflectionProbe(scene);
                     if (captureResult) {
-                        std::cout << "[Info] Reflection probe recaptured\n";
+                        knot::log::info("Reflection probe recaptured");
                     } else {
-                        std::cerr << "[Error] Reflection probe capture failed: " << captureResult.error().message << '\n';
+                        knot::log::error("Reflection probe capture failed", captureResult.error());
                     }
                     ev.handled = true;
                 }
 
                 if (ev.key == knot::ScanCode::U) {
                     knot::runtime_settings.auto_exposure = !knot::runtime_settings.auto_exposure;
-                    std::cout << "[Info] Auto Exposure: " << (knot::runtime_settings.auto_exposure ? "ON\n" : "OFF\n");
+                    knot::log::info(std::string("Auto Exposure: ") + (knot::runtime_settings.auto_exposure ? "ON" : "OFF"));
                     ev.handled = true;
                 }
 

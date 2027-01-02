@@ -11,7 +11,7 @@
 #include <knot/utility/debug_ui.h>
 #include <GLFW/glfw3.h>
 
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <unordered_map>
 
@@ -68,7 +68,7 @@ int main() {
 
     auto shader = knot::ShaderManager::get().getShader("pbrShader");
     if (!shader) {
-        std::cerr << "[Error] Failed to create the PBR shader\n";
+        knot::log::error("Failed to create the PBR shader");
         return 1;
     }
 
@@ -106,8 +106,8 @@ int main() {
     camera->speed = 0.006f;
     scene.setCamera(camera);
 
-    std::cout << "SSR Showcase: low-roughness floor, chrome sphere and saturated objects\n"
-                 "C: toggle moving camera | WASD: move | Q/E: down/up | mouse: look | H: toggle SSR | V: SSR debug\n";
+    knot::log::info("SSR Showcase: low-roughness floor, chrome sphere and saturated objects\n"
+                    "C: toggle moving camera | WASD: move | Q/E: down/up | mouse: look | H: toggle SSR | V: SSR debug");
 
     std::unordered_map<knot::ScanCode, bool> keys;
     bool movingCameraMode = false;
@@ -122,17 +122,17 @@ int main() {
                     movingCameraMode = !movingCameraMode;
                     firstMouse = true;
                     glfwSetInputMode(engine.getWindow().getHandle(), GLFW_CURSOR, movingCameraMode ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
-                    std::cout << "Moving camera: " << (movingCameraMode ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("Moving camera: ") + (movingCameraMode ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::H) {
                     knot::runtime_settings.ssr = !knot::runtime_settings.ssr;
-                    std::cout << "SSR: " << (knot::runtime_settings.ssr ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("SSR: ") + (knot::runtime_settings.ssr ? "ON" : "OFF"));
                     event.handled = true;
                 } else if (event.key == knot::ScanCode::V) {
                     knot::runtime_settings.ssr_debug_view = !knot::runtime_settings.ssr_debug_view;
                     if (knot::runtime_settings.ssr_debug_view)
                         knot::runtime_settings.ssr = true;
-                    std::cout << "SSR debug view: " << (knot::runtime_settings.ssr_debug_view ? "ON" : "OFF") << '\n';
+                    knot::log::info(std::string("SSR debug view: ") + (knot::runtime_settings.ssr_debug_view ? "ON" : "OFF"));
                     event.handled = true;
                 }
                 keys[event.key] = true;

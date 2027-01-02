@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -14,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <knot/logger.h>
 #include <knot/mesh.h>
 #include <knot/post.h>
 #include <knot/renderer.h>
@@ -237,7 +237,7 @@ void applyRuntimeSettings(const nlohmann::json& data) {
 
 void warnPostResult(const char* name, const VoidResult& res) {
     if (!res && res.error().code != ErrorCode::NotFound) {
-        std::cerr << "[Warning] Seno postProcess." << name << ": " << res.error().message << '\n';
+        log::scene("Seno").warn(std::string("postProcess.") + name, res.error());
     }
 }
 
@@ -1121,14 +1121,14 @@ VoidResult Scene::loadSeno(const std::string& path) {
                 if (auto it = objectsByName.find(ref.parentName); it != objectsByName.end()) {
                     parentObj = it->second;
                 } else {
-                    std::cerr << "[Warning] Seno object '" << ref.child->getName() << "' references unknown parent name '" << ref.parentName << "'\n";
+                    log::scene("Seno").warn("Object '" + ref.child->getName() + "' references unknown parent name '" + ref.parentName + "'");
                     continue;
                 }
             } else {
                 if (auto it = objectsById.find(ref.parentId); it != objectsById.end()) {
                     parentObj = it->second;
                 } else {
-                    std::cerr << "[Warning] Seno object '" << ref.child->getName() << "' references unknown parent ID " << ref.parentId << '\n';
+                    log::scene("Seno").warn("Object '" + ref.child->getName() + "' references unknown parent ID " + std::to_string(ref.parentId));
                     continue;
                 }
             }

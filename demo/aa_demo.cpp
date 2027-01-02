@@ -3,7 +3,7 @@
 
 #include <cmath>
 #include <cstdint>
-#include <iostream>
+#include <knot/logger.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -49,21 +49,21 @@ void applyAntiAliasingMode(AntiAliasingMode mode) {
 
     const float scale = (mode == AntiAliasingMode::SSAA) ? 2.0f : 1.0f;
     if (const auto res = knot::Renderer::get().setRenderScale(scale); !res) {
-        std::cerr << "[Error] Failed to set render scale: " << res.error().message << '\n';
+        knot::log::error("Failed to set render scale", res.error());
     }
 
     if (mode == AntiAliasingMode::SMAA) {
         if (const auto res = knot::post::enableSmaa(); !res) {
-            std::cerr << "[Error] Failed to enable SMAA: " << res.error().message << '\n';
+            knot::log::error("Failed to enable SMAA", res.error());
         }
     } else if (mode == AntiAliasingMode::FXAA) {
         if (const auto res = knot::post::enableFxaa(); !res) {
-            std::cerr << "[Error] Failed to enable FXAA: " << res.error().message << '\n';
+            knot::log::error("Failed to enable FXAA", res.error());
         }
     }
 
-    std::cout << "[Info] AA mode: " << antiAliasingModeName(mode) << " (" << knot::Renderer::get().getRenderWidth() << "x"
-              << knot::Renderer::get().getRenderHeight() << ")\n";
+    knot::log::info("AA mode: " + std::string(antiAliasingModeName(mode)) + " (" + std::to_string(knot::Renderer::get().getRenderWidth()) + "x" +
+                    std::to_string(knot::Renderer::get().getRenderHeight()) + ")");
 }
 
 struct OwnedTexture {
@@ -244,7 +244,7 @@ int main() {
     auto& shaderManager = knot::ShaderManager::get();
     auto pbrShader = shaderManager.getShader("pbrShader");
     if (!pbrShader) {
-        std::cerr << "[Error] Failed to load pbrShader\n";
+        knot::log::error("Failed to load pbrShader");
         return 1;
     }
 
@@ -255,7 +255,7 @@ int main() {
         res) {
         emissiveShader = *res;
     } else {
-        std::cerr << "[Warning] Emissive shader unavailable, falling back to PBR material: " << res.error().message << '\n';
+        knot::log::warn("Emissive shader unavailable, falling back to PBR material", res.error());
     }
 
     // Procedural high-frequency textures without mipmaps to expose moire and texture aliasing.
@@ -444,7 +444,7 @@ int main() {
         presetIndex = index % cameraPresets.size();
         camera->position = cameraPresets[presetIndex].position;
         camera->lookAtTarget(cameraPresets[presetIndex].target);
-        std::cout << "[Info] Camera view: " << cameraPresets[presetIndex].name << '\n';
+        knot::log::info(std::string("Camera view: ") + cameraPresets[presetIndex].name);
     };
     applyCameraPreset(0);
 
@@ -508,7 +508,7 @@ int main() {
                 if (ev.key == knot::ScanCode::SPACE) {
                     const bool running = engine.getTimeScale() > 0.0f;
                     engine.setTimeScale(running ? 0.0f : 1.0f);
-                    std::cout << "[Info] TimeScale: " << engine.getTimeScale() << "x\n";
+                    knot::log::info("TimeScale: " + std::to_string(engine.getTimeScale()) + "x");
                     ev.handled = true;
                 }
 
@@ -613,7 +613,7 @@ int main() {
         knot::utility::drawText(12, 88, std::string("Motion: ") + (engine.getTimeScale() > 0.0f ? "ON" : "OFF") + " (SPACE)");
         if (knot::utility::drawButton(windowHandle, 12, 108, "Toggle motion (SPACE)")) {
             engine.setTimeScale(engine.getTimeScale() > 0.0f ? 0.0f : 1.0f);
-            std::cout << "[Info] TimeScale: " << engine.getTimeScale() << "x\n";
+            knot::log::info("TimeScale: " + std::to_string(engine.getTimeScale()) + "x");
         }
         knot::utility::drawText(12, 140, std::string("View: ") + cameraPresets[presetIndex].name + " (C / R:Reset)");
         if (knot::utility::drawButton(windowHandle, 12, 160, "Next view (C)")) {
