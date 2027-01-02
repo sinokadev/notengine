@@ -278,6 +278,14 @@ if(NOTENGINE_BUILD_GUI_DEMO)
     add_custom_target(notengine_gui_demos DEPENDS ${NOTENGINE_GUI_DEMO_TARGETS})
 endif()
 
+# Optional CLI tools (e.g., notpack)
+option(NOTENGINE_BUILD_TOOLS "Build CLI tools (script/)" ON)
+if(NOTENGINE_BUILD_TOOLS)
+    add_executable(notpack "${CMAKE_CURRENT_SOURCE_DIR}/script/notpack/main.cpp")
+    target_link_libraries(notpack PRIVATE notengine)
+    target_include_directories(notpack PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endif()
+
 enable_testing()
 set(NOTENGINE_TEST_TARGETS "")
 
@@ -305,6 +313,8 @@ notengine_add_test(state_and_input state_and_input.cpp cpu)
 notengine_add_test(mesh_and_post mesh_and_post.cpp cpu)
 notengine_add_test(fbx_loader fbx_loader.cpp cpu)
 notengine_add_test(bounds_and_physics bounds_and_physics.cpp cpu)
+notengine_add_test(vfs_and_archive vfs_and_archive.cpp cpu)
+notengine_add_test(bake_cache bake_cache.cpp cpu)
 
 # Tests requiring an OpenGL 4.3 context
 notengine_add_test(group group.cpp gl)
