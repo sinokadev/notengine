@@ -12,6 +12,7 @@
 #include <knot/loading.h>
 #include <knot/manager.h>
 #include <knot/particle.h>
+#include <knot/sh_probe_grid.h>
 
 namespace knot {
 
@@ -189,6 +190,16 @@ public:
         return reflectionProbe ? &*reflectionProbe : nullptr;
     }
 
+    /** @brief Assigns a 3D SH probe grid for broad diffuse GI (separating reflection probe to specular only). */
+    void setShProbeGrid(std::shared_ptr<ShProbeGrid> grid) {
+        shProbeGrid = std::move(grid);
+    }
+
+    /** @brief Returns the active 3D SH probe grid, or nullptr if none is assigned. */
+    std::shared_ptr<ShProbeGrid> getShProbeGrid() const {
+        return shProbeGrid;
+    }
+
     /** @brief Loads a scene from a Seno JSON file (supports versions up to 11).
      *  Missing or incompatible versions are rejected before clearing the scene.
      *  Relative external assets are resolved against the .seno file's directory.
@@ -258,6 +269,7 @@ private:
     std::shared_ptr<Texture> irradianceMap;
     std::shared_ptr<Texture> prefilterMap;
     std::optional<ReflectionProbe> reflectionProbe;
+    std::shared_ptr<ShProbeGrid> shProbeGrid;
 };
 
 } // namespace knot

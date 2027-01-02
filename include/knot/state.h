@@ -236,6 +236,18 @@ struct RuntimeSettings {
     /** @brief Scales local reflection-probe IBL contribution independently of global ambient lighting. */
     float reflection_probe_intensity = 1.0f;
 
+    /** @brief Enables 3D L2 SH probe grid diffuse GI contribution.
+     *  @details Applied next frame via shader uniform; zero reallocation cost (uses already baked probe SSBO).
+     *  When enabled alongside a reflection probe, the reflection probe is restricted to specular IBL only. */
+    bool sh_probe_grid = false;
+
+    /** @brief Scales 3D L2 SH probe grid diffuse GI contribution.
+     *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
+    float sh_probe_grid_intensity = 1.0f;
+
+    /** @brief Draws 3D wireframe lines for the active SH probe grid and highlights the camera's current cell. */
+    bool sh_probe_grid_debug_view = false;
+
     /** @brief Scales global skybox IBL contribution independently of local reflection probes.
      *  @details Applied next frame via shader uniform; clamped to >= 0.0f. */
     float sky_ibl_intensity = 1.0f;

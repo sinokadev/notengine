@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <knot/logger.h>
 #include <string>
 #include <unordered_map>
@@ -24,9 +25,12 @@
 #include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
+#include <knot/sh_probe_grid.h>
 #include <knot/state.h>
 #include <knot/utility.h>
+#include <knot/utility/bake_cache.h>
 #include <knot/utility/debug_ui.h>
+#include <knot/vfs.h>
 
 enum UserEvent : uint32_t { PRINT_FPS };
 
@@ -116,10 +120,90 @@ int main(int argc, char** argv) {
     const auto loadStart = std::chrono::steady_clock::now();
     knot::log::info("[Experimental FBX] Loading asynchronously: " + fbxPath + " ...");
 
+    const auto bakeOrLoadShGrid = [&scene, &useDaySky, &sunElevationDeg, &sunAzimuthDeg, &sunIntensity](bool forceRebake) {
+        auto& vfs = knot::Vfs::get();
+        (void)vfs.mountLocalDir("/cache", knot::getSourceRoot() + ".notengine_cache", knot::VfsAccess::ReadWrite, 100);
+        knot::BakeCache cache(vfs, "/cache");
+
+        // Compute world-space AABB covering the entire loaded Bistro scene.
+        glm::vec3 sceneMin(std::numeric_limits<float>::max());
+        glm::vec3 sceneMax(std::numeric_limits<float>::lowest());
+        bool hasBounds = false;
+        for (const auto& obj : scene.getObjectManager().getObjects()) {
+            if (!obj || !obj->model || obj->model->subMeshes.empty()) {
+                continue;
+            }
+            const glm::mat4 world = obj->getWorldMatrix();
+            const glm::vec3 localMin = obj->model->boundsCenter - glm::vec3(obj->model->boundsRadius);
+            const glm::vec3 localMax = obj->model->boundsCenter + glm::vec3(obj->model->boundsRadius);
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec3 p((corner & 1) ? localMax.x : localMin.x, (corner & 2) ? localMax.y : localMin.y,
+                                  (corner & 4) ? localMax.z : localMin.z);
+                const glm::vec3 wp = glm::vec3(world * glm::vec4(p, 1.0f));
+                sceneMin = glm::min(sceneMin, wp);
+                sceneMax = glm::max(sceneMax, wp);
+                hasBounds = true;
+            }
+        }
+        if (!hasBounds) {
+            sceneMin = glm::vec3(-35.0f, -1.0f, -35.0f);
+            sceneMax = glm::vec3(35.0f, 16.0f, 35.0f);
+        } else {
+            const glm::vec3 pad(1.0f);
+            sceneMin -= pad;
+            sceneMax += pad;
+        }
+
+        knot::ShProbeGridConfig shCfg{};
+        shCfg.boundsMin = sceneMin;
+        shCfg.boundsMax = sceneMax;
+        shCfg.dim = glm::ivec3(8, 4, 8);
+        shCfg.captureResolution = 16;
+        shCfg.deadProbeThreshold = 0.25f;
+        shCfg.algoVersion = 1;
+
+        knot::log::info("SH Grid bounds: min(" + std::to_string(sceneMin.x) + ", " + std::to_string(sceneMin.y) + ", " + std::to_string(sceneMin.z) +
+                        ") max(" + std::to_string(sceneMax.x) + ", " + std::to_string(sceneMax.y) + ", " + std::to_string(sceneMax.z) + ") dim(" +
+                        std::to_string(shCfg.dim.x) + ", " + std::to_string(shCfg.dim.y) + ", " + std::to_string(shCfg.dim.z) + ")");
+
+        const knot::BakeKey key = knot::ShProbeGrid::computeCacheKey(shCfg, [&](knot::BakeKeyBuilder& b) {
+            b.addString("sky", useDaySky ? "day" : "dusk")
+                .addFloat("sunElev", sunElevationDeg)
+                .addFloat("sunAzim", sunAzimuthDeg)
+                .addFloat("sunIntensity", sunIntensity);
+        });
+
+        if (!forceRebake) {
+            if (auto cached = knot::ShProbeGrid::loadFromCache(cache, "bistro", key, shCfg.algoVersion)) {
+                if (const auto up = (*cached)->uploadToGpu()) {
+                    scene.setShProbeGrid(*cached);
+                    knot::log::info("Loaded 3D SH probe grid from BakeCache");
+                    return;
+                }
+            }
+        }
+
+        auto grid = std::make_shared<knot::ShProbeGrid>();
+        if (const auto initRes = grid->init(shCfg); !initRes) {
+            knot::log::warn("Failed to init 3D SH probe grid", initRes.error());
+            return;
+        }
+        if (const auto bakeRes = knot::Renderer::get().bakeShProbeGrid(scene, *grid); !bakeRes) {
+            knot::log::warn("Failed to bake 3D SH probe grid", bakeRes.error());
+            return;
+        }
+        scene.setShProbeGrid(grid);
+        if (const auto saveRes = grid->saveToCache(cache, "bistro", key); !saveRes) {
+            knot::log::warn("Failed to save 3D SH probe grid to BakeCache", saveRes.error());
+        } else {
+            knot::log::info("Baked and cached 3D SH probe grid");
+        }
+    };
+
     (void)engine.loadSceneAsync(
         scene,
-        [&scene, fbxPath, interiorFbxPath, loadInterior, initialHdr, sunDir, sunBaseTint, &sunIntensity, &objectCount, &pointLightCount,
-         loadStart](knot::LoadingTask& task) -> knot::VoidResult {
+        [&scene, fbxPath, interiorFbxPath, loadInterior, initialHdr, sunDir, sunBaseTint, &sunIntensity, &useDaySky, &sunElevationDeg, &sunAzimuthDeg,
+         &objectCount, &pointLightCount, loadStart](knot::LoadingTask& task) -> knot::VoidResult {
             task.setStage("Loading HDR sky");
             task.setCurrentAsset(std::filesystem::path(initialHdr).filename().string());
             task.enqueueMainThread([&scene, initialHdr]() -> knot::VoidResult {
@@ -211,16 +295,118 @@ int main(int argc, char** argv) {
                 return {};
             });
 
+            // Capture reflection probe & bake/load 3D SH probe grid while the loading screen is active.
+            task.enqueueMainThread([&scene, &task, &useDaySky, &sunElevationDeg, &sunAzimuthDeg, &sunIntensity]() -> knot::VoidResult {
+                task.setStage("Capturing reflection probe");
+                task.setCurrentAsset("Local probe");
+                if (const auto captureRes = knot::Renderer::get().captureReflectionProbe(scene); !captureRes) {
+                    knot::log::warn("Reflection probe capture failed", captureRes.error());
+                }
+
+                auto& vfs = knot::Vfs::get();
+                (void)vfs.mountLocalDir("/cache", knot::getSourceRoot() + ".notengine_cache", knot::VfsAccess::ReadWrite, 100);
+                knot::BakeCache cache(vfs, "/cache");
+
+                glm::vec3 sceneMin(std::numeric_limits<float>::max());
+                glm::vec3 sceneMax(std::numeric_limits<float>::lowest());
+                bool hasBounds = false;
+                for (const auto& obj : scene.getObjectManager().getObjects()) {
+                    if (!obj || !obj->model || obj->model->subMeshes.empty()) {
+                        continue;
+                    }
+                    const glm::mat4 world = obj->getWorldMatrix();
+                    const glm::vec3 localMin = obj->model->boundsCenter - glm::vec3(obj->model->boundsRadius);
+                    const glm::vec3 localMax = obj->model->boundsCenter + glm::vec3(obj->model->boundsRadius);
+                    for (int corner = 0; corner < 8; ++corner) {
+                        const glm::vec3 p((corner & 1) ? localMax.x : localMin.x, (corner & 2) ? localMax.y : localMin.y,
+                                          (corner & 4) ? localMax.z : localMin.z);
+                        const glm::vec3 wp = glm::vec3(world * glm::vec4(p, 1.0f));
+                        sceneMin = glm::min(sceneMin, wp);
+                        sceneMax = glm::max(sceneMax, wp);
+                        hasBounds = true;
+                    }
+                }
+                if (!hasBounds) {
+                    sceneMin = glm::vec3(-35.0f, -1.0f, -35.0f);
+                    sceneMax = glm::vec3(35.0f, 16.0f, 35.0f);
+                } else {
+                    const glm::vec3 pad(1.0f);
+                    sceneMin -= pad;
+                    sceneMax += pad;
+                }
+
+                knot::ShProbeGridConfig shCfg{};
+                shCfg.boundsMin = sceneMin;
+                shCfg.boundsMax = sceneMax;
+                shCfg.dim = glm::ivec3(8, 4, 8);
+                shCfg.captureResolution = 16;
+                shCfg.deadProbeThreshold = 0.25f;
+                shCfg.algoVersion = 1;
+
+                const knot::BakeKey key = knot::ShProbeGrid::computeCacheKey(shCfg, [&](knot::BakeKeyBuilder& b) {
+                    b.addString("sky", useDaySky ? "day" : "dusk")
+                        .addFloat("sunElev", sunElevationDeg)
+                        .addFloat("sunAzim", sunAzimuthDeg)
+                        .addFloat("sunIntensity", sunIntensity);
+                });
+
+                task.setStage("Loading 3D SH probe grid");
+                task.setCurrentAsset("BakeCache");
+                if (auto cached = knot::ShProbeGrid::loadFromCache(cache, "bistro", key, shCfg.algoVersion)) {
+                    if (const auto up = (*cached)->uploadToGpu()) {
+                        scene.setShProbeGrid(*cached);
+                        knot::log::info("Loaded 3D SH probe grid from BakeCache");
+                        return {};
+                    }
+                }
+
+                auto grid = std::make_shared<knot::ShProbeGrid>();
+                if (const auto initRes = grid->init(shCfg); !initRes) {
+                    knot::log::warn("Failed to init 3D SH probe grid", initRes.error());
+                    return {};
+                }
+
+                const std::size_t totalProbes = grid->probes().size();
+                constexpr std::size_t kBatchSize = 4;
+                task.setStage("Baking 3D SH probe grid");
+                task.setItemCounts(0, static_cast<int>(totalProbes));
+                task.setCurrentAsset("Probe 0 / " + std::to_string(totalProbes));
+
+                for (std::size_t start = 0; start < totalProbes; start += kBatchSize) {
+                    const std::size_t count = std::min(kBatchSize, totalProbes - start);
+                    const bool isLast = (start + count >= totalProbes);
+                    task.enqueueMainThread([&scene, &task, grid, key, start, count, totalProbes, isLast]() -> knot::VoidResult {
+                        const auto bakeRes = knot::Renderer::get().bakeShProbeGrid(scene, *grid, start, count, isLast);
+                        if (!bakeRes) {
+                            knot::log::warn("SH probe grid slice bake failed", bakeRes.error());
+                            return {};
+                        }
+                        const int done = static_cast<int>(start + count);
+                        task.setItemCounts(done, static_cast<int>(totalProbes));
+                        task.setCurrentAsset("Probe " + std::to_string(done) + " / " + std::to_string(totalProbes));
+
+                        if (isLast) {
+                            scene.setShProbeGrid(grid);
+                            auto& localVfs = knot::Vfs::get();
+                            knot::BakeCache localCache(localVfs, "/cache");
+                            if (const auto saveRes = grid->saveToCache(localCache, "bistro", key); !saveRes) {
+                                knot::log::warn("Failed to save 3D SH probe grid to BakeCache", saveRes.error());
+                            } else {
+                                knot::log::info("Baked and cached 3D SH probe grid");
+                            }
+                        }
+                        return {};
+                    });
+                }
+                return {};
+            });
+
             return {};
         },
-        [&scene, &engine](knot::VoidResult res) {
+        [&engine](knot::VoidResult res) {
             if (!res) {
                 knot::log::error("Failed to load FBX scene", res.error());
                 engine.quit();
-                return;
-            }
-            if (const auto captureRes = knot::Renderer::get().captureReflectionProbe(scene); !captureRes) {
-                knot::log::warn("Reflection probe capture failed", captureRes.error());
             }
         });
 
@@ -231,6 +417,8 @@ int main(int argc, char** argv) {
     knot::runtime_settings.exposure_compensation = 1.0f;
     knot::runtime_settings.reflection_probe = true;
     knot::runtime_settings.reflection_probe_intensity = 1.1f;
+    knot::runtime_settings.sh_probe_grid = true;
+    knot::runtime_settings.sh_probe_grid_intensity = 1.0f;
     knot::runtime_settings.tonemap_mode = knot::ToneMapMode::ACES;
     knot::runtime_settings.shadow = true;
     knot::runtime_settings.csm = true;
@@ -582,6 +770,19 @@ int main(int argc, char** argv) {
         const auto ae = knot::Renderer::get().getAutoExposureDebugInfo();
         knot::utility::drawText(12, y, "AutoExp Adapted: " + std::to_string(ae.adaptedExposure));
         y += 18;
+        if (const auto shGrid = scene.getShProbeGrid()) {
+            const auto cell = shGrid->cellIndexForPosition(scene.getCamera().position);
+            if (cell) {
+                const glm::ivec3 maxCell = glm::max(shGrid->config().dim - glm::ivec3(2), glm::ivec3(0));
+                knot::utility::drawText(12, y,
+                                        "SH Cell: (" + std::to_string(cell->x) + "," + std::to_string(cell->y) + "," + std::to_string(cell->z) +
+                                            ") / (" + std::to_string(maxCell.x) + "," + std::to_string(maxCell.y) + "," + std::to_string(maxCell.z) +
+                                            ")");
+            } else {
+                knot::utility::drawText(12, y, "SH Cell: OUTSIDE");
+            }
+            y += 18;
+        }
         if (knot::runtime_settings.auto_exposure) {
             knot::utility::drawText(12, y, "Exp Comp: " + std::to_string(knot::runtime_settings.exposure_compensation));
             knot::utility::drawSlider(windowHandle, 12, y + 18, 192, knot::runtime_settings.exposure_compensation, 0.1f, 3.0f);
@@ -687,6 +888,16 @@ int main(int argc, char** argv) {
         by += rowStep;
         if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("P:Probe", knot::runtime_settings.reflection_probe)))
             knot::runtime_settings.reflection_probe = !knot::runtime_settings.reflection_probe;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("SHGrid", knot::runtime_settings.sh_probe_grid)))
+            knot::runtime_settings.sh_probe_grid = !knot::runtime_settings.sh_probe_grid;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("SH Debug", knot::runtime_settings.sh_probe_grid_debug_view)))
+            knot::runtime_settings.sh_probe_grid_debug_view = !knot::runtime_settings.sh_probe_grid_debug_view;
+        by += rowStep;
+        if (knot::utility::drawButton(windowHandle, col1, by, "Rebake SH Grid")) {
+            bakeOrLoadShGrid(true);
+        }
         by += rowStep;
         if (knot::utility::drawButton(windowHandle, col1, by, toggleLabel("U:AutoExp", knot::runtime_settings.auto_exposure)))
             knot::runtime_settings.auto_exposure = !knot::runtime_settings.auto_exposure;

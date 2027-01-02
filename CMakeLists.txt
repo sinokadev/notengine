@@ -315,6 +315,7 @@ notengine_add_test(fbx_loader fbx_loader.cpp cpu)
 notengine_add_test(bounds_and_physics bounds_and_physics.cpp cpu)
 notengine_add_test(vfs_and_archive vfs_and_archive.cpp cpu)
 notengine_add_test(bake_cache bake_cache.cpp cpu)
+notengine_add_test(sh_probe_grid sh_probe_grid.cpp cpu)
 
 # Tests requiring an OpenGL 4.3 context
 notengine_add_test(group group.cpp gl)

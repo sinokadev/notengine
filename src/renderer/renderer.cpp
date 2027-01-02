@@ -348,6 +348,14 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         profiler.addCpu(ProfilePass::Particles, std::chrono::duration<float, std::milli>(Clock::now() - cpuBegin).count(), true);
     }
 
+    if (runtime_settings.sh_probe_grid_debug_view) {
+        if (const auto shGrid = scene.getShProbeGrid()) {
+            renderer_detail::ScopedDebugGroup debugGroup("SH Probe Grid Debug");
+            const glm::mat4 vp = camera.getProjectionMatrix(aspectRatio) * camera.getViewMatrix();
+            shGrid->drawDebugGridLines(vp, camera.position);
+        }
+    }
+
     sceneColorHistoryValid = true;
 
     GLuint postProcessInput = sceneColorTexture;

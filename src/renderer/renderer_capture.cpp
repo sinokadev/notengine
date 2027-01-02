@@ -549,4 +549,173 @@ VoidResult Renderer::captureReflectionProbe(Scene& scene) {
     return {};
 }
 
+VoidResult Renderer::bakeShProbeGrid(Scene& scene, ShProbeGrid& grid, std::size_t probeStart, std::size_t probeCount, bool finalize) {
+    if (!initialized) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "Renderer is not initialized"));
+    }
+    if (!renderer_detail::hasActiveGLContext()) {
+        return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context"));
+    }
+    if (grid.probes().empty()) {
+        return std::unexpected(make_error(ErrorCode::InvalidArgument, "ShProbeGrid is not initialized or empty"));
+    }
+
+    const std::size_t totalProbes = grid.probes().size();
+    const std::size_t startIdx = std::min(probeStart, totalProbes);
+    const std::size_t maxCount = totalProbes - startIdx;
+    const std::size_t count = std::min(probeCount, maxCount);
+    const std::size_t endIdx = startIdx + count;
+
+    if (count == 0) {
+        if (finalize) {
+            grid.repairDeadProbes();
+            return grid.uploadToGpu();
+        }
+        return {};
+    }
+
+    const auto& cfg = grid.config();
+    const int size = cfg.captureResolution;
+
+    const glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const glm::vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+
+    GLint originalDrawFramebuffer = 0;
+    GLint originalReadFramebuffer = 0;
+    GLint originalViewport[4]{};
+    GLint originalDepthFunction = GL_LESS;
+    GLint originalRenderbuffer = 0;
+    GLint originalPackAlignment = 4;
+    GLfloat originalClearColor[4]{};
+    GLboolean originalDepthMask = GL_TRUE;
+
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &originalDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &originalReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, originalViewport);
+    glGetIntegerv(GL_DEPTH_FUNC, &originalDepthFunction);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &originalRenderbuffer);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &originalPackAlignment);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, originalClearColor);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &originalDepthMask);
+
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+
+    auto restoreGLState = [&]() {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(originalDrawFramebuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(originalReadFramebuffer));
+        glViewport(originalViewport[0], originalViewport[1], originalViewport[2], originalViewport[3]);
+        glDepthFunc(static_cast<GLenum>(originalDepthFunction));
+        glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(originalRenderbuffer));
+        glPixelStorei(GL_PACK_ALIGNMENT, originalPackAlignment);
+        glDepthMask(originalDepthMask);
+        glClearColor(originalClearColor[0], originalClearColor[1], originalClearColor[2], originalClearColor[3]);
+        if (depthTestEnabled)
+            glEnable(GL_DEPTH_TEST);
+        else
+            glDisable(GL_DEPTH_TEST);
+        if (blendEnabled)
+            glEnable(GL_BLEND);
+        else
+            glDisable(GL_BLEND);
+    };
+
+    GLuint captureColor = 0;
+    GLuint captureDepth = 0;
+    GLuint captureFbo = 0;
+
+    glGenTextures(1, &captureColor);
+    glBindTexture(GL_TEXTURE_2D, captureColor);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, size, size, 0, GL_RGB, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenRenderbuffers(1, &captureDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, captureDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size, size);
+
+    glGenFramebuffers(1, &captureFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, captureColor, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureDepth);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glDeleteFramebuffers(1, &captureFbo);
+        glDeleteRenderbuffers(1, &captureDepth);
+        glDeleteTextures(1, &captureColor);
+        restoreGLState();
+        return std::unexpected(make_error(ErrorCode::OpenGLError, "SH probe grid capture framebuffer is not complete"));
+    }
+
+    // Temporarily detach active SH grid so probes do not capture self-SH feedback.
+    const auto previousShGrid = scene.getShProbeGrid();
+    scene.setShProbeGrid(nullptr);
+
+    std::unordered_map<const Model*, std::vector<VisibleInstance>> instances;
+    for (const auto& object : scene.getObjectManager().getObjects()) {
+        if (object->model && !object->model->subMeshes.empty()) {
+            instances[object->model.get()].push_back({object.get(), object->getWorldMatrix()});
+        }
+    }
+
+    renderShadow(scene, instances);
+    processPointLights(scene.getLightManager().getPointLights());
+
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFbo);
+    glViewport(0, 0, size, size);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+
+    const std::size_t texelCount = static_cast<std::size_t>(size) * static_cast<std::size_t>(size);
+    std::array<std::vector<glm::vec3>, 6> facePixels;
+    std::array<std::span<const glm::vec3>, 6> faceSpans;
+    for (std::size_t f = 0; f < 6; ++f) {
+        facePixels[f].resize(texelCount);
+        faceSpans[f] = facePixels[f];
+    }
+
+    const std::size_t planeSize = static_cast<std::size_t>(cfg.dim.x) * static_cast<std::size_t>(cfg.dim.y);
+    for (std::size_t linearIdx = startIdx; linearIdx < endIdx; ++linearIdx) {
+        const int z = static_cast<int>(linearIdx / planeSize);
+        const std::size_t rem = linearIdx % planeSize;
+        const int y = static_cast<int>(rem / static_cast<std::size_t>(cfg.dim.x));
+        const int x = static_cast<int>(rem % static_cast<std::size_t>(cfg.dim.x));
+
+        const glm::vec3 pos = grid.probePosition(x, y, z);
+        for (unsigned int face = 0; face < 6; ++face) {
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            ProbeCaptureCamera camera(pos, directions[face], up[face]);
+            renderSkybox(scene.getProbeCubeMap(), camera, 1.0f, true);
+            renderObjects(scene, instances, camera, 1.0f, false, false, true);
+            glReadPixels(0, 0, size, size, GL_RGB, GL_FLOAT, facePixels[face].data());
+        }
+
+        float invalidRatio = 0.0f;
+        const auto sh = projectCubemapToShL2(faceSpans, size, &invalidRatio);
+        ShProbe& probe = grid.probes()[linearIdx];
+        probe.sh = sh;
+        probe.validity = (invalidRatio > cfg.deadProbeThreshold) ? 0.0f : 1.0f;
+    }
+
+    scene.setShProbeGrid(previousShGrid);
+
+    glDeleteFramebuffers(1, &captureFbo);
+    glDeleteRenderbuffers(1, &captureDepth);
+    glDeleteTextures(1, &captureColor);
+    restoreGLState();
+
+    if (finalize) {
+        grid.repairDeadProbes();
+        return grid.uploadToGpu();
+    }
+    return {};
+}
+
 } // namespace knot

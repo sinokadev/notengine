@@ -563,6 +563,21 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
             shader->set("reflectionProbeBoundsMax", probe->boundsMax);
         }
 
+        // Bind optional 3D SH probe grid SSBO (binding = 4, avoids texture units 0..31).
+        const auto shGrid = scene.getShProbeGrid();
+        const bool shGridReady = runtime_settings.sh_probe_grid && shGrid && shGrid->isGpuReady() && !shGrid->probes().empty() && !captureRadiance;
+        shader->set("shProbeGridEnabled", shGridReady);
+        if (shGridReady) {
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, ShProbeGrid::kGpuSsboBinding, shGrid->getGpuBuffer());
+            shader->set("shProbeGridBoundsMin", shGrid->config().boundsMin);
+            shader->set("shProbeGridBoundsMax", shGrid->config().boundsMax);
+            shader->set("shProbeGridDim", shGrid->config().dim);
+            shader->set("shProbeGridIntensity",
+                        sanitizeNonNegative(runtime_settings.sh_probe_grid_intensity, 1.0f) * sanitizeNonNegative(shGrid->intensity, 1.0f));
+        } else {
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, ShProbeGrid::kGpuSsboBinding, 0);
+        }
+
         shader->set("skyIblIntensity", sanitizeNonNegative(runtime_settings.sky_ibl_intensity, 1.0f));
 
         // [Experimental] Sync hemisphere ambient lighting to procedural atmospheric sky when active.

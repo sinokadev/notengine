@@ -30,6 +30,17 @@ layout(std430, binding = 0) readonly buffer LightBuffer {
     PointLight pointLights[];
 };
 
+// 3D L2 SH Probe Grid: 9 vec4s per probe (sh[0..8].xyz; validity stored in sh[0].w).
+layout(std430, binding = 4) readonly buffer ShProbeGridBuffer {
+    vec4 shProbeData[];
+};
+
+uniform bool shProbeGridEnabled;
+uniform vec3 shProbeGridBoundsMin;
+uniform vec3 shProbeGridBoundsMax;
+uniform ivec3 shProbeGridDim;
+uniform float shProbeGridIntensity;
+
 uniform int activePointLightCount;
 
 struct Material {
@@ -213,6 +224,84 @@ vec3 boxProjectedDirection(vec3 worldPosition, vec3 reflectionDirection) {
     return normalize(worldPosition + reflectionDirection * distanceToBox - reflectionProbePosition);
 }
 
+vec3 evalShProbeIrradiance(int probeIdx, vec3 n, out float validity) {
+    int base = probeIdx * 9;
+    vec4 c0 = shProbeData[base + 0];
+    validity = c0.w;
+
+    const float y0 = 0.28209479;
+    const float y1 = 0.48860251;
+    const float y2a = 1.09254843;
+    const float y2b = 0.31539157;
+    const float y2c = 0.54627422;
+
+    vec3 irr = c0.xyz * y0;
+    irr += shProbeData[base + 1].xyz * (y1 * n.y);
+    irr += shProbeData[base + 2].xyz * (y1 * n.z);
+    irr += shProbeData[base + 3].xyz * (y1 * n.x);
+    irr += shProbeData[base + 4].xyz * (y2a * n.x * n.y);
+    irr += shProbeData[base + 5].xyz * (y2a * n.y * n.z);
+    irr += shProbeData[base + 6].xyz * (y2b * (3.0 * n.z * n.z - 1.0));
+    irr += shProbeData[base + 7].xyz * (y2a * n.x * n.z);
+    irr += shProbeData[base + 8].xyz * (y2c * (n.x * n.x - n.y * n.y));
+    return max(irr, vec3(0.0));
+}
+
+vec3 sampleDiffuseGI(vec3 worldPos, vec3 normal, out float edgeWeight) {
+    edgeWeight = 0.0;
+    if (!shProbeGridEnabled || any(lessThan(worldPos, shProbeGridBoundsMin)) || any(greaterThan(worldPos, shProbeGridBoundsMax))) {
+        return vec3(0.0);
+    }
+
+    vec3 extent = max(shProbeGridBoundsMax - shProbeGridBoundsMin, vec3(0.0001));
+    float minDim = min(min(extent.x, extent.y), extent.z);
+    float fadeDist = max(minDim * 0.1, 0.001);
+    vec3 edgeDist = min(worldPos - shProbeGridBoundsMin, shProbeGridBoundsMax - worldPos);
+    edgeWeight = clamp(min(min(edgeDist.x, edgeDist.y), edgeDist.z) / fadeDist, 0.0, 1.0);
+
+    vec3 uvw = clamp((worldPos - shProbeGridBoundsMin) / extent, vec3(0.0), vec3(1.0));
+    vec3 gridPos = uvw * vec3(max(shProbeGridDim - ivec3(1), ivec3(0)));
+    ivec3 p0 = ivec3(floor(gridPos));
+    ivec3 p1 = min(p0 + ivec3(1), max(shProbeGridDim - ivec3(1), ivec3(0)));
+    vec3 f = fract(gridPos);
+
+    vec3 validAccum = vec3(0.0);
+    float validWeightSum = 0.0;
+    vec3 fallbackAccum = vec3(0.0);
+    float fallbackWeightSum = 0.0;
+
+    for (int cz = 0; cz <= 1; ++cz) {
+        float wz = (cz == 0) ? (1.0 - f.z) : f.z;
+        int iz = (cz == 0) ? p0.z : p1.z;
+        for (int cy = 0; cy <= 1; ++cy) {
+            float wy = (cy == 0) ? (1.0 - f.y) : f.y;
+            int iy = (cy == 0) ? p0.y : p1.y;
+            for (int cx = 0; cx <= 1; ++cx) {
+                float wx = (cx == 0) ? (1.0 - f.x) : f.x;
+                int ix = (cx == 0) ? p0.x : p1.x;
+
+                int idx = (iz * shProbeGridDim.y + iy) * shProbeGridDim.x + ix;
+                float validity = 0.0;
+                vec3 irr = evalShProbeIrradiance(idx, normal, validity);
+                float trilinearW = wx * wy * wz;
+
+                fallbackAccum += irr * trilinearW;
+                fallbackWeightSum += trilinearW;
+                if (validity > 0.0) {
+                    float w = trilinearW * validity;
+                    validAccum += irr * w;
+                    validWeightSum += w;
+                }
+            }
+        }
+    }
+
+    if (validWeightSum > 0.0001) {
+        return validAccum / validWeightSum;
+    }
+    return (fallbackWeightSum > 0.0001) ? (fallbackAccum / fallbackWeightSum) : vec3(0.0);
+}
+
 vec3 calcPbrLight(vec3 N, vec3 V, vec3 L, vec3 lightColor, vec3 albedo, float metalness, float roughness, vec3 F0, float shadowFactor) {
     if (shadowFactor >= 1.0)
         return vec3(0.0);
@@ -329,7 +418,12 @@ void main() {
                                    : mix(atmosphericHorizonColor, atmosphericGroundColor, clamp(-up, 0.0, 1.0));
         irradiance = atmoIrr * skyIblIntensity;
     }
-    if (probeWeight > 0.0) {
+    if (shProbeGridEnabled) {
+        float shEdgeWeight = 0.0;
+        vec3 shIrradiance = sampleDiffuseGI(FragPos, N, shEdgeWeight) * shProbeGridIntensity;
+        irradiance = mix(irradiance, shIrradiance, shEdgeWeight);
+    } else if (probeWeight > 0.0) {
+        // Legacy fallback when no 3D SH probe grid is active.
         vec3 probeIrradiance = texture(reflectionProbeIrradianceMap, N).rgb * reflectionProbeIntensity;
         irradiance = mix(irradiance, probeIrradiance, probeWeight);
     }

@@ -283,6 +283,17 @@ public:
      *  @return NotInitialized if the renderer or context is unavailable, InvalidArgument
      *  if no probe is configured, or OpenGLError if capture or baking fails. */
     VoidResult captureReflectionProbe(Scene& scene);
+    /** @brief Captures a 6-face HDR cubemap at each probe in @p grid, projects to L2 SH,
+     *  repairs dead probes, and uploads the packed SSBO to the GPU.
+     *
+     *  Temporarily excludes any active SH probe grid and SSGI during capture to avoid feedback.
+     *  Pass @p probeStart / @p probeCount to bake a slice incrementally (e.g., for loading screens)
+     *  and set @p finalize to true only on the final slice.
+     *  Call with an active OpenGL context after initializing @p grid.
+     *  @return NotInitialized if the renderer or context is unavailable, InvalidArgument if
+     *  @p grid is empty, or OpenGLError if the capture framebuffer is incomplete. */
+    VoidResult bakeShProbeGrid(Scene& scene, ShProbeGrid& grid, std::size_t probeStart = 0, std::size_t probeCount = static_cast<std::size_t>(-1),
+                               bool finalize = true);
     /** @brief Clears the cached active scene pointer if it matches @p scene. */
     void clearActiveScene(const Scene* scene) {
         if (activeScene == scene) {
