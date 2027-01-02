@@ -150,6 +150,8 @@ struct SkinnedFBXPart {
     std::shared_ptr<Object> object;
     std::shared_ptr<Skeleton> skeleton;
     std::string nodeName;
+    std::string materialName;
+    std::string diffuseTextureName;
 };
 
 /** @brief Loads meshes, bones, and per-vertex skin weights from an FBX file using ufbx. */

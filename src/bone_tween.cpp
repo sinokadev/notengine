@@ -1,4 +1,5 @@
 #include <knot/utility/bone_tween.h>
+#include <knot/texture.h>
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -477,6 +478,41 @@ Result<std::vector<SkinnedFBXPart>> loadSkinnedFBX(const std::string& path, cons
         return std::unexpected(make_error(ErrorCode::ResourceLoadFailed, std::string("ufbx load failed: ") + error.description.data));
     }
 
+    const std::filesystem::path fbxDir = std::filesystem::path(path).parent_path();
+    std::unordered_map<std::string, std::shared_ptr<Texture>> texCache;
+
+    auto resolveFbxTexturePath = [&](const std::string& rawName) -> std::string {
+        if (rawName.empty()) {
+            return {};
+        }
+        // Normalize Windows backslashes so filename extraction works on Linux.
+        std::string normalized = rawName;
+        std::replace(normalized.begin(), normalized.end(), '\\', '/');
+        const std::filesystem::path rawPath(normalized);
+        const std::string fname = rawPath.filename().string();
+        if (fname.empty()) {
+            return {};
+        }
+        const std::vector<std::filesystem::path> candidates = {
+            rawPath,
+            fbxDir / rawPath,
+            fbxDir / fname,
+            fbxDir / "Texture" / fname,
+            fbxDir / "Textures" / fname,
+            fbxDir.parent_path() / "Texture" / fname,
+            fbxDir.parent_path() / "Textures" / fname,
+            fbxDir.parent_path() / "Texture" / "PC" / "PNG" / fname,
+            fbxDir.parent_path() / "Texture" / "PNG" / fname,
+        };
+        std::error_code ec;
+        for (const auto& c : candidates) {
+            if (!c.empty() && std::filesystem::is_regular_file(c, ec) && !ec) {
+                return c.string();
+            }
+        }
+        return {};
+    };
+
     std::vector<SkinnedFBXPart> parts;
 
     for (size_t ni = 0; ni < scene->nodes.count; ++ni) {
@@ -616,8 +652,54 @@ Result<std::vector<SkinnedFBXPart>> loadSkinnedFBX(const std::string& path, cons
 
             auto mat = std::make_shared<PbrMaterial>(shader);
             mat->setAlbedoColor(glm::vec3(0.86f, 0.84f, 0.88f));
-            mat->setRoughness(0.55f);
-            mat->setMetallic(0.05f);
+            mat->setRoughness(0.75f);
+            mat->setMetallic(0.02f);
+
+            const ufbx_material* fbxMat = (part.index < node->materials.count) ? node->materials.data[part.index] : nullptr;
+            std::string matName;
+            std::string diffuseTexName;
+            if (fbxMat) {
+                if (fbxMat->name.length > 0) {
+                    matName.assign(fbxMat->name.data, fbxMat->name.length);
+                }
+                if (fbxMat->pbr.base_color.has_value) {
+                    const auto c = fbxMat->pbr.base_color.value_vec4;
+                    mat->setAlbedoColor(glm::vec3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z)));
+                } else if (fbxMat->fbx.diffuse_color.has_value) {
+                    const auto c = fbxMat->fbx.diffuse_color.value_vec4;
+                    mat->setAlbedoColor(glm::vec3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z)));
+                }
+
+                const ufbx_texture* fbxTex = fbxMat->pbr.base_color.texture       ? fbxMat->pbr.base_color.texture
+                                             : fbxMat->fbx.diffuse_color.texture  ? fbxMat->fbx.diffuse_color.texture
+                                             : fbxMat->pbr.emission_color.texture ? fbxMat->pbr.emission_color.texture
+                                                                                  : fbxMat->fbx.emission_color.texture;
+                if (!fbxTex && fbxMat->textures.count > 0) {
+                    fbxTex = fbxMat->textures.data[0].texture;
+                }
+                if (fbxTex) {
+                    std::string rawTex;
+                    if (fbxTex->relative_filename.length > 0) {
+                        rawTex.assign(fbxTex->relative_filename.data, fbxTex->relative_filename.length);
+                    } else if (fbxTex->filename.length > 0) {
+                        rawTex.assign(fbxTex->filename.data, fbxTex->filename.length);
+                    }
+                    std::string normRaw = rawTex;
+                    std::replace(normRaw.begin(), normRaw.end(), '\\', '/');
+                    diffuseTexName = std::filesystem::path(normRaw).filename().string();
+
+                    const std::string resolved = resolveFbxTexturePath(rawTex);
+                    if (!resolved.empty()) {
+                        auto it = texCache.find(resolved);
+                        if (it == texCache.end()) {
+                            it = texCache.emplace(resolved, Texture::fromFile(resolved, true)).first;
+                        }
+                        if (it->second && it->second->isValid()) {
+                            mat->setAlbedoMap(it->second);
+                        }
+                    }
+                }
+            }
 
             const std::string nodeLabel = node->name.length > 0 ? std::string(node->name.data, node->name.length) : ("node_" + std::to_string(ni));
             const std::string deformerId = "fbx_skin_" + nodeLabel + "_" + std::to_string(pi);
@@ -634,7 +716,7 @@ Result<std::vector<SkinnedFBXPart>> loadSkinnedFBX(const std::string& path, cons
             obj->setName(nodeLabel);
             obj->position = glm::vec3(static_cast<float>(node->node_to_world.cols[3].x), static_cast<float>(node->node_to_world.cols[3].y),
                                       static_cast<float>(node->node_to_world.cols[3].z));
-            parts.push_back({std::move(obj), std::move(skel), nodeLabel});
+            parts.push_back({std::move(obj), std::move(skel), nodeLabel, std::move(matName), std::move(diffuseTexName)});
         }
     }
 
