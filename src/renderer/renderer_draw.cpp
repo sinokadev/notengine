@@ -421,7 +421,8 @@ void Renderer::renderParticles(const std::vector<const ParticleSystem*>& systems
 }
 
 void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
-                             float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass) {
+                             float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass,
+                             bool useDepthPrePass) {
     const auto& dirLights = scene.getLightManager().getDirLights();
     const auto& pointLights = scene.getLightManager().getPointLights();
 
@@ -640,8 +641,11 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
     const auto view = camera.getViewMatrix();
 
     // Establish the opaque depth buffer before blending any translucent pixels.
+    // When reusing the pre-pass depth buffer, test strictly against pre-pass depth
+    // without rewriting depth to skip shading on occluded opaque fragments.
     glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_TRUE);
+    glDepthFunc(useDepthPrePass ? GL_EQUAL : GL_LESS);
+    glDepthMask(useDepthPrePass ? GL_FALSE : GL_TRUE);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
@@ -886,6 +890,11 @@ void Renderer::renderObjects(Scene& scene, const std::unordered_map<const Model*
                 }
             }
         }
+    }
+
+    if (useDepthPrePass) {
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
     }
 
     if (ssgiRadiancePass) {

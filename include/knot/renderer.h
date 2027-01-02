@@ -438,7 +438,8 @@ private:
     };
 
     void renderObjects(Scene& scene, const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups, const Camera& camera,
-                       float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false);
+                       float aspectRatio, bool useReflectionProbe, bool useSSAO, bool captureRadiance, bool ssgiRadiancePass = false,
+                       bool useDepthPrePass = false);
     void uploadCameraAndFrameUniforms(const std::shared_ptr<Shader>& shader, const Camera& camera, float aspectRatio, bool isInstanced,
                                       bool captureRadiance, const glm::mat4* modelMatrix = nullptr) const;
     void renderShadowObjects(const std::unordered_map<const Model*, std::vector<VisibleInstance>>& instanceGroups,

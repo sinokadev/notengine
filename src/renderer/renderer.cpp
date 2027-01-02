@@ -194,7 +194,8 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     const bool runVolumetricFog = runtime_settings.volumetric_fog && volumetricFogTargetsReady && volumetricFogShader &&
                                   volumetricFogShader->isValid() && volumetricCompositeShader && volumetricCompositeShader->isValid();
 
-    if ((runSSAO || runSSGI || runSSR || runHeightFog || runVolumetricFog) && prePassShader && prePassShader->isValid()) {
+    const bool hasPrePass = (runSSAO || runSSGI || runSSR || runHeightFog || runVolumetricFog) && prePassShader && prePassShader->isValid();
+    if (hasPrePass) {
         if (profilingEnabled) {
             profiler.beginGpu(ProfilePass::PrePass, true);
             cpuBegin = Clock::now();
@@ -301,10 +302,18 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
         return {};
     }
 
+    const bool reusePrePassDepth = hasPrePass && ssaoWidth == renderWidth && ssaoHeight == renderHeight;
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sceneColorFBO);
     glViewport(0, 0, renderWidth, renderHeight);
     glDepthMask(GL_TRUE);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (reusePrePassDepth) {
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, prePassFBO);
+        glBlitFramebuffer(0, 0, renderWidth, renderHeight, 0, 0, renderWidth, renderHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    } else {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
 
     // Draw opaque geometry first to populate depth, then skybox to reduce overdraw.
     if (profilingEnabled) {
@@ -313,7 +322,7 @@ VoidResult Renderer::renderScene(Scene& scene, float aspectRatio) {
     }
     {
         renderer_detail::ScopedDebugGroup debugGroup("Forward Opaque");
-        renderObjects(scene, instanceGroups, camera, aspectRatio, true, true, false, false);
+        renderObjects(scene, instanceGroups, camera, aspectRatio, true, true, false, false, reusePrePassDepth);
     }
 
     // Skybox is drawn after opaque objects with depth test LEQUAL so it only shades

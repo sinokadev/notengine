@@ -22,5 +22,5 @@ void main() {
     TexCoords = aTexCoords;
     ViewNormal = normalize(normalMatrix * aNormal);
     ViewDepth = -viewPosition.z;
-    gl_Position = projection * viewPosition;
+    gl_Position = projection * view * modelMatrix * vec4(aPos, 1.0);
 }
