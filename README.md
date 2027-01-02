@@ -14,7 +14,7 @@ code-based 3D game engine.
 
 This project's source code is licensed under the [Apache License 2.0](LICENSE).
 
-Copyright 2026 SinokaDev
+Copyright 2027 SinokaDev
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
