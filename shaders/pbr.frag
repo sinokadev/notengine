@@ -224,29 +224,6 @@ vec3 boxProjectedDirection(vec3 worldPosition, vec3 reflectionDirection) {
     return normalize(worldPosition + reflectionDirection * distanceToBox - reflectionProbePosition);
 }
 
-vec3 evalShProbeIrradiance(int probeIdx, vec3 n, out float validity) {
-    int base = probeIdx * 9;
-    vec4 c0 = shProbeData[base + 0];
-    validity = c0.w;
-
-    const float y0 = 0.28209479;
-    const float y1 = 0.48860251;
-    const float y2a = 1.09254843;
-    const float y2b = 0.31539157;
-    const float y2c = 0.54627422;
-
-    vec3 irr = c0.xyz * y0;
-    irr += shProbeData[base + 1].xyz * (y1 * n.y);
-    irr += shProbeData[base + 2].xyz * (y1 * n.z);
-    irr += shProbeData[base + 3].xyz * (y1 * n.x);
-    irr += shProbeData[base + 4].xyz * (y2a * n.x * n.y);
-    irr += shProbeData[base + 5].xyz * (y2a * n.y * n.z);
-    irr += shProbeData[base + 6].xyz * (y2b * (3.0 * n.z * n.z - 1.0));
-    irr += shProbeData[base + 7].xyz * (y2a * n.x * n.z);
-    irr += shProbeData[base + 8].xyz * (y2c * (n.x * n.x - n.y * n.y));
-    return max(irr, vec3(0.0));
-}
-
 vec3 sampleDiffuseGI(vec3 worldPos, vec3 normal, out float edgeWeight) {
     edgeWeight = 0.0;
     if (!shProbeGridEnabled || any(lessThan(worldPos, shProbeGridBoundsMin)) || any(greaterThan(worldPos, shProbeGridBoundsMax))) {
@@ -265,41 +242,69 @@ vec3 sampleDiffuseGI(vec3 worldPos, vec3 normal, out float edgeWeight) {
     ivec3 p1 = min(p0 + ivec3(1), max(shProbeGridDim - ivec3(1), ivec3(0)));
     vec3 f = fract(gridPos);
 
-    vec3 validAccum = vec3(0.0);
-    float validWeightSum = 0.0;
-    vec3 fallbackAccum = vec3(0.0);
-    float fallbackWeightSum = 0.0;
+    int strideY = shProbeGridDim.x;
+    int strideZ = shProbeGridDim.x * shProbeGridDim.y;
+
+    // Accumulate weighted SH coefficients across valid corners ONLY (skips dead probe SSBO fetches).
+    vec3 s0 = vec3(0.0);
+    vec3 s1 = vec3(0.0);
+    vec3 s2 = vec3(0.0);
+    vec3 s3 = vec3(0.0);
+    vec3 s4 = vec3(0.0);
+    vec3 s5 = vec3(0.0);
+    vec3 s6 = vec3(0.0);
+    vec3 s7 = vec3(0.0);
+    vec3 s8 = vec3(0.0);
+    float weightSum = 0.0;
 
     for (int cz = 0; cz <= 1; ++cz) {
         float wz = (cz == 0) ? (1.0 - f.z) : f.z;
-        int iz = (cz == 0) ? p0.z : p1.z;
+        int zOff = ((cz == 0) ? p0.z : p1.z) * strideZ;
         for (int cy = 0; cy <= 1; ++cy) {
-            float wy = (cy == 0) ? (1.0 - f.y) : f.y;
-            int iy = (cy == 0) ? p0.y : p1.y;
+            float wyz = ((cy == 0) ? (1.0 - f.y) : f.y) * wz;
+            int yzOff = zOff + ((cy == 0) ? p0.y : p1.y) * strideY;
             for (int cx = 0; cx <= 1; ++cx) {
-                float wx = (cx == 0) ? (1.0 - f.x) : f.x;
-                int ix = (cx == 0) ? p0.x : p1.x;
-
-                int idx = (iz * shProbeGridDim.y + iy) * shProbeGridDim.x + ix;
-                float validity = 0.0;
-                vec3 irr = evalShProbeIrradiance(idx, normal, validity);
-                float trilinearW = wx * wy * wz;
-
-                fallbackAccum += irr * trilinearW;
-                fallbackWeightSum += trilinearW;
-                if (validity > 0.0) {
-                    float w = trilinearW * validity;
-                    validAccum += irr * w;
-                    validWeightSum += w;
+                int base = (yzOff + ((cx == 0) ? p0.x : p1.x)) * 9;
+                vec4 c0 = shProbeData[base + 0];
+                if (c0.w <= 0.0) {
+                    continue;
                 }
+                float w = ((cx == 0) ? (1.0 - f.x) : f.x) * wyz * c0.w;
+                s0 += c0.xyz * w;
+                s1 += shProbeData[base + 1].xyz * w;
+                s2 += shProbeData[base + 2].xyz * w;
+                s3 += shProbeData[base + 3].xyz * w;
+                s4 += shProbeData[base + 4].xyz * w;
+                s5 += shProbeData[base + 5].xyz * w;
+                s6 += shProbeData[base + 6].xyz * w;
+                s7 += shProbeData[base + 7].xyz * w;
+                s8 += shProbeData[base + 8].xyz * w;
+                weightSum += w;
             }
         }
     }
 
-    if (validWeightSum > 0.0001) {
-        return validAccum / validWeightSum;
+    if (weightSum <= 0.0001) {
+        // Fallback: evaluate single nearest corner (already repaired from 26-neighbors during bake).
+        int nearBase = ((p0.z * strideZ) + (p0.y * strideY) + p0.x) * 9;
+        s0 = shProbeData[nearBase + 0].xyz;
+        s1 = shProbeData[nearBase + 1].xyz;
+        s2 = shProbeData[nearBase + 2].xyz;
+        s3 = shProbeData[nearBase + 3].xyz;
+        s4 = shProbeData[nearBase + 4].xyz;
+        s5 = shProbeData[nearBase + 5].xyz;
+        s6 = shProbeData[nearBase + 6].xyz;
+        s7 = shProbeData[nearBase + 7].xyz;
+        s8 = shProbeData[nearBase + 8].xyz;
+        weightSum = 1.0;
     }
-    return (fallbackWeightSum > 0.0001) ? (fallbackAccum / fallbackWeightSum) : vec3(0.0);
+
+    // Evaluate L2 SH basis ONCE per fragment after blending.
+    vec3 irr = s0 * 0.28209479 + s1 * (0.48860251 * normal.y) + s2 * (0.48860251 * normal.z) + s3 * (0.48860251 * normal.x) +
+               s4 * (1.09254843 * normal.x * normal.y) + s5 * (1.09254843 * normal.y * normal.z) +
+               s6 * (0.31539157 * (3.0 * normal.z * normal.z - 1.0)) + s7 * (1.09254843 * normal.x * normal.z) +
+               s8 * (0.54627422 * (normal.x * normal.x - normal.y * normal.y));
+    return max(irr / weightSum, vec3(0.0));
 }
 
 vec3 calcPbrLight(vec3 N, vec3 V, vec3 L, vec3 lightColor, vec3 albedo, float metalness, float roughness, vec3 F0, float shadowFactor) {
@@ -361,34 +366,40 @@ void main() {
 
     // Directional Light
     vec3 L_dir = normalize(-dirLight.direction);
-    float dirShadow = shadowsEnabled ? calcDirShadow(geometricNormal, L_dir) : 0.0;
-    vec3 directLighting = calcPbrLight(N, V, L_dir, dirLight.diffuse, albedo, metallic, roughness, F0, dirShadow);
+    float dirNdotL = dot(N, L_dir);
+    float dirShadow = shadowsEnabled ? calcDirShadow(geometricNormal, L_dir, dirNdotL) : 0.0;
+    vec3 directLighting = (dirNdotL > 0.0) ? calcPbrLight(N, V, L_dir, dirLight.diffuse, albedo, metallic, roughness, F0, dirShadow) : vec3(0.0);
 
     // Point Lights
     for (int i = 0; i < activePointLightCount; ++i) {
-        vec3 lightPos = pointLights[i].position.xyz;
-        vec3 L_point = lightPos - FragPos;
-        float dist = length(L_point);
+        vec4 lightPosAndLayer = pointLights[i].position;
         float radius = pointLights[i].radius;
-
-        if (dist <= 0.0001 || radius <= 0.0 || dist >= radius)
+        if (radius <= 0.0)
             continue;
 
-        L_point /= dist;
-
-        float NdotL = dot(N, L_point);
-        if (NdotL <= 0.0)
+        vec3 L_point = lightPosAndLayer.xyz - FragPos;
+        float distSq = dot(L_point, L_point);
+        if (distSq <= 1e-8 || distSq >= radius * radius)
             continue;
 
-        float attenuation = 1.0 / (dist * dist + 0.01);
+        // Sign of dot(N, L) is scale-invariant; skip sqrt/attenuation/shadow for back-facing lights.
+        if (dot(N, L_point) <= 0.0)
+            continue;
+
+        float invDist = inversesqrt(distSq);
+        float dist = distSq * invDist;
+        L_point *= invDist;
+
+        float attenuation = 1.0 / (distSq + 0.01);
         float factor = dist / radius;
-        float windowing = clamp(1.0 - factor * factor * factor * factor, 0.0, 1.0);
+        float f2 = factor * factor;
+        float windowing = clamp(1.0 - f2 * f2, 0.0, 1.0);
         attenuation *= windowing * windowing;
 
-        vec3 lightColor = pointLights[i].color.rgb * pointLights[i].color.a * attenuation;
+        vec3 lightColor = pointLights[i].color.rgb * (pointLights[i].color.a * attenuation);
 
         float pointShadow = 0.0;
-        if (shadowsEnabled && attenuation > 0.001) {
+        if (shadowsEnabled && lightPosAndLayer.w >= 0.0 && attenuation > 0.001) {
             pointShadow = calcPointShadow(i, geometricNormal, L_point);
         }
 

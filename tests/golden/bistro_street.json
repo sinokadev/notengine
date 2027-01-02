@@ -61,6 +61,8 @@
     "pcss_pcf_samples": 32,
     "reflection_probe": true,
     "reflection_probe_intensity": 1.100000023841858,
+    "sh_probe_grid": true,
+    "sh_probe_grid_intensity": 1.0,
     "refraction": true,
     "shadow": true,
     "shadow_pcf_steps": 1,

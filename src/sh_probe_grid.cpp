@@ -234,6 +234,7 @@ ShProbeGrid& ShProbeGrid::operator=(ShProbeGrid&& other) noexcept {
         m_config = other.m_config;
         m_probes = std::move(other.m_probes);
         m_gpuBuffer = std::exchange(other.m_gpuBuffer, 0u);
+        m_gpuBufferUsesGlfw = std::exchange(other.m_gpuBufferUsesGlfw, false);
     }
     return *this;
 }
@@ -302,10 +303,10 @@ void appendBoxLines(std::vector<DebugLineVertex>& verts, const glm::vec3& bmin, 
 GLuint getOrCreateDebugLineProgram() {
     static GLuint sProgram = 0;
     static GLFWwindow* sContext = nullptr;
-    GLFWwindow* ctx = glfwGetCurrentContext();
-    if (ctx == nullptr) {
+    if (glGetString == nullptr || glGetString(GL_VERSION) == nullptr) {
         return 0;
     }
+    GLFWwindow* ctx = glfwGetCurrentContext();
     if (sProgram != 0 && sContext == ctx) {
         return sProgram;
     }
@@ -373,7 +374,7 @@ void main() {
 } // namespace
 
 void ShProbeGrid::drawDebugGridLines(const glm::mat4& viewProjection, const glm::vec3& cameraPos) const {
-    if (m_probes.empty() || glfwGetCurrentContext() == nullptr) {
+    if (m_probes.empty() || glGetString == nullptr || glGetString(GL_VERSION) == nullptr) {
         return;
     }
 
@@ -734,7 +735,7 @@ Result<std::shared_ptr<ShProbeGrid>> ShProbeGrid::loadFromCache(const BakeCache&
 // ============================================================================
 
 VoidResult ShProbeGrid::uploadToGpu() {
-    if (glfwGetCurrentContext() == nullptr) {
+    if (glGetString == nullptr || glGetString(GL_VERSION) == nullptr) {
         return std::unexpected(make_error(ErrorCode::NotInitialized, "No active OpenGL context for ShProbeGrid upload"));
     }
     if (m_probes.empty()) {
@@ -759,14 +760,21 @@ VoidResult ShProbeGrid::uploadToGpu() {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpuBuffer);
     glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(packed.size() * sizeof(float)), packed.data(), GL_STATIC_DRAW);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    m_gpuBufferUsesGlfw = (glfwGetCurrentContext() != nullptr);
     return {};
 }
 
 void ShProbeGrid::releaseGpu() noexcept {
-    if (m_gpuBuffer != 0u && glfwGetCurrentContext() != nullptr) {
-        glDeleteBuffers(1, &m_gpuBuffer);
+    if (m_gpuBuffer != 0u) {
+        // Guard against calling GL functions after glfwTerminate() tears down the driver.
+        const bool canDelete =
+            m_gpuBufferUsesGlfw ? (glfwGetCurrentContext() != nullptr) : (glGetString != nullptr && glGetString(GL_VERSION) != nullptr);
+        if (canDelete) {
+            glDeleteBuffers(1, &m_gpuBuffer);
+        }
     }
     m_gpuBuffer = 0u;
+    m_gpuBufferUsesGlfw = false;
 }
 
 } // namespace knot

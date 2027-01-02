@@ -265,7 +265,7 @@ void Renderer::pollAutoExposureReadback() {
             continue;
         }
 
-        const GLenum waitResult = glClientWaitSync(slot.fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
+        const GLenum waitResult = glClientWaitSync(slot.fence, 0, 0);
         if (waitResult == GL_ALREADY_SIGNALED || waitResult == GL_CONDITION_SATISFIED) {
             latestSignaledBuffer = slot.buffer;
             glDeleteSync(slot.fence);
@@ -332,8 +332,10 @@ void Renderer::runAutoExposure(GLuint inputHdrTexture) {
     glUniform1f(autoExposureHistogramMinLogLumLoc, kAutoExposureMinLogLum);
     glUniform1f(autoExposureHistogramInvLogLumRangeLoc, 1.0f / kAutoExposureLogLumRange);
 
-    const GLuint groupsX = static_cast<GLuint>((renderWidth + 15) / 16);
-    const GLuint groupsY = static_cast<GLuint>((renderHeight + 15) / 16);
+    const int sampleWidth = (renderWidth + 1) / 2;
+    const int sampleHeight = (renderHeight + 1) / 2;
+    const GLuint groupsX = static_cast<GLuint>((sampleWidth + 15) / 16);
+    const GLuint groupsY = static_cast<GLuint>((sampleHeight + 15) / 16);
 
     glDispatchCompute(groupsX, groupsY, 1u);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
@@ -409,8 +411,8 @@ bool Renderer::resizePostProcessTargets(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, heightFogTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
 
-    volumetricWidth = std::max(1, width / 2);
-    volumetricHeight = std::max(1, height / 2);
+    volumetricWidth = std::max(1, width / 4);
+    volumetricHeight = std::max(1, height / 4);
     glBindTexture(GL_TEXTURE_2D, volumetricFogTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, volumetricWidth, volumetricHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
 

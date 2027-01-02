@@ -40,25 +40,35 @@ float calcPointShadow(int index, vec3 normal, vec3 lightDir) {
     float minSampleDist = distanceToLight - worldBias * 2.0;
     float maxSampleDist = distanceToLight + worldBias;
 
+    float baseCompareDepth = clamp((distanceToLight - worldBias) * invFarPlane, 0.0, 1.0);
     float shadow = 0.0;
+    float layer = float(shadowLayer);
     int sampleCount = 0;
-    for (int x = -pcfSteps; x <= pcfSteps; ++x) {
-        vec3 offsetX = tangent * (float(x) * tapSpread);
-        for (int y = -pcfSteps; y <= pcfSteps; ++y) {
-            vec3 sampleDir = normalize(direction + offsetX + bitangent * (float(y) * tapSpread));
-
-            float denom = dot(sampleDir, normal);
-            float sampleDist = distanceToLight;
-            if (denom < -0.001 && planeNumerator < 0.0) {
-                float projectedDist = planeNumerator / denom;
-                // Keep (sampleDist - worldBias) <= distanceToLight so taps never self-occlude
-                sampleDist = clamp(projectedDist, minSampleDist, maxSampleDist);
+    if (planeNumerator < 0.0) {
+        for (int x = -pcfSteps; x <= pcfSteps; ++x) {
+            vec3 dirX = direction + tangent * (float(x) * tapSpread);
+            for (int y = -pcfSteps; y <= pcfSteps; ++y) {
+                vec3 sampleDir = dirX + bitangent * (float(y) * tapSpread);
+                float invLen = inversesqrt(dot(sampleDir, sampleDir));
+                float denom = dot(sampleDir, normal) * invLen;
+                float sampleCompareDepth = baseCompareDepth;
+                if (denom < -0.001) {
+                    float projectedDist = clamp(planeNumerator / denom, minSampleDist, maxSampleDist);
+                    sampleCompareDepth = clamp((projectedDist - worldBias) * invFarPlane, 0.0, 1.0);
+                }
+                shadow += (1.0 - texture(pointShadowMap, vec4(sampleDir, layer), sampleCompareDepth));
+                ++sampleCount;
             }
-
-            float sampleCompareDepth = clamp((sampleDist - worldBias) * invFarPlane, 0.0, 1.0);
-            float lightFactor = texture(pointShadowMap, vec4(sampleDir, float(shadowLayer)), sampleCompareDepth);
-            shadow += (1.0 - lightFactor);
-            ++sampleCount;
+        }
+    } else {
+        // Fast loop: compare depth is identical across all taps.
+        for (int x = -pcfSteps; x <= pcfSteps; ++x) {
+            vec3 dirX = direction + tangent * (float(x) * tapSpread);
+            for (int y = -pcfSteps; y <= pcfSteps; ++y) {
+                vec3 sampleDir = dirX + bitangent * (float(y) * tapSpread);
+                shadow += (1.0 - texture(pointShadowMap, vec4(sampleDir, layer), baseCompareDepth));
+                ++sampleCount;
+            }
         }
     }
     return shadow / float(sampleCount);
@@ -120,9 +130,10 @@ float findBlocker(float layer, vec2 uv, float currentDepth, vec2 dz_duv, float b
     float invSamples = 1.0 / float(sampleCount);
     float rSq = 0.5 * invSamples;
     vec2 dir = baseDir;
+    float expectedBase = currentDepth - bias;
 
     // Raw shadow views use GL_NEAREST + GL_CLAMP_TO_BORDER (1.0), so out-of-bounds
-    // taps naturally return 1.0 and never satisfy (blockerDepth < expectedDepth - bias)
+    // taps naturally return 1.0 and never satisfy (blockerDepth < expectedDepth)
     // without per-tap branches, float-to-int conversions, or coordinate clamps.
     for (int i = 0; i < sampleCount; ++i) {
         float r = sqrt(rSq);
@@ -132,9 +143,9 @@ float findBlocker(float layer, vec2 uv, float currentDepth, vec2 dz_duv, float b
         dir = vec2(dir.x * kPCSSGoldenCos - dir.y * kPCSSGoldenSin, dir.x * kPCSSGoldenSin + dir.y * kPCSSGoldenCos);
 
         float blockerDepth = sampleShadowDepthRaw(layer, uv + offset);
-        float expectedDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias);
+        float expectedDepth = expectedBase + receiverPlaneDepthOffset(dz_duv, offset, bias);
 
-        if (blockerDepth < expectedDepth - bias) {
+        if (blockerDepth < expectedDepth) {
             // Blocker depth remains in the light projection's depth space;
             // only the receiver comparison follows the receiver plane.
             blockerSum += blockerDepth;
@@ -236,6 +247,7 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     float invSamples = 1.0 / float(pcfSamples);
     float rSq = 0.5 * invSamples;
     vec2 dir = baseDir;
+    float receiverBase = currentDepth - bias;
 
     for (int i = 0; i < pcfSamples; ++i) {
         float r = sqrt(rSq);
@@ -244,7 +256,7 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
 
         dir = vec2(dir.x * kPCSSGoldenCos - dir.y * kPCSSGoldenSin, dir.x * kPCSSGoldenSin + dir.y * kPCSSGoldenCos);
 
-        float receiverDepth = currentDepth + receiverPlaneDepthOffset(dz_duv, offset, bias) - bias;
+        float receiverDepth = receiverBase + receiverPlaneDepthOffset(dz_duv, offset, bias);
         float lightFactor = sampleShadowDepthNearest(layer, projCoords.xy + offset, receiverDepth);
         shadow += (1.0 - lightFactor);
     }
@@ -252,7 +264,7 @@ float evalCascadeShadow(int cascade, vec3 projCoords, vec2 dz_duv, vec3 normal, 
     return shadow * invSamples;
 }
 
-float calcDirShadow(vec3 normal, vec3 lightDir) {
+float calcDirShadow(vec3 normal, vec3 lightDir, float receiverNdotL) {
     float viewDistance = csmEnabled ? -((csmViewMatrix * vec4(FragPos, 1.0)).z) : 0.0;
     int cascadeCount = clamp(dirShadowCascadeCount, 1, 4);
     float maxShadowDist = dirShadowCascadeSplits[cascadeCount - 1];
@@ -261,7 +273,10 @@ float calcDirShadow(vec3 normal, vec3 lightDir) {
 
     int cascade = getDirCascade(viewDistance);
     vec3 projCoords = projectDirShadowCoords(cascade);
+    // Keep dFdx/dFdy in uniform control flow, then skip expensive blocker/PCF taps for back-facing surfaces.
     vec2 dz_duv = getReceiverPlaneDepthBias(projCoords);
+    if (receiverNdotL <= 0.0)
+        return 0.0;
 
     float shadow = evalCascadeShadow(cascade, projCoords, dz_duv, normal, lightDir);
 

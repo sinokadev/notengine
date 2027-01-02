@@ -418,8 +418,9 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
         return;
 
     const auto& camera = scene.getCamera();
-    const glm::mat4 view = camera.getViewMatrix();
     const glm::mat4 projection = camera.getProjectionMatrix(aspectRatio);
+    const glm::mat4 inverseProjection = glm::inverse(projection);
+    const bool orthographic = std::abs(projection[3][3]) > 0.5f;
 
     glViewport(0, 0, ssgiWidth, ssgiHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiRadianceFBO);
@@ -434,9 +435,7 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
 
     renderObjects(scene, instanceGroups, camera, aspectRatio, false, false, false, true);
 
-    glViewport(0, 0, ssgiWidth, ssgiHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiFBO);
-    glClear(GL_COLOR_BUFFER_BIT);
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -450,14 +449,13 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
     ssgiShader->set("gNormalDepth", 0);
     ssgiShader->set("radianceMap", 1);
     ssgiShader->set("projection", projection);
-    ssgiShader->set("inverseProjection", glm::inverse(projection));
-    ssgiShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+    ssgiShader->set("inverseProjection", inverseProjection);
+    ssgiShader->set("orthographicProjection", orthographic);
     ssgiShader->set("radius", sanitizeAtLeast(runtime_settings.ssgi_radius, 0.01f, 4.0f));
 
     renderQuad();
 
     glBindFramebuffer(GL_FRAMEBUFFER, ssgiBlurFBO);
-    glClear(GL_COLOR_BUFFER_BIT);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, ssgiTexture);
@@ -467,14 +465,11 @@ void Renderer::renderSSGI(Scene& scene, const std::unordered_map<const Model*, s
     ssgiBlurShader->use();
     ssgiBlurShader->set("ssgiInput", 0);
     ssgiBlurShader->set("gNormalDepth", 1);
-    ssgiBlurShader->set("inverseProjection", glm::inverse(projection));
-    ssgiBlurShader->set("orthographicProjection", std::abs(projection[3][3]) > 0.5f);
+    ssgiBlurShader->set("inverseProjection", inverseProjection);
+    ssgiBlurShader->set("orthographicProjection", orthographic);
     ssgiBlurShader->set("screenSize", glm::vec2(static_cast<float>(ssgiWidth), static_cast<float>(ssgiHeight)));
 
     renderQuad();
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
 
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);

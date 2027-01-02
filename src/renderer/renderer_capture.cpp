@@ -661,8 +661,11 @@ VoidResult Renderer::bakeShProbeGrid(Scene& scene, ShProbeGrid& grid, std::size_
         }
     }
 
-    renderShadow(scene, instances);
-    processPointLights(scene.getLightManager().getPointLights());
+    // Only rebuild shadow maps and point-light SSBO on the first slice to avoid redundant work during incremental bakes.
+    if (startIdx == 0) {
+        renderShadow(scene, instances);
+        processPointLights(scene.getLightManager().getPointLights());
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, captureFbo);
     glViewport(0, 0, size, size);

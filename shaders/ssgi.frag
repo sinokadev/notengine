@@ -12,9 +12,9 @@ uniform float radius;
 uniform bool orthographicProjection;
 
 #define PI 3.14159265359
-const int RAY_COUNT = 6;
-const int STEP_COUNT = 8;
-const int BINARY_SEARCH_STEPS = 3;
+const int RAY_COUNT = 4;
+const int STEP_COUNT = 6;
+const int BINARY_SEARCH_STEPS = 2;
 
 vec3 reconstructViewPosition(vec2 uv, float depth) {
     vec4 clipPosition = vec4(uv * 2.0 - 1.0, 1.0, 1.0);

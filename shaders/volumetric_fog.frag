@@ -137,11 +137,41 @@ void main() {
     float viewDepth = -(csmViewMatrix * vec4(samplePos, 1.0)).z;
     float viewDepthStep = -(csmViewMatrix * vec4(rayStep, 0.0)).z;
 
+    // Precompute linear light-space ray origin/step per cascade so the inner loop
+    // advances shadow UVs with a single vec3 add instead of a mat4*vec4 multiply.
+    vec4 lsOrigin[4];
+    vec4 lsStep[4];
+    int activeCascades = csmEnabled ? cascadeCount : 1;
+    for (int c = 0; c < activeCascades; ++c) {
+        lsOrigin[c] = dirLightSpaceMatrix[c] * vec4(samplePos, 1.0);
+        lsStep[c] = dirLightSpaceMatrix[c] * vec4(rayStep, 0.0);
+    }
+
     vec3 inScatter = vec3(0.0);
     float transmittance = 1.0;
 
     for (int i = 0; i < steps; ++i) {
-        float visibility = sampleDirectionalShadow(samplePos, viewDepth, cascadeCount);
+        int cascadeIndex = 0;
+        if (csmEnabled) {
+            cascadeIndex = cascadeCount - 1;
+            for (int c = 0; c < cascadeCount; ++c) {
+                if (viewDepth <= dirShadowCascadeSplits[c]) {
+                    cascadeIndex = c;
+                    break;
+                }
+            }
+        }
+
+        float visibility = 1.0;
+        vec4 lightClip = lsOrigin[cascadeIndex] + lsStep[cascadeIndex] * float(i);
+        if (abs(lightClip.w) >= 1e-6) {
+            vec3 projCoords = lightClip.xyz / lightClip.w * 0.5 + 0.5;
+            if (projCoords.x >= 0.0 && projCoords.x <= 1.0 && projCoords.y >= 0.0 && projCoords.y <= 1.0 && projCoords.z <= 1.0) {
+                float closestDepth = texture(csmShadowMapRaw, vec3(projCoords.xy, float(cascadeIndex))).r;
+                visibility = (projCoords.z - 0.0025 <= closestDepth) ? 1.0 : 0.0;
+            }
+        }
+
         vec3 stepLight = sunScatterColor * visibility + ambientScatter;
 
         inScatter += (transmittance * oneMinusStepTrans) * stepLight;
@@ -151,7 +181,6 @@ void main() {
             break;
         }
 
-        samplePos += rayStep;
         viewDepth += viewDepthStep;
     }
 

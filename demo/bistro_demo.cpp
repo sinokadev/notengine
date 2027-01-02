@@ -1031,5 +1031,7 @@ int main(int argc, char** argv) {
         }
     });
 
-    return engine.run().exitCode();
+    const int exitCode = engine.run().exitCode();
+    scene.setShProbeGrid(nullptr);
+    return exitCode;
 }

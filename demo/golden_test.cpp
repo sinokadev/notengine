@@ -31,7 +31,10 @@
 #include <knot/renderer.h>
 #include <knot/resources.h>
 #include <knot/scene.h>
+#include <knot/sh_probe_grid.h>
 #include <knot/state.h>
+#include <knot/utility/bake_cache.h>
+#include <knot/vfs.h>
 
 #if defined(__linux__)
 #include <EGL/egl.h>
@@ -590,6 +593,8 @@ void applySnapshotSettings(knot::Scene& scene, const nlohmann::json& spec, std::
         rs.skymap = j.value("skymap", rs.skymap);
         rs.reflection_probe = j.value("reflection_probe", rs.reflection_probe);
         rs.reflection_probe_intensity = j.value("reflection_probe_intensity", rs.reflection_probe_intensity);
+        rs.sh_probe_grid = j.value("sh_probe_grid", rs.sh_probe_grid);
+        rs.sh_probe_grid_intensity = j.value("sh_probe_grid_intensity", rs.sh_probe_grid_intensity);
         rs.sky_ibl_intensity = j.value("sky_ibl_intensity", rs.sky_ibl_intensity);
         rs.ambient = j.value("ambient", rs.ambient);
         rs.auto_exposure = j.value("auto_exposure", rs.auto_exposure);
@@ -783,6 +788,78 @@ int main(int argc, char** argv) {
             if (!probeCaptured) {
                 if (const auto capRes = renderer.captureReflectionProbe(scene); !capRes) {
                     std::cerr << "[Warning] Reflection probe capture failed: " << capRes.error().message << '\n';
+                }
+                if (knot::runtime_settings.sh_probe_grid) {
+                    auto& vfs = knot::Vfs::get();
+                    (void)vfs.mountLocalDir("/cache", knot::getSourceRoot() + ".notengine_cache", knot::VfsAccess::ReadWrite, 100);
+                    knot::BakeCache cache(vfs, "/cache");
+
+                    glm::vec3 sceneMin(std::numeric_limits<float>::max());
+                    glm::vec3 sceneMax(std::numeric_limits<float>::lowest());
+                    bool hasBounds = false;
+                    for (const auto& obj : scene.getObjectManager().getObjects()) {
+                        if (!obj || !obj->model || obj->model->subMeshes.empty()) {
+                            continue;
+                        }
+                        const glm::mat4 world = obj->getWorldMatrix();
+                        const glm::vec3 localMin = obj->model->boundsCenter - glm::vec3(obj->model->boundsRadius);
+                        const glm::vec3 localMax = obj->model->boundsCenter + glm::vec3(obj->model->boundsRadius);
+                        for (int corner = 0; corner < 8; ++corner) {
+                            const glm::vec3 p((corner & 1) ? localMax.x : localMin.x, (corner & 2) ? localMax.y : localMin.y,
+                                              (corner & 4) ? localMax.z : localMin.z);
+                            const glm::vec3 wp = glm::vec3(world * glm::vec4(p, 1.0f));
+                            sceneMin = glm::min(sceneMin, wp);
+                            sceneMax = glm::max(sceneMax, wp);
+                            hasBounds = true;
+                        }
+                    }
+                    if (!hasBounds) {
+                        sceneMin = glm::vec3(-35.0f, -1.0f, -35.0f);
+                        sceneMax = glm::vec3(35.0f, 16.0f, 35.0f);
+                    } else {
+                        sceneMin -= glm::vec3(1.0f);
+                        sceneMax += glm::vec3(1.0f);
+                    }
+
+                    knot::ShProbeGridConfig shCfg{};
+                    shCfg.boundsMin = sceneMin;
+                    shCfg.boundsMax = sceneMax;
+                    shCfg.dim = glm::ivec3(8, 4, 8);
+                    shCfg.captureResolution = 16;
+                    shCfg.deadProbeThreshold = 0.25f;
+                    shCfg.algoVersion = 1;
+
+                    const knot::BakeKey key = knot::ShProbeGrid::computeCacheKey(shCfg, [&](knot::BakeKeyBuilder& b) {
+                        if (spec.contains("sky")) {
+                            b.addString("sky", spec["sky"].value("use_day_sky", false) ? "day" : "dusk");
+                        }
+                        if (spec.contains("sun")) {
+                            b.addFloat("sunElev", spec["sun"].value("elevation_deg", 0.0f))
+                                .addFloat("sunAzim", spec["sun"].value("azimuth_deg", 0.0f))
+                                .addFloat("sunIntensity", spec["sun"].value("intensity", 1.0f));
+                        }
+                    });
+
+                    bool loaded = false;
+                    if (auto cached = knot::ShProbeGrid::loadFromCache(cache, "golden_bistro", key, shCfg.algoVersion)) {
+                        if ((*cached)->uploadToGpu()) {
+                            scene.setShProbeGrid(*cached);
+                            loaded = true;
+                            std::cout << "  [SH] Loaded 3D SH probe grid from BakeCache\n";
+                        }
+                    }
+                    if (!loaded) {
+                        auto grid = std::make_shared<knot::ShProbeGrid>();
+                        if (const auto initRes = grid->init(shCfg); !initRes) {
+                            std::cerr << "[Warning] SH probe grid init failed: " << initRes.error().message << '\n';
+                        } else if (const auto bakeRes = renderer.bakeShProbeGrid(scene, *grid); !bakeRes) {
+                            std::cerr << "[Warning] SH probe grid bake failed: " << bakeRes.error().message << '\n';
+                        } else {
+                            scene.setShProbeGrid(grid);
+                            (void)grid->saveToCache(cache, "golden_bistro", key);
+                            std::cout << "  [SH] Baked and cached 3D SH probe grid (" << grid->probes().size() << " probes)\n";
+                        }
+                    }
                 }
                 probeCaptured = true;
             }

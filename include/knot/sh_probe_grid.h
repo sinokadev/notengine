@@ -149,6 +149,7 @@ private:
     ShProbeGridConfig m_config{};
     std::vector<ShProbe> m_probes;
     unsigned int m_gpuBuffer = 0u;
+    bool m_gpuBufferUsesGlfw = false;
 };
 
 } // namespace knot

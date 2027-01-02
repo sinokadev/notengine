@@ -19,7 +19,7 @@ void main() {
     memoryBarrierShared();
     barrier();
 
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * 2;
     if (pixel.x < u_Resolution.x && pixel.y < u_Resolution.y) {
         vec3 color = max(texelFetch(u_InputTex, pixel, 0).rgb, vec3(0.0));
         float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));

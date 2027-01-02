@@ -737,6 +737,19 @@ public:
     }
 
     void onShutdown() override {
+        for (DepthReadSlot& slot : depthReadSlots) {
+            if (slot.fence != nullptr) {
+                glDeleteSync(slot.fence);
+                slot.fence = nullptr;
+            }
+            if (slot.pbo != 0) {
+                glDeleteBuffers(1, &slot.pbo);
+                slot.pbo = 0;
+            }
+            slot.pending = false;
+        }
+        depthReadWriteIndex = 0;
+        hasDepthReadHistory = false;
         if (depthReadFBO != 0) {
             glDeleteFramebuffers(1, &depthReadFBO);
             depthReadFBO = 0;
@@ -774,28 +787,86 @@ public:
             if (depthReadFBO == 0) {
                 glGenFramebuffers(1, &depthReadFBO);
             }
-            GLint prevRead = 0;
-            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, depthReadFBO);
-            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, ctx.sceneDepthTex, 0);
-            float centerRawDepth = 1.0f;
-            glReadPixels(std::max(ctx.resolution.x / 2, 0), std::max(ctx.resolution.y / 2, 0), 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &centerRawDepth);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevRead));
+            if (depthReadSlots[0].pbo == 0) {
+                for (DepthReadSlot& slot : depthReadSlots) {
+                    glGenBuffers(1, &slot.pbo);
+                    glBindBuffer(GL_PIXEL_PACK_BUFFER, slot.pbo);
+                    const float initialDepth = 1.0f;
+                    glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(sizeof(float)), &initialDepth, GL_STREAM_READ);
+                    slot.fence = nullptr;
+                    slot.pending = false;
+                }
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            }
 
-            float targetFocus = farPlane;
-            if (centerRawDepth < 0.9999f) {
-                if (orthographic) {
-                    targetFocus = nearPlane + (farPlane - nearPlane) * centerRawDepth;
-                } else {
-                    const float z = centerRawDepth * 2.0f - 1.0f;
-                    targetFocus = (2.0f * nearPlane * farPlane) / std::max(farPlane + nearPlane - z * (farPlane - nearPlane), 1e-5f);
+            // 1. Poll any previously completed async PBO readbacks (non-blocking, timeout = 0).
+            GLuint latestSignaledPbo = 0;
+            for (std::size_t i = 0; i < depthReadSlots.size(); ++i) {
+                DepthReadSlot& slot = depthReadSlots[(depthReadWriteIndex + i) % depthReadSlots.size()];
+                if (!slot.pending || slot.fence == nullptr || slot.pbo == 0) {
+                    continue;
+                }
+                const GLenum waitResult = glClientWaitSync(slot.fence, 0, 0);
+                if (waitResult == GL_ALREADY_SIGNALED || waitResult == GL_CONDITION_SATISFIED) {
+                    latestSignaledPbo = slot.pbo;
+                    glDeleteSync(slot.fence);
+                    slot.fence = nullptr;
+                    slot.pending = false;
+                } else if (waitResult == GL_WAIT_FAILED) {
+                    glDeleteSync(slot.fence);
+                    slot.fence = nullptr;
+                    slot.pending = false;
                 }
             }
-            targetFocus = std::clamp(targetFocus, nearPlane, farPlane);
 
-            const float dt = std::clamp(ctx.deltaTime, 0.0f, 0.1f);
-            const float blend = dt > 0.0f ? (1.0f - std::exp(-options.autoFocusSpeed * dt)) : 1.0f;
-            currentFocusDistance = glm::mix(currentFocusDistance, targetFocus, blend);
+            if (latestSignaledPbo != 0) {
+                float centerRawDepth = 1.0f;
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, latestSignaledPbo);
+                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(float)), &centerRawDepth);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+                float targetFocus = farPlane;
+                if (centerRawDepth < 0.9999f) {
+                    if (orthographic) {
+                        targetFocus = nearPlane + (farPlane - nearPlane) * centerRawDepth;
+                    } else {
+                        const float z = centerRawDepth * 2.0f - 1.0f;
+                        targetFocus = (2.0f * nearPlane * farPlane) / std::max(farPlane + nearPlane - z * (farPlane - nearPlane), 1e-5f);
+                    }
+                }
+                targetFocus = std::clamp(targetFocus, nearPlane, farPlane);
+
+                const float dt = std::clamp(ctx.deltaTime, 0.0f, 0.1f);
+                const float blend = (hasDepthReadHistory && dt > 0.0f) ? (1.0f - std::exp(-options.autoFocusSpeed * dt)) : 1.0f;
+                currentFocusDistance = glm::mix(currentFocusDistance, targetFocus, blend);
+                hasDepthReadHistory = true;
+            }
+
+            // 2. Issue non-blocking async 1x1 depth readback into the next PBO ring slot.
+            DepthReadSlot& writeSlot = depthReadSlots[depthReadWriteIndex % depthReadSlots.size()];
+            if (writeSlot.pbo != 0) {
+                if (writeSlot.fence != nullptr) {
+                    glDeleteSync(writeSlot.fence);
+                    writeSlot.fence = nullptr;
+                    writeSlot.pending = false;
+                }
+                GLint prevRead = 0;
+                GLint prevPackBuffer = 0;
+                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+                glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &prevPackBuffer);
+
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, depthReadFBO);
+                glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, ctx.sceneDepthTex, 0);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, writeSlot.pbo);
+                glReadPixels(std::max(ctx.resolution.x / 2, 0), std::max(ctx.resolution.y / 2, 0), 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+                writeSlot.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                writeSlot.pending = (writeSlot.fence != nullptr);
+
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(prevPackBuffer));
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevRead));
+                depthReadWriteIndex = (depthReadWriteIndex + 1) % depthReadSlots.size();
+            }
+
             activeFocusDistance = currentFocusDistance;
         }
 
@@ -836,9 +907,18 @@ private:
         return {};
     }
 
+    struct DepthReadSlot {
+        GLuint pbo = 0;
+        GLsync fence = nullptr;
+        bool pending = false;
+    };
+
     DepthOfFieldOptions options;
     float currentFocusDistance = 12.0f;
     GLuint depthReadFBO = 0;
+    std::array<DepthReadSlot, 3> depthReadSlots{};
+    std::size_t depthReadWriteIndex = 0;
+    bool hasDepthReadHistory = false;
     std::shared_ptr<Shader> shader;
     std::optional<Error> loadError;
 };
